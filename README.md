@@ -275,15 +275,17 @@ This data is from `eval/assistant_eval.py` and shows that the assistant's answer
 
 ## Roadmap
  
-- [x] Warehouse, robot spawn and teleoperation
-- [x] SLAM map, Localisation (AMCL) and Nav2 tuning
+- [x] Warehouse, SLAM map, localisation and teleoperation
 - [x] Autonomous patrol with a unit tested mission state machine
-- [x] Navigation success, recorded time to goal over 10 laps and ROS CI
-- [ ] Camera, OpenCV ArUco detection and image sharpness check
-- [ ] EKF localisation and localisation error checked against ground truth
-- [ ] FastAPI/PostgreSQL telemetry backend and live React dashboard
-- [ ] Docker, CI/CD and simulation regression tests
-- [ ] Grounded LLM assistant for run analysis
+- [ ] Shelf perception: Camera, ArUco detection
+- [ ] AI policy: Imitation & reinforcement learning benchmarked against Nav2
+- [ ] Inspection reporting: discrepancies published live as the robot patrols
+- [ ] FastAPI/PostgreSQL backend API and live React dashboard
+- [ ] Docker, CI and a public demo link
+- [ ] Inspection data grounded LLM ops assistant for run analysis
+- [ ] Simulation regression tests in CI
+- [ ] Automatic shelf route optimisation
+
 
 ## Contact
  
