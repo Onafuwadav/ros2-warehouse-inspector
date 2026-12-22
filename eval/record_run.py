@@ -113,7 +113,7 @@ class Recorder(Node):
             self._row('detections', [stamp_s(m.header), d.marker_id, d.distance_m,
                                      m.processing_time_ms])
 
-    # Nav2's collision monitor, the last step before the wheels, listens to one of the two
+    # Nav2's collision monitor only listens to this topic while a network drives
     def _controller(self) -> str:
         return 'policy' if self.count_subscribers('/cmd_vel_policy') else 'nav2'
 

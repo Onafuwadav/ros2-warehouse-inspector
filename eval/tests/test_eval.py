@@ -10,6 +10,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import time
 
 import capture_frames
 import common
@@ -341,15 +342,15 @@ def test_controller_summary():
     laps = [('nav2_01', results((10, 0), (20, 4), (30, 0)),
              [{'stamp': '1', 'room_m': '0.0'}, {'stamp': '2', 'room_m': '0.3'}]),
             ('nav2_02', results((10, 0), (30, 0), (50, 0)), [{'stamp': '1', 'room_m': '0.123'}])]
-    rows = compare_controllers.lap_rows('nav2', laps)
     # Cut off before its first waypoint, after touching something
     cut_off = [('unfinished_nav2_03', [], [{'stamp': '1', 'room_m': '0.0'}])]
+    rows = compare_controllers.lap_rows('nav2', laps, cut_off)
     assert compare_controllers.summarise('nav2', laps, cut_off) == {
         'controller': 'nav2', 'laps': 2, 'unfinished_laps': 1, 'attempted': 6,
         'success_rate': 83.3, 'mean_lap_s': 30.0, 'mean_time_to_goal_s': 15.7,
         'max_time_to_goal_s': 19.0, 'collisions': 2, 'least_room_cm': 0.0}
-    assert [(r['run'], r['collisions'], r['least_room_cm']) for r in rows] == [
-        ('nav2_01', 1, 0.0), ('nav2_02', 0, 12.3)]
+    assert [(r['run'], r['finished'], r['collisions'], r['least_room_cm']) for r in rows] == [
+        ('nav2_01', 1, 1, 0.0), ('nav2_02', 1, 0, 12.3), ('unfinished_nav2_03', 0, 1, 0.0)]
     # Infinity is not valid in a json file
     assert compare_controllers.least_room_cm([{'room_m': 'inf'}]) is None
 
@@ -420,25 +421,41 @@ def test_controller_named_twice_is_refused(monkeypatch, capsys):
     assert 'only be named once' in capsys.readouterr().err
 
 
-# Stand-ins for the recorder and for the robot, which finishes the lap or ends the script instead
-@pytest.mark.parametrize('robot, left', [
-    ('echo "Goal finished with status: SUCCEEDED"', 'nav2_01'),
-    ('echo "Goal finished with status: ABORTED"', 'unfinished_nav2_01'),
-    ('kill -TERM "$(cat script)"', 'unfinished_nav2_01')])
-def test_only_whole_laps_get_their_final_name(tmp_path, robot, left):
+# Stand-ins for the recorder, and for the robot that ends the lap or the script
+@pytest.mark.parametrize('recorder, robot, left', [
+    ('records', 'echo "Goal finished with status: SUCCEEDED"', ['new nav2_01']),
+    ('records', 'echo "Goal finished with status: ABORTED"', ['new unfinished_nav2_01']),
+    ('records', 'kill -TERM "$(cat script)"', ['new unfinished_nav2_01']),
+    # An earlier lap is worth more than one that cannot be recorded
+    ('fails', 'exit 1', ['old nav2_01'])])
+def test_only_whole_laps_get_their_final_name(tmp_path, recorder, robot, left):
+    record, wait = {
+        'records': ('mkdir -p "eval/runs/$3"; echo new > "eval/runs/$3/age"; echo $$ > recorder; '
+                    'exec /usr/bin/sleep 30', '[ ! -s recorder ]'),
+        'fails': ('echo $$ > recorder', '[ ! -s recorder ] || kill -0 "$(cat recorder)"'),
+    }[recorder]
     for name, text in (
-            ('python3', 'mkdir -p "eval/runs/$3" && exec /usr/bin/sleep 10'), ('ros2', robot),
-            ('sleep', 'exec /usr/bin/sleep "0.$1"')):
+            ('python3', record), ('ros2', robot),
+            # Instead of 3 s for a real recorder, as long as the stand-in needs
+            ('sleep', f'while {wait}; do /usr/bin/sleep 0.01; done')):
         stand_in = tmp_path / name
         stand_in.write_text(f'#!/bin/bash\n{text}\n')
         stand_in.chmod(0o755)
-    # Left by an earlier try at the same lap
-    (tmp_path / 'eval' / 'runs' / 'unfinished_nav2_01').mkdir(parents=True)
+    runs = tmp_path / 'eval' / 'runs'
+    for name in ('nav2_01', 'unfinished_nav2_01') if recorder == 'records' else ('nav2_01',):
+        (runs / name).mkdir(parents=True)
+        (runs / name / 'age').write_text('old\n')
     script = common.REPO_ROOT / 'eval' / 'run_laps.sh'
     subprocess.run(
         ['bash', '-c', 'echo $$ > script; exec bash "$0" 1 nav2_', str(script)], cwd=tmp_path,
         env={**os.environ, 'PATH': f"{tmp_path}:{os.environ['PATH']}"}, timeout=30, check=False)
-    assert [run.name for run in (tmp_path / 'eval' / 'runs').iterdir()] == [left]
+    assert [f"{(run / 'age').read_text().strip()} {run.name}" for run in runs.iterdir()] == left
+    # The recorder ends with the script, whichever way that ends
+    recorder_process = pathlib.Path('/proc') / (tmp_path / 'recorder').read_text().strip()
+    deadline = time.monotonic() + 10.0
+    while recorder_process.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not recorder_process.exists()
 
 
 # Ten trials of every seed, with the config files the simulation uses

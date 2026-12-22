@@ -40,7 +40,7 @@ def is_finished(lap: pathlib.Path) -> bool:
 
 
 # lap folder -> its rows as (name, inspection results, room)
-# Raises SystemExit if a finished lap is not a whole one, or if another controller drove
+# Raises SystemExit if a finished lap is not whole, another controller drove, or no scan was recorded
 def read_lap(lap: pathlib.Path, controller: str) -> tuple:
     results = read_csv(lap / 'inspection_results.csv')
     stops = len(load_waypoints())
@@ -72,12 +72,16 @@ def least_room_cm(rows: list) -> float | None:
     return round(100 * least, 1) if math.isfinite(least) else None
 
 
-# controller name and its finished laps from read_lap -> one row per lap
-def lap_rows(controller: str, laps: list) -> list:
+# controller name, its finished and its unfinished laps from read_lap -> one row per lap
+# An unfinished lap only says how close the robot came to things, not how it did
+def lap_rows(controller: str, finished: list, unfinished: list) -> list:
+    times = [nav_success.compute({name: results})['laps'][0] for name, results, _ in finished]
     return [{
-        'controller': controller, **nav_success.compute({name: results})['laps'][0],
+        'controller': controller, **lap, 'finished': int('attempted' in lap),
         'collisions': count_collisions(room), 'least_room_cm': least_room_cm(room)}
-        for name, results, room in laps]
+        for lap, (_, _, room) in zip(
+            times + [{'run': name} for name, _, _ in unfinished], finished + unfinished,
+            strict=True)]
 
 
 # controller name, its finished and its unfinished laps -> one row for the controller
@@ -115,7 +119,7 @@ def main():
             raise SystemExit(f'{controller} did not finish any of its {len(runs)} laps')
         all_runs += runs
         summaries.append(summarise(controller, finished, unfinished))
-        table += lap_rows(controller, finished)
+        table += lap_rows(controller, finished, unfinished)
 
     out = write_result('learning', metadata(__file__, all_runs), {'controllers': summaries}, table)
     print(f'wrote {rel(out)}')

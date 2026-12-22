@@ -19,16 +19,19 @@ failed=0
 for ((lap = 1; lap <= N; lap++)); do
   run_id=$(printf '%s%02d' "$PREFIX" "$lap")
   echo "=== ${run_id} ==="
-  rm -rf "eval/runs/${run_id}" "eval/runs/unfinished_${run_id}"
+  rm -rf "eval/runs/unfinished_${run_id}"
   # Under this name until the end, so a lap that is cut off never counts as finished
   python3 eval/record_run.py --run-id "unfinished_${run_id}" &
   REC=$!
+  # A recorder left behind would go on writing if the script is ended halfway
+  trap 'kill "$REC" 2>/dev/null || true' EXIT
   # Give the recorder time to subscribe before the first result
   sleep 3
   if ! kill -0 "$REC" 2>/dev/null; then
     echo "${run_id}: recorder did not start, is the workspace sourced?" >&2
     exit 1
   fi
+  rm -rf "eval/runs/${run_id}"
   finished=1
   # send_goal exits 0 even when the goal is rejected or aborted, so check what it prints as well
   # The time limit (s) ends the wait if mission_node is gone
@@ -46,6 +49,7 @@ for ((lap = 1; lap <= N; lap++)); do
   for _ in 1 2 3 4 5; do kill -0 "$REC" 2>/dev/null || break; sleep 1; done
   kill -KILL "$REC" 2>/dev/null || true
   wait "$REC" 2>/dev/null || true
+  trap - EXIT
   if [ "$finished" -eq 1 ]; then
     mv "eval/runs/unfinished_${run_id}" "eval/runs/${run_id}"
   else
