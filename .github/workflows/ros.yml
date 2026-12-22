@@ -5,9 +5,9 @@ name: ROS 2
 on:
   push:
     branches: [main]
-    paths: ["ros2_ws/**", "eval/**", ".github/workflows/ros.yml"]
+    paths: ["ros2_ws/**", "eval/**", "learning/**", ".github/workflows/ros.yml"]
   pull_request:
-    paths: ["ros2_ws/**", "eval/**", ".github/workflows/ros.yml"]
+    paths: ["ros2_ws/**", "eval/**", "learning/**", ".github/workflows/ros.yml"]
   workflow_dispatch: {}
 
 
@@ -46,15 +46,16 @@ jobs:
           colcon test --event-handlers console_cohesion+
           colcon test-result --verbose
 
-      - name: Test and lint eval scripts
+      - name: Test and lint eval and learning scripts
         # Runs even if the package tests failed, so one push shows every failure
         if: ${{ !cancelled() }}
         working-directory: .
         run: |
           source /opt/ros/$ROS_DISTRO/setup.bash
           source ros2_ws/install/setup.bash
-          ament_flake8 eval
+          ament_flake8 eval learning
           python3 -m pytest eval/tests
+          python3 -m pytest learning/tests/test_record_demos.py
 
       - name: Upload test results
         if: always()
@@ -63,3 +64,18 @@ jobs:
           name: ros-test-results
           path: ros2_ws/build/*/test_results/
           retention-days: 7
+
+  # Training needs PyTorch, which the robot does not, so it is tested apart from the ROS packages
+  test-training:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r learning/requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+      - name: Test
+        env:
+          PYTHONPATH: ros2_ws/src/inspector_learning
+        run: python3 -m pytest learning/tests/test_train_imitation.py

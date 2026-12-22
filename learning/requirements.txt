@@ -1,0 +1,6 @@
+# For training only, the robot runs the finished model with OpenCV
+numpy
+onnx
+opencv-python-headless
+pytest
+torch
