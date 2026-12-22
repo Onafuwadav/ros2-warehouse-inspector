@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<!-- Inspection camera for ROS tools: adds base_link -> inspector_camera_link -> inspector_camera_optical_frame to TF -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:macro name="inspector_camera_mount" params="parent:=base_link">
+    <xacro:property name="cam" value="${xacro.load_yaml('$(find inspector_bringup)/config/inspection_camera.yaml')}"/>
+
+    <joint name="inspector_camera_joint" type="fixed">
+      <origin xyz="${cam['mount']['x']} ${cam['mount']['y']} ${cam['mount']['z']}" rpy="0 ${cam['mount']['pitch']} 0"/>
+      <parent link="${parent}"/>
+      <child link="inspector_camera_link"/>
+    </joint>
+
+    <link name="inspector_camera_link">
+      <visual>
+        <geometry>
+          <box size="0.02 0.05 0.03"/>
+        </geometry>
+      </visual>
+    </link>
+
+    <!-- Optical frame is z forward, x right, y down, which is how solvePnP reports poses -->
+    <joint name="inspector_camera_optical_joint" type="fixed">
+      <origin xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+      <parent link="inspector_camera_link"/>
+      <child link="inspector_camera_optical_frame"/>
+    </joint>
+    <link name="inspector_camera_optical_frame"/>
+  </xacro:macro>
+
+</robot>

@@ -1,0 +1,33 @@
+# Inspection camera mount, lens and image check settings for the xacros, launch files and eval/
+
+# Mount pose relative to base_link (m, rad), which sits 0.010 m above base_footprint
+# The lens is then 0.21 m above the floor, level with the markers centred at 0.22 m
+mount:
+  x: 0.08
+  y: 0.0
+  z: 0.20
+  pitch: 0.0
+
+# 60 deg view gives f = 320 / tan(30 deg) = 554 px
+# A 0.15 m marker seen from the 0.72 m between lens and shelf then spans about 115 px
+image:
+  width: 640
+  height: 480
+  hfov_rad: 1.047
+  rate_hz: 10
+  near_m: 0.05
+  far_m: 10.0
+  # Gazebo raises each noise sample to the power 2.1, leaving 1 to 4 grey levels and some specks
+  noise_stddev: 0.07
+
+# Markers with a shorter side than this (px) are too far away to trust
+min_marker_side_px: 12.0
+
+# Neighbourhoods (px) the ArUco detector uses to split black from white: 7, 15 and 23
+# OpenCV starts at 3, where camera noise hid about 1 in 30 markers in unblurred frames
+threshold_window_min_px: 7
+threshold_window_step_px: 8
+
+# Tenengrad score of the whole image below which a seen marker is reported BLURRY
+# Chosen from the scores measured by eval/focus_vs_blur.py
+focus_threshold: 1700.0
