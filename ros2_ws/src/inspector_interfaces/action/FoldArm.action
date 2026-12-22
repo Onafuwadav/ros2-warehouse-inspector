@@ -1,0 +1,9 @@
+# Fold the arm over the robot, where it has to be before the robot drives
+---
+# --- Result ---
+uint8 FOLDED=0
+uint8 NOT_FOLDED=1
+uint8 outcome
+string message
+---
+# --- Feedback ---

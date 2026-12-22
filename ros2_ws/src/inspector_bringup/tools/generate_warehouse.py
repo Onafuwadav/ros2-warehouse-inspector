@@ -1,17 +1,17 @@
-# Generate warehouse, ArUco marker models and ground-truth YAML
+# Generate warehouse, ArUco marker models, ground-truth YAML, docks and box slots
 
-# Outputs: worlds/warehouse.sdf (Gazebo world),
-#          models/aruco_marker_<id>/ (Gazebo model per marker),
-#          config/warehouse_markers.yaml (marker ids + world poses),
-#          model.config, model.sdf, materials/textures/aruco_<id>.png
+# Input: config/cabinet.yaml and config/stock.yaml
+# Output: worlds/warehouse.sdf, models/aruco_marker_<id>/ and the generated files in config/
 
 import math
 from pathlib import Path
 
 import cv2
 import numpy as np
+import yaml
 
 PKG = Path(__file__).resolve().parents[1]  # inspector_bringup
+CABINET = yaml.safe_load((PKG / 'config' / 'cabinet.yaml').read_text())
 
 # Layout parameters (metres and radians)
 ROOM_X = 14.0          # warehouse length
@@ -23,9 +23,17 @@ SHELF_L = 1.8          # shelf length
 SHELF_D = 0.6          # shelf depth
 SHELF_H = 1.6          # shelf height
 
-BASE_H = 0.4
+BASE_H = CABINET['height_m']
 ROW_Y = 1.2
 SHELF_X = [-3.6, -1.2, 1.2, 3.6]
+
+# Bays are plain cabinets as high as a shelf base, against the west wall
+BAY_L = 1.2
+BAY_X = -ROOM_X / 2 + SHELF_D / 2
+BAYS = {'loading_bay': 1.9, 'offloading_bay': -1.9}  # name -> y
+BAY_FIRST_MARKER_ID = 16
+
+BOX_HEIGHT = yaml.safe_load((PKG / 'config' / 'stock.yaml').read_text())['size_m'][2]
 
 # ArUco settings
 ARUCO_DICT = cv2.aruco.DICT_4X4_50
@@ -61,6 +69,23 @@ def box_model(name, x, y, z, sx, sy, sz, rgb, yaw=0.0, comment=None):
 """
 
 
+# Marker pose (world) -> docked robot pose x, y, yaw (map), facing the marker
+def dock_pose(mx, my, myaw):
+    x = mx + CABINET['dock_distance_m'] * math.cos(myaw) - SPAWN['x']
+    y = my + CABINET['dock_distance_m'] * math.sin(myaw) - SPAWN['y']
+    # The map frame starts where the robot does, turned the same way
+    c, s = math.cos(SPAWN['yaw']), math.sin(SPAWN['yaw'])
+    yaw = math.remainder(myaw + math.pi - SPAWN['yaw'], math.tau)
+    return c * x + s * y, c * y - s * x, yaw
+
+
+# Marker pose (world) -> centres x, y, z of boxes standing in each slot (world)
+def slot_positions(mx, my, myaw):
+    return [(mx - CABINET['slot_depth_m'] * math.cos(myaw) + off * math.sin(myaw),
+             my - CABINET['slot_depth_m'] * math.sin(myaw) - off * math.cos(myaw),
+             BASE_H + BOX_HEIGHT / 2) for off in CABINET['slot_offsets_m']]
+
+
 # Return SDF for 1 shelf unit: base cabinet, 4 posts, 3 boards
 # Each <link> part is a box positioned relative to shelf's origin
 def shelf_model(name, x, y):
@@ -85,7 +110,7 @@ def shelf_model(name, x, y):
     for i, (px, py) in enumerate([(1, 1), (1, -1), (-1, 1), (-1, -1)]):
         part(f'post{i}', px * (SHELF_L - post) / 2, py * (SHELF_D - post) / 2,
              SHELF_H / 2, post, post, SHELF_H, steel)
-    for i, bz in enumerate([0.8, 1.2, SHELF_H - 0.01]):
+    for i, bz in enumerate([CABINET['board_height_m'], 1.2, SHELF_H - 0.01]):
         part(f'board{i}', 0, 0, bz, SHELF_L, SHELF_D, 0.02, board)
 
     body = '\n'.join(parts)
@@ -194,6 +219,18 @@ def main():
                 markers.append((mid, sx, my, MARKER_Z, myaw))
                 shelves_yaml.append((mid, name, side, sx, my, MARKER_Z, myaw))
 
+    # --- Loading and offloading bays --------------------------------------------
+    # Aisle side of each shelf and the front of each bay are where the arm works
+    stations = {name: (mid, x, y, yaw) for mid, name, side, x, y, _, yaw in shelves_yaml
+                if side == 'aisle'}
+    for mid, (name, by) in enumerate(BAYS.items(), start=BAY_FIRST_MARKER_ID):
+        models.append(box_model(name, BAY_X, by, BASE_H / 2, SHELF_D, BAY_L, BASE_H,
+                                (0.35, 0.4, 0.42)))
+        mx = BAY_X + SHELF_D / 2 + 0.001
+        markers.append((mid, mx, by, MARKER_Z, 0.0))
+        shelves_yaml.append((mid, name, 'bay', mx, by, MARKER_Z, 0.0))
+        stations[name] = (mid, mx, by, 0.0)
+
     # Adding pieces to remove warehouse symmetry for lidar
     models.append(box_model('pallet_stack_1', 5.9, -3.6, 0.35, 1.2, 1.0, 0.7, (0.6, 0.45, 0.3),
                             comment='Asymmetric clutter so AMCL can tell the two ends apart.'))
@@ -218,9 +255,9 @@ def main():
 
      +====================================================+  y = +4.5
      |  crate                                     pillar  |
-     |        [A1]      [A2]      [A3]      [A4]          |  row A, y = +1.2
+     |[load]  [A1]      [A2]      [A3]      [A4]          |  row A, y = +1.2
      |  R ->  ......... central aisle ...............     |  y = 0
-     |        [B1]      [B2]      [B3]      [B4]   pallets|  row B, y = -1.2
+     |[offl]  [B1]      [B2]      [B3]      [B4]   pallets|  row B, y = -1.2
      |                  pillar                     pallets|
      +====================================================+  y = -4.5
      x = -7                                           x = +7
@@ -308,6 +345,25 @@ def main():
         ]
     (PKG / 'config').mkdir(exist_ok=True)
     (PKG / 'config' / 'warehouse_markers.yaml').write_text('\n'.join(lines) + '\n')
+
+    docks = [
+        '# Docked robot poses for Nav2 docking_server and delivery_node, map frame (m, rad)',
+        '# Written by generate_warehouse.py, id is the ArUco marker on the cabinet front',
+        'docks:',
+    ]
+    slots = [
+        '# Box centres in each slot of a shelf or bay, world frame (m)',
+        '# Written by generate_warehouse.py',
+    ]
+    for name, (mid, x, y, yaw) in stations.items():
+        dock = ', '.join(f'{v:.4f}' for v in dock_pose(x, y, yaw))
+        docks += [f'  {name}:', '    type: cabinet', '    frame: map',
+                  f'    pose: [{dock}]', f'    id: "{mid}"']
+        slots.append(f'{name}:')
+        slots += [f'  - [{sx:.3f}, {sy:.3f}, {sz:.3f}]'
+                  for sx, sy, sz in slot_positions(x, y, yaw)]
+    (PKG / 'config' / 'docks.yaml').write_text('\n'.join(docks) + '\n')
+    (PKG / 'config' / 'box_slots.yaml').write_text('\n'.join(slots) + '\n')
     print(f'Wrote world, {len(markers)} marker models and ground-truth YAML in {PKG.name}')
 
 

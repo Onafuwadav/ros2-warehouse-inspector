@@ -30,7 +30,7 @@ CameraModel makeCameraModel(
 struct Detection
 {
   int id = -1;
-  // Corner pixels clockwise from the marker's top-left, the order solvePnP IPPE_SQUARE expects
+  // Corner pixels clockwise from the marker's top-left, the order detectMarkers returns
   std::array<cv::Point2f, 4> corners;
   // Marker pose in the camera optical frame (m), rvec is axis-angle
   cv::Vec3d rvec{0.0, 0.0, 0.0};
@@ -62,7 +62,7 @@ public:
   std::vector<Detection> findMarkers(const cv::Mat & image) const;
 
   // Marker corners and camera -> fills pose and reprojection error in detection, returns true
-  // Returns false and leaves has_pose false if the camera is invalid or no pose fits
+  // Returns false and leaves has_pose false if the camera is invalid or no pose fits the corners
   bool estimatePose(Detection & detection, const CameraModel & camera) const;
 
   const DetectorParams & params() const {return params_;}

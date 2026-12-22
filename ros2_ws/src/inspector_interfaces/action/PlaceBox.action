@@ -1,0 +1,15 @@
+# Put the box in the gripper into a free slot of the shelf or bay the robot is docked at
+---
+# --- Result ---
+uint8 PLACED=0
+uint8 NOT_HOLDING=1     # the gripper was empty at the start, or lost the box on the way
+uint8 NO_SPACE=2        # every slot is taken, the box is still in the gripper
+uint8 NOT_SEEN=3        # released, but no box was seen in the slot afterwards
+uint8 ARM_FAILED=4      # the arm, gripper or box detector did not respond as it should
+uint8 CANCELED=5
+uint8 NOT_FOLDED=6      # the arm is still stretched out, message says what became of the box
+uint8 outcome
+string message
+---
+# --- Feedback ---
+string stage

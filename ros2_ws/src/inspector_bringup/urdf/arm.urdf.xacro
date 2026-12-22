@@ -1,0 +1,122 @@
+<?xml version="1.0"?>
+<!-- OpenMANIPULATOR-X on a raised plate, with a depth camera on the wrist and the joints ros2_control moves -->
+<!-- Input: path of config/arm.yaml, passed in because the build runs this file before anything is installed -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:include filename="$(find open_manipulator_description)/urdf/open_manipulator_x/open_manipulator_x_arm.urdf.xacro"/>
+
+  <!-- Joint that Gazebo moves to a commanded position -->
+  <xacro:macro name="position_joint" params="name">
+    <joint name="${name}">
+      <command_interface name="position"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="inspector_arm" params="config">
+    <xacro:property name="arm" value="${xacro.load_yaml(config)}"/>
+    <xacro:property name="mount" value="${arm['mount']}"/>
+    <xacro:property name="plate" value="${arm['plate']}"/>
+    <xacro:property name="column" value="${arm['column']}"/>
+    <xacro:property name="cam" value="${arm['wrist_camera']}"/>
+
+    <!-- Plate and column relative to the arm base, the plate reaches forward from the column -->
+    <xacro:property name="column_x" value="${column['x'] - mount['x']}"/>
+    <xacro:property name="column_h" value="${mount['z'] - plate['thickness'] - column['bottom_z']}"/>
+    <xacro:property name="column_z" value="${-plate['thickness'] - column_h / 2}"/>
+    <xacro:property name="plate_x" value="${column_x + (plate['length'] - column['width']) / 2}"/>
+
+    <xacro:macro name="plate_shape">
+      <origin xyz="${plate_x} 0 ${-plate['thickness'] / 2}"/>
+      <geometry><box size="${plate['length']} ${plate['width']} ${plate['thickness']}"/></geometry>
+    </xacro:macro>
+    <xacro:macro name="column_shape">
+      <origin xyz="${column_x} 0 ${column_z}"/>
+      <geometry><box size="${column['width']} ${column['width']} ${column_h}"/></geometry>
+    </xacro:macro>
+
+    <!-- Origin is the top of the plate, where the arm bolts on -->
+    <link name="arm_mount_link">
+      <inertial>
+        <origin xyz="${column_x} 0 ${-plate['thickness'] - column_h}"/>
+        <mass value="${column['mass']}"/>
+        <inertia ixx="0.002" ixy="0" ixz="0" iyy="0.002" iyz="0" izz="0.001"/>
+      </inertial>
+      <visual>
+        <xacro:plate_shape/>
+        <material name="aluminium"><color rgba="0.7 0.7 0.72 1"/></material>
+      </visual>
+      <visual>
+        <xacro:column_shape/>
+        <material name="aluminium"/>
+      </visual>
+      <collision><xacro:plate_shape/></collision>
+      <collision><xacro:column_shape/></collision>
+    </link>
+    <joint name="arm_joint" type="fixed">
+      <parent link="arm_mount_link"/>
+      <child link="link1"/>
+    </joint>
+
+    <xacro:open_manipulator_x prefix=""/>
+
+    <link name="wrist_camera_link">
+      <inertial>
+        <mass value="0.05"/>
+        <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/>
+      </inertial>
+      <visual><geometry><box size="0.02 0.07 0.02"/></geometry></visual>
+      <collision><geometry><box size="0.02 0.07 0.02"/></geometry></collision>
+    </link>
+    <joint name="wrist_camera_joint" type="fixed">
+      <origin xyz="${cam['x']} ${cam['y']} ${cam['z']}" rpy="0 ${cam['pitch']} 0"/>
+      <parent link="link5"/>
+      <child link="wrist_camera_link"/>
+    </joint>
+    <!-- Optical frame is z forward, x right, y down -->
+    <joint name="wrist_camera_optical_joint" type="fixed">
+      <origin xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+      <parent link="wrist_camera_link"/>
+      <child link="wrist_camera_optical_frame"/>
+    </joint>
+    <link name="wrist_camera_optical_frame"/>
+
+    <gazebo reference="wrist_camera_link">
+      <sensor name="wrist_camera" type="rgbd_camera">
+        <always_on>1</always_on>
+        <update_rate>${cam['rate_hz']}</update_rate>
+        <!-- Gazebo adds /image, /depth_image, /points and /camera_info to this topic -->
+        <topic>/wrist_camera</topic>
+        <gz_frame_id>wrist_camera_optical_frame</gz_frame_id>
+        <camera>
+          <horizontal_fov>${cam['hfov_rad']}</horizontal_fov>
+          <image>
+            <width>${cam['width']}</width>
+            <height>${cam['height']}</height>
+            <format>R8G8B8</format>
+          </image>
+          <clip>
+            <near>${cam['near_m']}</near>
+            <far>${cam['far_m']}</far>
+          </clip>
+        </camera>
+      </sensor>
+    </gazebo>
+
+    <ros2_control name="arm" type="system">
+      <hardware>
+        <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+      </hardware>
+      <xacro:position_joint name="joint1"/>
+      <xacro:position_joint name="joint2"/>
+      <xacro:position_joint name="joint3"/>
+      <xacro:position_joint name="joint4"/>
+      <xacro:position_joint name="gripper_left_joint"/>
+      <!-- Follows the left finger, as the URDF mimic tag says -->
+      <joint name="gripper_right_joint">
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+    </ros2_control>
+  </xacro:macro>
+</robot>
