@@ -279,9 +279,10 @@ def test_dock_pose_is_the_marker_with_the_heading_from_the_map(harness, robot):
     publisher = harness.node.create_publisher(MarkerDetectionArray, '/detections', 10)
 
     # The other marker is 9 m away, so mixing the two up would show
+    # The first two sights of the right one have no usable pose
     seen = MarkerDetectionArray()
     seen.header.frame_id = 'camera'
-    for marker_id, distance_m in ((1, 9.0), (0, 2.0)):
+    for marker_id, distance_m in ((1, 9.0), (0, -1.0), (0, math.nan), (0, 2.0)):
         marker = MarkerDetection(marker_id=marker_id, distance_m=distance_m)
         marker.pose.position.x = 0.5
         marker.pose.position.z = distance_m

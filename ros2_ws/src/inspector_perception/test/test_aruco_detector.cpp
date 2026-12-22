@@ -226,6 +226,28 @@ TEST(Pose, CornersWithoutAnAreaGiveNoPose)
   on_one_line.corners = {{{100.0F, 240.0F}, {200.0F, 240.0F}, {300.0F, 240.0F}, {400.0F, 240.0F}}};
   EXPECT_FALSE(detector.estimatePose(on_one_line, pinholeCamera()));
   EXPECT_FALSE(on_one_line.has_pose);
+
+  // Rounding gives this line an area just above 0
+  Detection on_a_slanted_line;
+  for (int i = 0; i < 4; ++i) {
+    on_a_slanted_line.corners[i] = {100.1F + 33.7F * i, 50.3F + 21.9F * i};
+  }
+  EXPECT_FALSE(detector.estimatePose(on_a_slanted_line, pinholeCamera()));
+}
+
+TEST(Pose, CornersThatAreNoSquareGiveNoPose)
+{
+  ArucoDetector detector(DetectorParams{});
+  Detection not_a_number;
+  not_a_number.corners = {{{100.0F, 100.0F}, {200.0F, 100.0F}, {200.0F, 200.0F}, {NAN, 200.0F}}};
+  EXPECT_FALSE(detector.estimatePose(not_a_number, pinholeCamera()));
+
+  // Two sides cross, and the triangles beside the crossing differ in size
+  Detection crossed;
+  crossed.corners = {{{100.0F, 100.0F}, {300.0F, 100.0F}, {150.0F, 300.0F}, {200.0F, 300.0F}}};
+  EXPECT_FALSE(detector.estimatePose(crossed, pinholeCamera()));
+  EXPECT_FALSE(crossed.has_pose);
+  EXPECT_EQ(crossed.tvec, cv::Vec3d(0.0, 0.0, 0.0));
 }
 
 TEST(Pose, MarkerFacingCameraIsHalfTurnAboutX)
@@ -252,6 +274,25 @@ TEST(Pose, DistanceFollowsPinholeModel)
   EXPECT_NEAR(found[0].tvec[0], 0.0, 0.005);
   EXPECT_NEAR(found[0].tvec[1], 0.0, 0.005);
   EXPECT_LT(found[0].reprojection_error_px, 1.0);
+}
+
+TEST(Pose, PerfectSquareInTheImageHasAnExactPose)
+{
+  const auto camera = makeCameraModel({554, 0, 320, 0, 554, 240, 0, 0, 1}, {}, "");
+  // Left, top and side (px) of squares that some solvers answer with NaN or a pose 9 px off
+  const std::vector<std::array<float, 3>> squares = {
+    {376, 131, 157}, {261, 57, 168}, {307, 20, 196}};
+  for (const auto & [left, top, side] : squares) {
+    Detection d;
+    d.corners = {{
+      {left, top}, {left + side, top}, {left + side, top + side}, {left, top + side}}};
+    ASSERT_TRUE(ArucoDetector(DetectorParams{}).estimatePose(d, camera)) << "side " << side;
+    const double depth_m = 0.15 * 554.0 / side;
+    EXPECT_NEAR(d.tvec[0], (left + side / 2.0 - 320.0) / 554.0 * depth_m, 1e-3);
+    EXPECT_NEAR(d.tvec[1], (top + side / 2.0 - 240.0) / 554.0 * depth_m, 1e-3);
+    EXPECT_NEAR(d.tvec[2], depth_m, 1e-3);
+    EXPECT_LT(d.reprojection_error_px, 0.1);
+  }
 }
 
 TEST(Pose, OffCentreMarkerGivesLateralOffset)

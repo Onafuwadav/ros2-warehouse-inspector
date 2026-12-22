@@ -374,7 +374,9 @@ private:
     }
     const auto & station = stations_.at(logic_.station());
     for (const auto & marker : msg.detections) {
-      if (marker.marker_id != station.marker_id || marker.distance_m <= 0.0F) {
+      // Also false for NaN, which the docking server would pass on to the wheels
+      const bool has_pose = marker.distance_m > 0.0F;
+      if (marker.marker_id != station.marker_id || !has_pose) {
         continue;
       }
       geometry_msgs::msg::PoseStamped in_camera;

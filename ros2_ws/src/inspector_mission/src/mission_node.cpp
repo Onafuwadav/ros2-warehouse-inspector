@@ -328,7 +328,9 @@ private:
     const inspector_interfaces::msg::MarkerDetection & detection)
   {
     const auto truth = marker_positions_.find(detection.marker_id);
-    if (detection.distance_m <= 0.0F || truth == marker_positions_.end()) {
+    // Also false for NaN
+    const bool has_pose = detection.distance_m > 0.0F;
+    if (!has_pose || truth == marker_positions_.end()) {
       return -1.0;
     }
     geometry_msgs::msg::PointStamped in_camera;
