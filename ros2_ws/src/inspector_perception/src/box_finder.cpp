@@ -31,9 +31,12 @@ void check(bool ok, const std::string & what)
 
 double hueOf(double red, double green, double blue)
 {
+  if (!std::isfinite(red) || !std::isfinite(green) || !std::isfinite(blue)) {
+    throw std::invalid_argument("hueOf: colour values must be numbers");
+  }
   const double high = std::max({red, green, blue});
   const double low = std::min({red, green, blue});
-  if (!(low >= 0.0 && high <= 1.0)) {
+  if (low < 0.0 || high > 1.0) {
     throw std::invalid_argument("hueOf: colour values must be between 0 and 1");
   }
   if (high - low < 1e-6) {

@@ -133,7 +133,10 @@ TEST(HueOf, RejectsGreyAndOutOfRange)
   EXPECT_THROW(hueOf(0.5, 0.5, 0.5), std::invalid_argument);
   EXPECT_THROW(hueOf(-0.1, 0.5, 0.5), std::invalid_argument);
   EXPECT_THROW(hueOf(1.0, 0.5, 1.1), std::invalid_argument);
-  EXPECT_THROW(hueOf(std::nan(""), 0.5, 0.5), std::invalid_argument);
+  // Whether min and max pass NaN on depends on where it stands
+  EXPECT_THROW(hueOf(std::nan(""), 0.5, 0.2), std::invalid_argument);
+  EXPECT_THROW(hueOf(0.5, std::nan(""), 0.2), std::invalid_argument);
+  EXPECT_THROW(hueOf(0.5, 0.2, std::nan("")), std::invalid_argument);
 }
 
 TEST(BoxFinder, FindsTheCentreOfEachBoxAndItsColour)

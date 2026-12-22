@@ -15,7 +15,8 @@ from tf2_ros import StaticTransformBroadcaster
 
 # Only reached when something is broken
 TIMEOUT_S = 20.0
-FRAME_TIMEOUT_S = 2.0
+# How long the node waits for a frame: long enough for a busy machine, or not to hold up a test
+PATIENT_S, IMPATIENT_S = 15.0, 2.0
 
 FOCAL_PX = 230.0
 WIDTH, HEIGHT = 320, 240
@@ -39,11 +40,11 @@ def draw(x: float, y: float) -> tuple:
 # Camera and operator around the node under test
 class Camera:
 
-    def __init__(self):
+    def __init__(self, frame_timeout_s: float):
         self.process = subprocess.Popen([
             os.environ['BOX_DETECTOR_NODE'], '--ros-args', '-p', 'colours:=[red]',
             '-p', 'colours_rgb:=[0.8, 0.1, 0.1]', '-p', f'box_size_m:={BOX_M}',
-            '-p', f'surface_z_m:={SURFACE_Z_M}', '-p', f'frame_timeout_s:={FRAME_TIMEOUT_S}'])
+            '-p', f'surface_z_m:={SURFACE_Z_M}', '-p', f'frame_timeout_s:={frame_timeout_s}'])
         rclpy.init()
         self.node = rclpy.create_node('box_detector_test')
         self.image = self.node.create_publisher(Image, 'image', 5)
@@ -114,8 +115,8 @@ class Camera:
 
 
 @pytest.fixture
-def camera():
-    camera = Camera()
+def camera(request):
+    camera = Camera(getattr(request, 'param', PATIENT_S))
     yield camera
     camera.close()
 
@@ -147,6 +148,7 @@ def test_every_caller_that_waits_gets_an_answer(camera):
         assert camera.answer(future, draw(0.37, 0.12)).success
 
 
+@pytest.mark.parametrize('camera', [IMPATIENT_S], indirect=True)
 def test_a_silent_camera_is_an_error_and_the_next_request_works(camera):
     answer = camera.answer(camera.ask())
     assert not answer.success
