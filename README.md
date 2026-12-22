@@ -233,7 +233,7 @@ bash eval/run_laps.sh 10 imitation_
 python3 eval/compare_controllers.py nav2 imitation --runs 10
 python3 eval/update_readme.py
 ```
-The laps and sweeps need the simulation, Nav2 and the inspection nodes running. Start navigation without the arm for the `nav2_` laps, then again with `controller:=policy` for the `imitation_` laps. `capture_frames.py` moves the robot itself, so stop everything and start only `warehouse.launch.py` for it. The deliveries need the robot started with its arm, as in [Move boxes with the arm](#move-boxes-with-the-arm)
+The laps and sweeps need the simulation, Nav2 and the inspection nodes running. Start navigation with `camera:=false` for the `nav2_` laps, then again with `camera:=false controller:=policy` for the `imitation_` laps, both without the arm. `capture_frames.py` moves the robot itself, so stop everything and start only `warehouse.launch.py` for it. The deliveries need the robot started with its arm, as in [Move boxes with the arm](#move-boxes-with-the-arm)
 
 ## Results
 

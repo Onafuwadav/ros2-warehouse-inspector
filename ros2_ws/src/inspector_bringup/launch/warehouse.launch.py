@@ -75,6 +75,9 @@ def generate_launch_description():
         DeclareLaunchArgument('arm', default_value='false',
                               description='true = robot carries the arm, and shelves hold boxes'),
 
+        DeclareLaunchArgument('camera', default_value='true',
+                              description='false = no inspection camera, which saves computing'),
+
         # Spawn pose
         DeclareLaunchArgument('x_pose', default_value='-6.0'),
         DeclareLaunchArgument('y_pose', default_value='0.0'),
@@ -152,6 +155,7 @@ def generate_launch_description():
             'config_file': os.path.join(bringup_dir, 'config', 'camera_bridge.yaml'),
             'use_sim_time': True,
         }],
+        condition=IfCondition(LaunchConfiguration('camera')),
     )
 
     # Lazy: Gazebo only renders the wrist camera while something subscribes

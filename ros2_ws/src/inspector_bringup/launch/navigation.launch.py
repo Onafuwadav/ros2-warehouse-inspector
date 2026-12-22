@@ -30,6 +30,8 @@ def generate_launch_description():
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('arm', default_value='false',
                               description='true = robot carries the arm, and shelves hold boxes'),
+        DeclareLaunchArgument('camera', default_value='true',
+                              description='false = no inspection camera, which saves computing'),
         DeclareLaunchArgument('controller', default_value='nav2', choices=['nav2', 'policy'],
                               description='What follows the path: Nav2 or the trained network'),
         DeclareLaunchArgument(
@@ -51,6 +53,7 @@ def generate_launch_description():
             os.path.join(bringup_dir, 'launch', 'warehouse.launch.py')),
         launch_arguments={'headless': LaunchConfiguration('headless'),
                           'arm': LaunchConfiguration('arm'),
+                          'camera': LaunchConfiguration('camera'),
                           'rviz': 'false'}.items(),
         condition=IfCondition(sim),
     )
