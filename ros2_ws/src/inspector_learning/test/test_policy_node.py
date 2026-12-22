@@ -218,12 +218,13 @@ def test_speed_builds_up_within_the_limit(node):
 def run_main(monkeypatch):
     before = signal.getsignal(signal.SIGTERM)
 
-    def run(wait, model=MODEL):
+    def run(wait, *settings):
         sent = []
         monkeypatch.setattr(PolicyNode, '_send', lambda self, speed: sent.append(tuple(speed)))
         monkeypatch.setattr(
             policy_node.SingleThreadedExecutor, 'spin_once', lambda self, timeout_sec: wait())
-        policy_node.main(['--ros-args', '-p', f'model:={model}'])
+        policy_node.main(['--ros-args'] + [
+            word for setting in settings or [f'model:={MODEL}'] for word in ('-p', setting)])
         return sent
     yield run
     signal.signal(signal.SIGTERM, before)
@@ -234,13 +235,36 @@ def test_robot_is_stopped_when_the_node_is_told_to_end(run_main, ask):
     assert run_main(lambda: os.kill(os.getpid(), ask)) == [(0.0, 0.0)]
 
 
-def test_unusable_model_ends_the_node_with_a_reason(run_main, tmp_path, capfd):
+@pytest.mark.parametrize('settings, reason', [
+    (['model:=/nowhere/missing.onnx'], 'cannot use the model missing.onnx'),
+    (['rate_hz:=20.0'], 'must name an ONNX file'),
+    # A whole number is another type of parameter
+    ([f'model:={MODEL}', 'rate_hz:=20'], 'rate_hz')])
+def test_unusable_settings_end_the_node_with_a_reason(run_main, capfd, settings, reason):
     with pytest.raises(SystemExit) as ended:
-        run_main(lambda: None, tmp_path / 'missing.onnx')
+        run_main(lambda: None, *settings)
     assert ended.value.code == 1
     printed = ''.join(capfd.readouterr())
-    assert 'cannot use the model missing.onnx' in printed
-    assert str(tmp_path) not in printed
+    assert reason in printed
+    assert '/nowhere' not in printed
+
+
+def test_ctrl_c_while_starting_ends_quietly(run_main, monkeypatch):
+    def interrupted(model):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(policy_node, 'Policy', interrupted)
+    assert run_main(lambda: None) == []
+
+
+def test_error_while_driving_stops_the_robot_and_is_shown(run_main, monkeypatch):
+    sent = []
+
+    def fail():
+        monkeypatch.setattr(PolicyNode, '_send', lambda self, speed: sent.append(tuple(speed)))
+        raise RuntimeError('unexpected')
+    with pytest.raises(RuntimeError, match='unexpected'):
+        run_main(fail)
+    assert sent == [(0.0, 0.0)]
 
 
 @pytest.mark.parametrize('params', [

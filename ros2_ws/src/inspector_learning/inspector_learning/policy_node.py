@@ -15,6 +15,7 @@ from inspector_learning.observation import observe
 from inspector_learning.policy import limit_change, Policy
 import numpy as np
 import rclpy
+from rclpy.exceptions import ParameterException
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.logging import get_logger
 from rclpy.node import Node
@@ -28,7 +29,10 @@ class PolicyNode(Node):
 
     def __init__(self, **kwargs):
         super().__init__('policy_node', **kwargs)
-        self._policy = Policy(pathlib.Path(self.declare_parameter('model', '').value))
+        model = self.declare_parameter('model', '').value
+        if not model:
+            raise ValueError('the parameter model must name an ONNX file')
+        self._policy = Policy(pathlib.Path(model))
         self._max_accel = np.array(self.declare_parameter('max_accel', [2.5, 3.2]).value)
         rate_hz = self.declare_parameter('rate_hz', 20.0).value
         max_age_s = self.declare_parameter('max_input_age_s', 0.5).value
@@ -109,24 +113,27 @@ def main(args=None):
     rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
     # Being told to end is the same as Ctrl+C
     signal.signal(signal.SIGTERM, signal.default_int_handler)
+    node = None
     try:
         node = PolicyNode()
-    except (RuntimeError, ValueError) as e:
-        get_logger('policy_node').fatal(str(e))
-        rclpy.try_shutdown()
-        raise SystemExit(1) from None
-    executor = SingleThreadedExecutor()
-    executor.add_node(node)
-    try:
+        executor = SingleThreadedExecutor()
+        executor.add_node(node)
         while rclpy.ok():
             executor.spin_once(timeout_sec=WAIT_STEP_S)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except (RuntimeError, ValueError, ParameterException) as e:
+        # Only start-up may fail like this, once it drives an error must show where it is
+        if node is not None:
+            raise
+        get_logger('policy_node').fatal(str(e))
+        raise SystemExit(1) from None
     finally:
         # The wheels keep their last speed when no more commands come
-        if rclpy.ok():
-            node.stop()
-        node.destroy_node()
+        if node is not None:
+            if rclpy.ok():
+                node.stop()
+            node.destroy_node()
         rclpy.try_shutdown()
 
 
