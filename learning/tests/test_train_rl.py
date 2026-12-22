@@ -12,6 +12,7 @@ import pytest
 import torch
 import train_rl
 from train_rl import KeepBest, Score, SteeringPolicy
+import warehouse_env
 from warehouse_env import WarehouseEnv
 
 
@@ -77,8 +78,9 @@ def test_drives_are_scored(monkeypatch):
         score = train_rl.check(workers, Always(0.0, 0.0), 1, position_error_m=0.0, crossings=True)
         assert score.arrived == score.touched == 0.0
         assert math.isnan(score.time_s)
-        # A robot that stands still pays for every step, and next to nothing for room
-        assert -13.0 < score.reward < -11.5
+        # A robot that stands still pays for the time of every drive, and for nothing else
+        steps = warehouse_env.TIME_LIMIT_S / warehouse_env.STEP_S
+        assert score.reward == pytest.approx(-warehouse_env.TIME_COST * steps, abs=0.1)
         good = train_rl.check(workers, net.load(train_rl.IMITATION), 1, position_error_m=0.0,
                               crossings=True)
     assert good.arrived == 1.0

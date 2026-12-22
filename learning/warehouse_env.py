@@ -18,8 +18,8 @@ STEP_S = 0.1
 # Every so many steps there is a new laser scan, and a new path
 SCAN_STEPS = 2
 PLAN_STEPS = 10
-# Longest drive before it counts as failed (s)
-TIME_LIMIT_S = 60.0
+# Longest drive before it counts as failed (s), the longest way at top speed takes 60 s
+TIME_LIMIT_S = 90.0
 # When Nav2 calls a goal reached (m, rad)
 GOAL_M = 0.05
 GOAL_RAD = 0.25
@@ -29,9 +29,12 @@ SHELVES_SHARE = 0.3
 # Room around the goal of all other drives, and around the start of most of them (m)
 CLEARANCE_M = 0.35
 # Share of all drives that start right beside something, to learn how to get out of there
-TIGHT_SHARE = 0.2
-# Room around the robot's middle there, from where the collision monitor would just let it go (m)
-TIGHT_M = (0.24, 0.3)
+TIGHT_SHARE = 0.15
+# Room around the robot's middle there, any closer the collision monitor may never let it go (m)
+TIGHT_M = (0.26, 0.3)
+# Share of all drives that start this close to the goal (m), to learn how to end a drive
+NEAR_SHARE = 0.1
+NEAR_M = 0.3
 # Spread of the start around a shelf's waypoint (m, rad)
 START_SPREAD = np.array([0.05, 0.05, 0.15])
 # Largest spread (standard deviation) of the error in the robot's own x and y, drawn for each drive
@@ -91,6 +94,13 @@ class WarehouseEnv(gymnasium.Env):
             if least_m <= self._warehouse.distance_to_boxes(place)[0] <= largest_m:
                 return np.array([*place, self.np_random.uniform(-math.pi, math.pi)])
 
+    # goal as x, y, yaw -> place beside it with any heading
+    def _draw_near(self, goal: np.ndarray) -> np.ndarray:
+        while True:
+            place = goal[:2] + self.np_random.uniform(-NEAR_M, NEAR_M, 2)
+            if self._warehouse.distance_to_boxes(place)[0] >= TIGHT_M[0]:
+                return np.array([*place, self.np_random.uniform(-math.pi, math.pi)])
+
     # -> random drive of one of the kinds above
     def _draw_drive(self) -> Drive:
         kind = 0.0 if self._crossings else self.np_random.random()
@@ -103,8 +113,11 @@ class WarehouseEnv(gymnasium.Env):
             start = start + self.np_random.uniform(-START_SPREAD, START_SPREAD)
         else:
             start, goal = self._draw_place(CLEARANCE_M), self._draw_place(CLEARANCE_M)
-        if not self._crossings and self.np_random.random() < TIGHT_SHARE:
+        other = 1.0 if self._crossings else self.np_random.random()
+        if other < TIGHT_SHARE:
             start = self._draw_place(*TIGHT_M)
+        elif other < TIGHT_SHARE + NEAR_SHARE:
+            start = self._draw_near(goal)
         error = self._position_error_m
         if error is None:
             error = self.np_random.uniform(0.0, POSITION_ERROR_M)
