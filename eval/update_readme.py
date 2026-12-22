@@ -63,6 +63,21 @@ DELIVERY_COLS = [
     ('knocked', 'Other boxes knocked'),
 ]
 
+LEARNING_COLS = [
+    ('controller', 'Controller'),
+    ('laps', 'Laps'),
+    ('unfinished_laps', 'Unfinished laps'),
+    ('success_rate', 'Success rate (%)'),
+    ('mean_lap_s', 'Mean lap (s)'),
+    ('mean_time_to_goal_s', 'Mean time to goal (s)'),
+    ('max_time_to_goal_s', 'Worst time to goal (s)'),
+    ('collisions', 'Collisions'),
+    ('least_room_cm', 'Least room around the robot (cm)'),
+]
+
+# How the README names the controllers of eval/compare_controllers.py
+CONTROLLER_NAMES = {'nav2': 'Nav2', 'imitation': 'Imitation'}
+
 # How the README names the scenarios of eval/run_deliveries.py
 SCENARIO_NAMES = {
     'get': 'Get from a named shelf',
@@ -111,6 +126,11 @@ def delivery_body(metrics: dict) -> str:
     return table([dict(r, scenario=SCENARIO_NAMES[r['scenario']]) for r in rows], DELIVERY_COLS)
 
 
+def learning_body(metrics: dict) -> str:
+    return table([dict(r, controller=CONTROLLER_NAMES[r['controller']])
+                  for r in metrics['controllers']], LEARNING_COLS)
+
+
 # README marker name -> results file and the function that turns its metrics into Markdown
 SECTIONS = {
     'nav': ('nav_success', nav_body),
@@ -118,6 +138,7 @@ SECTIONS = {
     'focus': ('focus_vs_blur', focus_body),
     'latency': ('perception_latency', latency_body),
     'deliveries': ('delivery_success', delivery_body),
+    'learning': ('learning', learning_body),
 }
 
 

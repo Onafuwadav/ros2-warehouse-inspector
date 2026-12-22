@@ -12,6 +12,7 @@ import sys
 
 import capture_frames
 import common
+import compare_controllers
 import cv2
 import delivery_success
 import detection_rate
@@ -292,6 +293,69 @@ def test_results_scripts_read_what_the_recorder_writes(tmp_path):
     assert nav_success.compute({'blur0_01': rows})['total']['mean_dwell_s'] == 0.5
     stages = perception_latency.compute(runs, 10.0)['stages']
     assert [stage['mean_ms'] for stage in stages] == [5.0, 1.0, 2.0]
+
+
+# 8 beams 45 degrees apart starting straight ahead, all 3 m long except the given one
+@pytest.mark.parametrize('beam, range_m, expected', [
+    (0, 0.5325, 0.4), (2, 0.253, 0.1), (4, 0.1, 0.0),
+    # Ends 0.2325 m ahead and 0.2325 m aside, so 0.1 m and 0.0795 m from the body's corner
+    (1, 0.2325 * math.sqrt(2), math.hypot(0.1, 0.0795))])
+def test_room_is_measured_from_the_robots_body(beam, range_m, expected):
+    ranges = [3.0] * 8
+    ranges[beam] = range_m
+    assert record_run.room_around(ranges, 0.0, math.pi / 4) == pytest.approx(expected)
+
+
+def test_room_without_echoes_is_infinite():
+    assert record_run.room_around([math.inf, math.nan], 0.0, 1.0) == math.inf
+    assert record_run.room_around([], 0.0, 1.0) == math.inf
+
+
+@pytest.mark.parametrize('touches, expected', [
+    ([], 0), ([1.0], 1), ([1.0, 1.2, 1.4], 1), ([1.0, 2.9, 4.8], 1), ([1.0, 3.5], 2)])
+def test_touches_close_together_are_one_collision(touches, expected):
+    rows = [{'stamp': str(t), 'room_m': '0.0'} for t in touches]
+    assert compare_controllers.count_collisions(
+        rows + [{'stamp': '9', 'room_m': '0.01'}]) == expected
+
+
+# Lap with one failed waypoint out of 3, then one that is clean but slower
+def test_controller_summary():
+    def results(*rows):
+        return [{'stamp': str(s), 'status': str(status), 'dwell_s': '1.0'} for s, status in rows]
+    laps = [('nav2_01', results((10, 0), (20, 4), (30, 0)),
+             [{'stamp': '1', 'room_m': '0.0'}, {'stamp': '2', 'room_m': '0.3'}]),
+            ('nav2_02', results((10, 0), (30, 0), (50, 0)), [{'stamp': '1', 'room_m': '0.123'}])]
+    assert compare_controllers.summarise('nav2', laps, 1) == {
+        'controller': 'nav2', 'laps': 2, 'unfinished_laps': 1, 'attempted': 6,
+        'success_rate': 83.3, 'mean_lap_s': 30.0, 'mean_time_to_goal_s': 15.7,
+        'max_time_to_goal_s': 19.0, 'collisions': 1, 'least_room_cm': 0.0}
+    rows = compare_controllers.lap_rows('nav2', laps)
+    assert [(r['run'], r['collisions'], r['least_room_cm']) for r in rows] == [
+        ('nav2_01', 1, 0.0), ('nav2_02', 0, 12.3)]
+    with pytest.raises(ValueError, match='nav2_03'):
+        compare_controllers.lap_rows('nav2', [('nav2_03', laps[0][1], [])])
+
+
+def test_unfinished_laps_are_reported(tmp_path, monkeypatch):
+    for name in ('nav2_01', 'imitation_01', 'unfinished_imitation_02'):
+        run = tmp_path / 'runs' / name
+        run.mkdir(parents=True)
+        (run / 'inspection_results.csv').write_text('stamp,status,dwell_s\n10,0,1\n30,0,1\n')
+        (run / 'room.csv').write_text('stamp,room_m\n10,0.2\n')
+    monkeypatch.setattr(common, 'RESULTS_DIR', tmp_path)
+
+    def compare(runs):
+        monkeypatch.setattr(sys, 'argv', [
+            'compare_controllers.py', 'nav2', 'imitation', '--runs', str(runs),
+            '--runs-dir', str(tmp_path / 'runs')])
+        compare_controllers.main()
+    compare(1)
+    rows = json.loads((tmp_path / 'learning.json').read_text())['metrics']['controllers']
+    assert [(r['controller'], r['laps'], r['unfinished_laps']) for r in rows] == [
+        ('nav2', 1, 0), ('imitation', 1, 1)]
+    with pytest.raises(SystemExit, match='1 finished laps, not 2'):
+        compare(2)
 
 
 # Ten trials of every seed, with the config files the simulation uses
