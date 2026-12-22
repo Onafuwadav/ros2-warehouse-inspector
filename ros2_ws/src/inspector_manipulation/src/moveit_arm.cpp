@@ -1,0 +1,351 @@
+// MoveIt arm: plans free moves with OMPL, times straight ones itself, and keeps the planning scene
+
+#include "moveit_arm.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <future>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "moveit/robot_model/robot_model.hpp"
+#include "moveit/robot_state/robot_state.hpp"
+#include "moveit/robot_trajectory/robot_trajectory.hpp"
+#include "moveit/trajectory_processing/time_optimal_trajectory_generation.hpp"
+#include "moveit_msgs/msg/attached_collision_object.hpp"
+#include "moveit_msgs/msg/collision_object.hpp"
+#include "moveit_msgs/msg/robot_trajectory.hpp"
+#include "shape_msgs/msg/solid_primitive.hpp"
+
+namespace inspector_manipulation
+{
+
+namespace
+{
+
+// Names from the arm model and config/inspector_arm.srdf
+constexpr char kArmGroup[] = "arm";
+constexpr char kGripperLink[] = "end_effector_link";
+constexpr char kLeftFinger[] = "gripper_left_joint";
+constexpr char kRightFinger[] = "gripper_right_joint";
+constexpr char kCarriedBox[] = "carried_box";
+constexpr char kCabinet[] = "cabinet";
+constexpr char kBoard[] = "board";
+const std::vector<std::string> kGripperLinks{
+  "gripper_left_link", "gripper_right_link", "link5", "wrist_camera_link"};
+
+using moveit_msgs::msg::CollisionObject;
+
+// Robot model -> kinematics in the model's root frame, base_footprint
+// Throws std::runtime_error if a joint is missing
+ArmKinematics makeKinematics(const moveit::core::RobotModelConstPtr & model)
+{
+  const auto offset = [&](const std::string & joint) -> Eigen::Vector3d {
+      const auto * j = model->getJointModel(joint);
+      if (!j) {throw std::runtime_error("robot model has no joint " + joint);}
+      return j->getChildLinkModel()->getJointOriginTransform().translation();
+    };
+  moveit::core::RobotState state(model);
+  state.setToDefaultValues();
+  state.update();
+  const Eigen::Vector3d base = state.getGlobalLinkTransform("link2").translation();
+  const Eigen::Vector3d elbow = offset("joint3");
+
+  ArmGeometry geometry;
+  geometry.base_x = base.x();
+  geometry.base_y = base.y();
+  geometry.shoulder_z = base.z() + offset("joint2").z();
+  geometry.upper_arm_x = elbow.x();
+  geometry.upper_arm_z = elbow.z();
+  geometry.forearm = offset("joint4").x();
+  geometry.hand = offset("end_effector_joint").x();
+
+  JointLimits limits;
+  const auto names = std::array<std::string, 4>{"joint1", "joint2", "joint3", "joint4"};
+  for (std::size_t i = 0; i < names.size(); ++i) {
+    const auto & bounds = model->getVariableBounds(names[i]);
+    limits.lower[i] = bounds.min_position_;
+    limits.upper[i] = bounds.max_position_;
+  }
+  return ArmKinematics(geometry, limits);
+}
+
+geometry_msgs::msg::Pose at(double x, double y, double z)
+{
+  geometry_msgs::msg::Pose pose;
+  pose.position.x = x;
+  pose.position.y = y;
+  pose.position.z = z;
+  pose.orientation.w = 1.0;
+  return pose;
+}
+
+CollisionObject solidBox(
+  const std::string & id, const std::string & frame, const geometry_msgs::msg::Pose & pose,
+  double size_x, double size_y, double size_z)
+{
+  shape_msgs::msg::SolidPrimitive shape;
+  shape.type = shape_msgs::msg::SolidPrimitive::BOX;
+  shape.dimensions = {size_x, size_y, size_z};
+  CollisionObject object;
+  object.id = id;
+  object.header.frame_id = frame;
+  object.pose = at(0.0, 0.0, 0.0);
+  object.primitives.push_back(shape);
+  object.primitive_poses.push_back(pose);
+  object.operation = CollisionObject::ADD;
+  return object;
+}
+
+}  // namespace
+
+MoveItArm::MoveItArm(const rclcpp::Node::SharedPtr & node, MoveItArmConfig config)
+: node_(node), config_(std::move(config)), move_group_(node, kArmGroup)
+{
+  if (config_.box_size_m.size() != 3) {
+    throw std::runtime_error("box_size_m needs width, depth and height");
+  }
+  kinematics_ = std::make_unique<ArmKinematics>(makeKinematics(move_group_.getRobotModel()));
+  move_group_.setPoseReferenceFrame(config_.base_frame);
+  move_group_.setMaxVelocityScalingFactor(config_.free_speed);
+  move_group_.setMaxAccelerationScalingFactor(config_.free_speed);
+  move_group_.setPlanningTime(3.0);
+  move_group_.setNumPlanningAttempts(4);
+
+  gripper_ = rclcpp_action::create_client<GripperCommand>(node_, "gripper_command");
+  detector_ = node_->create_client<DetectBoxes>("detect_boxes");
+}
+
+bool MoveItArm::moveTo(const GripperPose & pose)
+{
+  const auto joints = kinematics_->solve(pose);
+  if (!joints) {
+    RCLCPP_WARN(
+      node_->get_logger(), "Pose (%.3f, %.3f, %.3f) is out of reach", pose.x, pose.y, pose.z);
+    return false;
+  }
+  move_group_.setStartStateToCurrentState();
+  if (!move_group_.setJointValueTarget(std::vector<double>(joints->begin(), joints->end()))) {
+    return false;
+  }
+  moveit::planning_interface::MoveGroupInterface::Plan plan;
+  return static_cast<bool>(move_group_.plan(plan)) && execute(plan.trajectory);
+}
+
+bool MoveItArm::execute(const moveit_msgs::msg::RobotTrajectory & trajectory)
+{
+  if (!move_group_.execute(trajectory)) {
+    return false;
+  }
+  // The controller reports success within its tolerance, while the joints still close the last gap
+  node_->get_clock()->sleep_for(rclcpp::Duration::from_seconds(config_.settle_s));
+  return true;
+}
+
+bool MoveItArm::moveStraight(const GripperPose & pose)
+{
+  const auto start = currentState();
+  if (!start) {
+    return false;
+  }
+  JointAngles from{};
+  start->copyJointGroupPositions(kArmGroup, from.data());
+  auto line = kinematics_->straightLine(
+    kinematics_->forward(from), pose, config_.straight_step_m);
+  if (line.empty()) {
+    RCLCPP_WARN(node_->get_logger(), "No straight line to (%.3f, %.3f, %.3f)",
+      pose.x, pose.y, pose.z);
+    return false;
+  }
+
+  robot_trajectory::RobotTrajectory trajectory(move_group_.getRobotModel(), kArmGroup);
+  for (const auto & joints : line) {
+    moveit::core::RobotState state(*start);
+    state.setJointGroupPositions(kArmGroup, joints.data());
+    trajectory.addSuffixWayPoint(state, 0.0);
+  }
+  const trajectory_processing::TimeOptimalTrajectoryGeneration timing;
+  if (!timing.computeTimeStamps(trajectory, config_.straight_speed, config_.straight_speed)) {
+    return false;
+  }
+  moveit_msgs::msg::RobotTrajectory message;
+  trajectory.getRobotTrajectoryMsg(message);
+  return execute(message);
+}
+
+bool MoveItArm::openGripper()
+{
+  return moveGripper(config_.open_position_m);
+}
+
+bool MoveItArm::closeGripper()
+{
+  if (!moveGripper(config_.closed_position_m)) {
+    return false;
+  }
+  // Both fingers keep pushing at full force from here, and the pair drifts sideways with the box
+  // Holding the left one just inside where it stopped gives the right one something to press on
+  const auto stopped_at = fingerPosition();
+  return stopped_at &&
+         moveGripper(std::max(*stopped_at - config_.squeeze_m, config_.closed_position_m));
+}
+
+bool MoveItArm::moveGripper(double position_m)
+{
+  const auto timeout = std::chrono::duration<double>(config_.response_timeout_s);
+  GripperCommand::Goal goal;
+  goal.command.position = position_m;
+  auto sent = gripper_->async_send_goal(goal);
+  if (sent.wait_for(timeout) != std::future_status::ready) {
+    RCLCPP_ERROR(node_->get_logger(), "No answer from the gripper controller");
+    return false;
+  }
+  const auto handle = sent.get();
+  if (!handle) {
+    return false;
+  }
+  auto finished = gripper_->async_get_result(handle);
+  if (finished.wait_for(timeout) != std::future_status::ready) {
+    RCLCPP_ERROR(node_->get_logger(), "The gripper did not finish moving");
+    return false;
+  }
+  // Stopping early on a box counts as success, so PickPlace has to look at the fingers
+  return finished.get().code == rclcpp_action::ResultCode::SUCCEEDED;
+}
+
+moveit::core::RobotStatePtr MoveItArm::currentState()
+{
+  // The wheels report on the same topic, and until the arm does its joints read 0
+  if (!move_group_.startStateMonitor(5.0)) {
+    RCLCPP_ERROR(node_->get_logger(), "No joint states from the arm");
+    return nullptr;
+  }
+  return move_group_.getCurrentState(1.0);
+}
+
+std::optional<double> MoveItArm::fingerPosition()
+{
+  const auto state = currentState();
+  if (!state) {
+    return std::nullopt;
+  }
+  // Both, because the pair can sit a little to one side of the middle
+  return (state->getVariablePosition(kLeftFinger) +
+         state->getVariablePosition(kRightFinger)) / 2.0;
+}
+
+std::optional<std::vector<Box>> MoveItArm::findBoxes()
+{
+  if (!detector_->service_is_ready()) {
+    RCLCPP_ERROR(node_->get_logger(), "The box detector is not running");
+    return std::nullopt;
+  }
+  auto answer = detector_->async_send_request(std::make_shared<DetectBoxes::Request>());
+  if (answer.wait_for(std::chrono::duration<double>(config_.response_timeout_s)) !=
+    std::future_status::ready)
+  {
+    detector_->remove_pending_request(answer);
+    return std::nullopt;
+  }
+  const auto response = answer.get();
+  if (!response->success) {
+    RCLCPP_ERROR(node_->get_logger(), "Box detector: %s", response->message.c_str());
+    return std::nullopt;
+  }
+  std::vector<Box> boxes;
+  for (const auto & box : response->boxes) {
+    RCLCPP_INFO(node_->get_logger(), "Seen: %s box at x = %.3f m, y = %.3f m",
+      box.colour.c_str(), box.position.x, box.position.y);
+    boxes.push_back({box.colour, box.position.x, box.position.y, box.position.z});
+  }
+  return boxes;
+}
+
+bool MoveItArm::setObstacles(const std::vector<Box> & boxes)
+{
+  if (!removeObjects(obstacle_ids_)) {
+    return false;
+  }
+  obstacle_ids_.clear();
+  std::vector<CollisionObject> objects;
+  for (std::size_t i = 0; i < boxes.size(); ++i) {
+    const std::string id = "box_" + std::to_string(i);
+    objects.push_back(boxObject(id, config_.base_frame, boxes[i].x, boxes[i].y, boxes[i].z));
+    obstacle_ids_.push_back(id);
+  }
+  return objects.empty() || scene_.applyCollisionObjects(objects);
+}
+
+bool MoveItArm::setCarrying(bool carrying)
+{
+  moveit_msgs::msg::AttachedCollisionObject attached;
+  attached.link_name = kGripperLink;
+  if (carrying) {
+    // Box centre as seen from the point between the fingertips when they closed
+    attached.object = boxObject(
+      kCarriedBox, kGripperLink, 0.0, 0.0, config_.box_size_m[2] / 2.0 - config_.grasp_height_m);
+    attached.touch_links = kGripperLinks;
+    return scene_.applyAttachedCollisionObject(attached);
+  }
+  if (scene_.getAttachedObjects({kCarriedBox}).empty()) {
+    return true;
+  }
+  attached.object.id = kCarriedBox;
+  attached.object.operation = CollisionObject::REMOVE;
+  // Detached objects stay in the scene as obstacles until they are removed as well
+  return scene_.applyAttachedCollisionObject(attached) && removeObjects({kCarriedBox});
+}
+
+bool MoveItArm::removeObjects(const std::vector<std::string> & ids)
+{
+  std::vector<CollisionObject> gone;
+  for (const auto & id : ids) {
+    CollisionObject object;
+    object.id = id;
+    object.header.frame_id = config_.base_frame;
+    object.operation = CollisionObject::REMOVE;
+    gone.push_back(object);
+  }
+  return gone.empty() || scene_.applyCollisionObjects(gone);
+}
+
+bool MoveItArm::addCabinet()
+{
+  // Wider and deeper than the arm can reach, so only the edge facing the robot matters
+  constexpr double kDepth = 0.6;
+  constexpr double kWidth = 1.8;
+  constexpr double kBoardThickness = 0.02;
+  const double middle = config_.cabinet_x_m + kDepth / 2.0;
+  return scene_.applyCollisionObjects({
+      solidBox(
+        kCabinet, config_.base_frame, at(middle, 0.0, config_.cabinet_height_m / 2.0),
+        kDepth, kWidth, config_.cabinet_height_m),
+      solidBox(
+        kBoard, config_.base_frame, at(middle, 0.0, config_.board_height_m),
+        kDepth, kWidth, kBoardThickness)});
+}
+
+bool MoveItArm::clearScene()
+{
+  return setObstacles({}) && removeObjects({kCabinet, kBoard});
+}
+
+void MoveItArm::cancel()
+{
+  canceled_ = true;
+  move_group_.stop();
+}
+
+CollisionObject MoveItArm::boxObject(
+  const std::string & id, const std::string & frame, double x, double y, double z) const
+{
+  return solidBox(
+    id, frame, at(x, y, z), config_.box_size_m[0], config_.box_size_m[1], config_.box_size_m[2]);
+}
+
+}  // namespace inspector_manipulation

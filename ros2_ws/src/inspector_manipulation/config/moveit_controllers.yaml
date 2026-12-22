@@ -1,0 +1,16 @@
+# Tells MoveIt which ros2_control controller runs its trajectories
+# The gripper is missing because pick_place_node commands it directly
+moveit_controller_manager: moveit_simple_controller_manager/MoveItSimpleControllerManager
+moveit_simple_controller_manager:
+  controller_names: [arm_controller]
+  arm_controller:
+    type: FollowJointTrajectory
+    action_ns: follow_joint_trajectory
+    default: true
+    joints: [joint1, joint2, joint3, joint4]
+
+trajectory_execution:
+  # Gazebo's joints trail their command a little, so allow more than the usual 0.01 rad
+  allowed_start_tolerance: 0.05
+  allowed_execution_duration_scaling: 2.0
+  allowed_goal_duration_margin: 3.0
