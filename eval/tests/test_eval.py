@@ -424,6 +424,14 @@ def test_controller_named_twice_is_refused(monkeypatch, capsys):
     assert 'only be named once' in capsys.readouterr().err
 
 
+# process id -> True until it has ended, even if nothing has cleared it from the process list yet
+def is_running(pid: int) -> bool:
+    try:
+        return bool(pathlib.Path(f'/proc/{pid}/cmdline').read_bytes())
+    except OSError:
+        return False
+
+
 # Stand-ins for the recorder, and for the robot that ends the lap or the script
 @pytest.mark.parametrize('recorder, robot, left', [
     ('records', 'echo "Goal finished with status: SUCCEEDED"', ['new nav2_01']),
@@ -454,11 +462,11 @@ def test_only_whole_laps_get_their_final_name(tmp_path, recorder, robot, left):
         env={**os.environ, 'PATH': f"{tmp_path}:{os.environ['PATH']}"}, timeout=30, check=False)
     assert [f"{(run / 'age').read_text().strip()} {run.name}" for run in runs.iterdir()] == left
     # The recorder ends with the script, whichever way that ends
-    recorder_process = pathlib.Path('/proc') / (tmp_path / 'recorder').read_text().strip()
+    pid = int((tmp_path / 'recorder').read_text())
     deadline = time.monotonic() + 10.0
-    while recorder_process.exists() and time.monotonic() < deadline:
+    while is_running(pid) and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert not recorder_process.exists()
+    assert not is_running(pid)
 
 
 # Ten trials of every seed, with the config files the simulation uses
