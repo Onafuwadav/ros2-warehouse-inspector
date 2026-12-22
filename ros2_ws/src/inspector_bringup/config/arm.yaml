@@ -19,10 +19,11 @@ column:
   # Mostly the arm battery at the foot of the column, it keeps the robot from tipping forward (kg)
   mass: 1.0
 
-# Force each finger can press with (N)
-# At 10 N the box turned and slipped out when the arm swung round, at 30 N and above it stayed put
 gripper:
+  # Force each finger can press with (N), enough to hold a box while the arm swings round
   max_force: 40.0
+  # Faster fingers are inside a box before the simulator stops them, and it then slips (m/s)
+  max_speed: 0.05
 
 # Depth camera on top of the wrist, relative to link5 (m, rad)
 wrist_camera:

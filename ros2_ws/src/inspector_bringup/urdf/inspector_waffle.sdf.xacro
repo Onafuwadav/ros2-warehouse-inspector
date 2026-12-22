@@ -8,9 +8,14 @@
 
     <!-- Finger changes to the arm model, inward is the y direction the finger closes in -->
     <xacro:macro name="finger" params="side inward">
-      <!-- The model allows 1000 N, which pushes the fingers straight through a box -->
+      <!-- The model allows 1000 N and 4.8 m/s, which drives the fingers into a box -->
       <joint element_id="gripper_${side}_joint" action="modify">
-        <axis><limit><effort>${arm['gripper']['max_force']}</effort></limit></axis>
+        <axis>
+          <limit>
+            <effort>${arm['gripper']['max_force']}</effort>
+            <velocity>${arm['gripper']['max_speed']}</velocity>
+          </limit>
+        </axis>
       </joint>
       <!-- A box sinks into the hollow finger mesh, so the inside of the finger becomes a flat pad -->
       <link element_id="gripper_${side}_link">
