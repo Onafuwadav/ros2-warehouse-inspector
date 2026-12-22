@@ -1,17 +1,26 @@
-# Folders and dataset reading shared by the learning scripts
+# Folders, names and reading of demo files, shared by the learning scripts
 
 import pathlib
+import re
 
 import numpy as np
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEMOS_DIR = REPO_ROOT / 'learning' / 'demos'
+MODELS_DIR = REPO_ROOT / 'learning' / 'models'
 CONFIG_DIR = REPO_ROOT / 'ros2_ws' / 'src' / 'inspector_bringup' / 'config'
-MODEL_FILE = REPO_ROOT / 'ros2_ws' / 'src' / 'inspector_learning' / 'models' / 'imitation.onnx'
+POLICY_CONFIG = REPO_ROOT / 'ros2_ws' / 'src' / 'inspector_learning' / 'config' / 'policy.yaml'
 MAP_FILE = REPO_ROOT / 'ros2_ws' / 'src' / 'inspector_bringup' / 'maps' / 'warehouse.yaml'
 
 # Columns of a demo file: the policy's inputs, and Nav2's command at that moment
 FIELDS = ('stamp', 'drive', 'scan', 'path', 'goal', 'command')
+
+
+# Name for a demo file -> the same, raises ValueError if it could lead to another folder
+def run_name(text: str) -> str:
+    if not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*', text):
+        raise ValueError
+    return text
 
 
 # demo files -> dict of FIELDS, all files one after the other, drives numbered through

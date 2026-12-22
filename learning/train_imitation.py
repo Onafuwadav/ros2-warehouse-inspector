@@ -1,6 +1,7 @@
 # Trains the network that copies Nav2's steering, from demo files to an ONNX model
 
-# Reads learning/demos/<run-id>.npz and writes the model that inspector_learning installs
+# Reads learning/demos/<run-id>.npz and writes learning/models/imitation.onnx, or --output
+# navigation.launch.py drives with it through model:=<file>
 # Install learning/requirements.txt first, and build and source the workspace
 
 # Usage from the repo root:
@@ -9,9 +10,10 @@
 import argparse
 import pathlib
 
-from common import DEMOS_DIR, load_demos, MODEL_FILE
+from demo_files import DEMOS_DIR, load_demos, MODELS_DIR, run_name
 from inspector_learning.observation import (
-    MAX_SPEED, mirrored, OBSERVATION_SIZE, observe, path_ahead)
+    MAX_SPEED, mirrored, NEAR_GOAL_M, OBSERVATION_SIZE, observe, path_ahead, SCAN_BINS)
+from inspector_learning.policy import Policy
 import numpy as np
 import torch
 from torch import nn
@@ -20,7 +22,8 @@ HIDDEN = 128
 # Networks that are trained side by side, and whose answers are averaged
 MEMBERS = 5
 # Closer to the goal than this Nav2 often stalls, so approach() is the teacher there (m)
-LAST_STRETCH_M = 0.3
+# The same as where the network starts to see the goal's heading, because approach() needs that
+LAST_STRETCH_M = NEAR_GOAL_M
 # From here on only the heading is left to correct, just inside Nav2's xy_goal_tolerance (m)
 AT_GOAL_M = 0.045
 # Point of the path the robot should get nearer to or turn to (0.2 m), further ones cut corners
@@ -31,6 +34,9 @@ HEADWAY = (0.03, 0.1)
 FOLLOW_SPEED = 0.15
 # Made-up goals per sample of the last stretch
 GOAL_COPIES = 8
+# Radius of the robot, and how far ahead of its middle the laser is (m)
+ROBOT_RADIUS_M = 0.22
+LASER_AHEAD_M = -0.064
 # Share of the drives held back to measure the error on
 HELD_BACK = 0.15
 BATCH = 512
@@ -61,20 +67,32 @@ class Network(nn.Module):
         return sum(self.answers(observations)) / MEMBERS
 
 
+# places (n x 2) and the scan at each row, as the robot sees them -> True where the robot fits
+def has_room(places: np.ndarray, scans: np.ndarray) -> np.ndarray:
+    middle = (np.arange(SCAN_BINS) + 0.5) * 2 * np.pi / SCAN_BINS
+    x = scans * np.cos(middle) + LASER_AHEAD_M
+    y = scans * np.sin(middle)
+    return np.hypot(x - places[:, :1], y - places[:, 1:]).min(axis=1) >= ROBOT_RADIUS_M
+
+
 # demos -> demos of the last stretch with the goal moved to random places around the robot
 # Drives pass the goal in few ways, and the network can get stuck in the ones it never saw
 def moved_goals(demos: dict, seed: int) -> dict:
     rng = np.random.default_rng(seed)
     near = np.hypot(*demos['goal'][:, :2].T) < LAST_STRETCH_M
-    copies = {name: np.repeat(values[near], GOAL_COPIES, axis=0) for name, values in demos.items()}
+    copies = {
+        name: np.repeat(values[near], GOAL_COPIES, axis=0) for name, values in demos.items()}
     count = len(copies['goal'])
     distance = rng.uniform(0.0, LAST_STRETCH_M, count)
     direction, heading = rng.uniform(-np.pi, np.pi, (2, count))
     x, y = distance * np.cos(direction), distance * np.sin(direction)
     copies['goal'] = np.stack([x, y, heading], axis=1)
+    # A goal inside a shelf would teach the robot to drive into it
+    room = has_room(copies['goal'][:, :2], copies['scan'])
+    copies = {name: values[room] for name, values in copies.items()}
     copies['path'] = np.array([
         path_ahead(np.linspace((0.0, 0.0), goal, 5), (0.0, 0.0, 0.0))
-        for goal in copies['goal'][:, :2]]).reshape(count, *demos['path'].shape[1:])
+        for goal in copies['goal'][:, :2]]).reshape(len(copies['goal']), *demos['path'].shape[1:])
     return copies
 
 
@@ -115,7 +133,9 @@ def makes_headway(demos: dict) -> np.ndarray:
     step = np.stack([speed * np.cos(turn / 2), speed * np.sin(turn / 2)], axis=1)
     nearer = np.hypot(*point.T) - np.hypot(*(point - step).T)
     bearing = np.arctan2(point[:, 1], point[:, 0])
-    turned = np.abs(bearing) - np.abs(bearing - turn)
+    # The shorter way round, also for a point behind the robot
+    left = np.abs(np.remainder(bearing - turn + np.pi, 2 * np.pi) - np.pi)
+    turned = np.abs(bearing) - left
     # Turning only counts while the robot is not backing away as well
     return (nearer >= HEADWAY[0]) | ((turned >= HEADWAY[1]) & (nearer > -HEADWAY[0] / 2))
 
@@ -174,24 +194,40 @@ def mean_error(network: Network, observations: np.ndarray, commands: np.ndarray)
     return np.abs(np.clip(answer, -1.0, 1.0) - commands).mean(axis=0) * MAX_SPEED
 
 
+# Writes the network as an ONNX file, raises RuntimeError if the robot could not read it
 def export(network: Network, path: pathlib.Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    # The older exporter writes operators that OpenCV 4.6 on the robot can read
-    torch.onnx.export(network, (torch.zeros(1, OBSERVATION_SIZE),), str(path), dynamo=False,
-                      opset_version=11, input_names=['observation'], output_names=['speed'])
+    # Replaced in one go, so an export that fails never leaves a broken model
+    unfinished = path.with_suffix('.tmp.onnx')
+    try:
+        # The older exporter writes operators that OpenCV 4.6 on the robot can read
+        torch.onnx.export(network, (torch.zeros(1, OBSERVATION_SIZE),), str(unfinished),
+                          dynamo=False, opset_version=11, input_names=['observation'],
+                          output_names=['speed'])
+        Policy(unfinished)
+        unfinished.replace(path)
+    finally:
+        unfinished.unlink(missing_ok=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description='Train the network that copies Nav2')
-    parser.add_argument('demos', nargs='+', help='run ids of the demo files')
+    parser.add_argument('demos', nargs='+', type=run_name, help='run ids of the demo files')
     parser.add_argument('--epochs', type=int, default=40)
     parser.add_argument('--seed', type=int, default=1)
-    parser.add_argument('--output', type=pathlib.Path, default=MODEL_FILE)
+    parser.add_argument('--output', type=pathlib.Path, default=MODELS_DIR / 'imitation.onnx')
     args = parser.parse_args()
     if args.epochs < 1:
         parser.error('--epochs must be at least 1')
+    # The same drives twice would end up in the training and in the test
+    if len(set(args.demos)) < len(args.demos):
+        parser.error('each demo file can only be used once')
+    files = [DEMOS_DIR / f'{run_id}.npz' for run_id in args.demos]
+    missing = [file.stem for file in files if not file.exists()]
+    if missing:
+        parser.error(f"no demo file for {', '.join(missing)}")
 
-    demos = load_demos([DEMOS_DIR / f'{run_id}.npz' for run_id in args.demos])
+    demos = load_demos(files)
     print(f"{len(demos['drive'])} samples, "
           f'{np.mean(~makes_headway(demos)):.0%} of them without headway by Nav2')
     test = held_back(demos['drive'], args.seed)

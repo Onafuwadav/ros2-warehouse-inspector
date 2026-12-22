@@ -5,13 +5,14 @@
 
 import math
 
-import common
+import demo_files
 from inspector_learning.observation import goal_ahead, MAX_SPEED, OBSERVATION_SIZE
 from inspector_learning.policy import Policy
 import numpy as np
 import pytest
 import torch
 import train_imitation as ti
+import yaml
 
 
 # Demos of a driver that turns towards the path, in proportion to how far it lies to the side
@@ -32,11 +33,11 @@ def test_load_demos_numbers_the_drives_through(tmp_path):
     files = [tmp_path / 'a.npz', tmp_path / 'b.npz']
     np.savez(files[0], **make_demos(2, 3))
     np.savez(files[1], **make_demos(3, 1))
-    demos = common.load_demos(files)
+    demos = demo_files.load_demos(files)
     assert list(demos['drive']) == [0, 0, 0, 1, 1, 1, 2, 3, 4]
     assert demos['path'].shape == (9, 16, 2)
     with pytest.raises(FileNotFoundError):
-        common.load_demos([tmp_path / 'missing.npz'])
+        demo_files.load_demos([tmp_path / 'missing.npz'])
 
 
 @pytest.mark.parametrize('goal, forward, turning', [
@@ -78,7 +79,9 @@ def test_nav2_teaches_all_but_the_last_stretch():
     ((0.2, 0.0), (-0.1, 0.0), False), ((-0.2, 0.0), (-0.1, 0.0), True),
     ((0.0, 0.2), (0.0, 0.6), True), ((0.0, 0.2), (0.0, -0.6), False),
     # Turning to the path does not make up for backing away from it
-    ((0.2, 0.05), (-0.1, 0.15), False)])
+    ((0.2, 0.05), (-0.1, 0.15), False),
+    # A point almost behind the robot is as well reached by turning right as left
+    ((-0.2, 0.01), (0.0, -0.6), True), ((-0.2, 0.01), (0.0, 0.6), True)])
 def test_nav2_is_only_copied_while_it_makes_headway(ahead, command, headway):
     demos = make_demos(1, 1)
     demos['path'][0, ti.AHEAD_POINT] = ahead
@@ -119,12 +122,80 @@ def test_moved_goals_cover_the_last_stretch_only():
     assert moved['path'].shape[1:] == ti.moved_goals(demos, 1)['path'].shape[1:]
 
 
+def test_moved_goals_stay_clear_of_shelves():
+    demos = make_demos(1, 200)
+    demos['goal'][:, :2] = 0.1
+    # A wall 0.3 m to the left, in the sectors around 90 degrees
+    demos['scan'][:, 8:10] = 0.3
+    demos['scan'][:, 0] = 0.27
+    goals = ti.moved_goals(demos, 1)['goal']
+    assert 0 < len(goals) < 200 * ti.GOAL_COPIES
+    # The laser is 0.064 m behind the middle, so the nearest echo ahead is 0.206 m away
+    assert np.hypot(goals[:, 0] - 0.205, goals[:, 1] - 0.0235).min() >= 0.219
+    assert goals[:, 1].max() < 0.2
+
+
+def test_rule_for_the_goal_ends_within_what_nav2_accepts():
+    config = demo_files.CONFIG_DIR / 'nav2_params.yaml'
+    controller = yaml.safe_load(config.read_text())['controller_server']['ros__parameters']
+    tolerance = controller['general_goal_checker']['xy_goal_tolerance']
+    assert tolerance - 0.01 < ti.AT_GOAL_M < tolerance
+
+
+# Files with demos in a folder of their own, and what the script is started with
+@pytest.fixture
+def run_main(tmp_path, monkeypatch):
+    monkeypatch.setattr(ti, 'DEMOS_DIR', tmp_path)
+    for name in ('demo_01', 'demo_02'):
+        np.savez(tmp_path / f'{name}.npz', **make_demos(2, 20))
+
+    def run(*arguments):
+        monkeypatch.setattr('sys.argv', ['train_imitation.py', *arguments])
+        ti.main()
+    return run
+
+
+def test_script_trains_on_several_files(run_main, tmp_path, capsys):
+    model = tmp_path / 'new' / 'model.onnx'
+    run_main('demo_01', 'demo_02', '--epochs', '1', '--output', str(model))
+    assert Policy(model).act(np.zeros(OBSERVATION_SIZE, dtype=np.float32)).shape == (2,)
+    assert [file.name for file in model.parent.iterdir()] == ['model.onnx']
+    printed = capsys.readouterr().out
+    assert '80 samples' in printed
+    assert str(tmp_path) not in printed
+
+
+@pytest.mark.parametrize('arguments, reason', [
+    (('demo_01', 'demo_01'), 'only be used once'),
+    (('demo_01', 'demo_09'), 'no demo file for demo_09'),
+    (('demo_01', '--epochs', '0'), 'at least 1'), (('../demo_01',), 'invalid')])
+def test_script_refuses_what_it_cannot_train_on(run_main, capsys, arguments, reason):
+    with pytest.raises(SystemExit):
+        run_main(*arguments)
+    assert reason in capsys.readouterr().err
+
+
+def test_failed_export_keeps_the_old_model(tmp_path, monkeypatch):
+    path = tmp_path / 'model.onnx'
+    path.write_text('the old one')
+
+    def refuse(file):
+        raise RuntimeError('cannot be read')
+    monkeypatch.setattr(ti, 'Policy', refuse)
+    observations, commands = ti.training_pairs(make_demos(1, 4))
+    with pytest.raises(RuntimeError):
+        ti.export(ti.train(observations, commands, 1, 1), path)
+    assert path.read_text() == 'the old one'
+    assert list(tmp_path.iterdir()) == [path]
+
+
 def test_whole_drives_are_held_back():
     drives = np.repeat(np.arange(20), 5)
     test = ti.held_back(drives, 1)
     assert test.sum() == 15
     assert not set(drives[test]) & set(drives[~test])
-    assert ti.held_back(np.array([4, 4, 9]), 1).any()
+    few = ti.held_back(np.array([4, 4, 9]), 1)
+    assert few.any() and not few.all()
     with pytest.raises(ValueError):
         ti.held_back(np.zeros(5), 1)
 

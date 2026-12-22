@@ -1,6 +1,8 @@
 # For training only, the robot runs the finished model with OpenCV
-numpy
-onnx
-opencv-python-headless
+numpy<3
+onnx<2
+opencv-python-headless<6
 pytest
-torch
+pyyaml
+# Later versions may drop the exporter whose files the robot's OpenCV can read
+torch<2.16

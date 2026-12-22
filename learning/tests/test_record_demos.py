@@ -1,14 +1,20 @@
-# Unit tests for choosing where to drive while recording
+# Unit tests for recording drives: the goals, the samples, and stopping the robot
 
 # Start from root with the workspace sourced:
 #   python3 -m pytest learning/tests/test_record_demos.py
 
 import math
+import types
 
-from common import MAP_FILE
+from action_msgs.msg import GoalStatus
 import cv2
+from demo_files import load_demos, MAP_FILE, run_name
+from geometry_msgs.msg import Twist
+from inspector_learning.nav_inputs import Inputs
 import numpy as np
 import pytest
+import rclpy
+from rclpy.task import Future
 import record_demos
 import yaml
 
@@ -50,3 +56,160 @@ def test_goals_repeat_with_the_seed_and_have_room():
     for x, y, yaw in goals:
         assert np.hypot(places[:, 0] - x, places[:, 1] - y).min() < 0.05
         assert -math.pi <= yaw <= math.pi
+
+
+# value -> future that already has it, or never gets one without a value
+def answered(value=None):
+    future = Future()
+    if value is not None:
+        future.set_result(value)
+    return future
+
+
+# Nav2 that ends each goal the way the test lists it, and counts what it is asked
+class FakeNav2:
+
+    def __init__(self, *endings):
+        self.endings = list(endings)
+        self.sent = self.cancelled = 0
+
+    def wait_for_server(self, timeout_sec):
+        return True
+
+    # Endings: no answer, refused, silent until cancelled, or the status that the drive ends with
+    def send_goal_async(self, goal):
+        self.sent += 1
+        ending = self.endings.pop(0)
+        if ending == 'no answer':
+            return answered()
+        result = answered() if ending in ('silent', 'refused') else answered(
+            types.SimpleNamespace(status=ending))
+
+        def cancel():
+            self.cancelled += 1
+            result.set_result(types.SimpleNamespace(status=GoalStatus.STATUS_CANCELED))
+        return answered(types.SimpleNamespace(
+            accepted=ending != 'refused', get_result_async=lambda: result,
+            cancel_goal_async=cancel))
+
+
+ARRIVED = GoalStatus.STATUS_SUCCEEDED
+FAILED = GoalStatus.STATUS_ABORTED
+
+
+# function: endings -> recorder that talks to a FakeNav2 and gives up quickly
+@pytest.fixture
+def recorder_with(monkeypatch):
+    for name in ('DRIVE_TIMEOUT_S', 'REPLY_TIMEOUT_S', 'CANCEL_TIMEOUT_S', 'WAIT_STEP_S'):
+        monkeypatch.setattr(record_demos, name, 0.02)
+    rclpy.init()
+    recorders = []
+
+    def make(*endings):
+        nav2 = FakeNav2(*endings)
+        monkeypatch.setattr(record_demos, 'ActionClient', lambda *_: nav2)
+        recorders.append(record_demos.DemoRecorder())
+        return recorders[0], nav2
+    yield make
+    for recorder in recorders:
+        recorder.destroy_node()
+    rclpy.shutdown()
+
+
+# Makes the recorder take one sample, with Nav2's command this old (s)
+def sample(recorder, inputs, command_age_s=0.0):
+    now = rclpy.time.Time(nanoseconds=10**10, clock_type=rclpy.clock.ClockType.ROS_TIME)
+    recorder.get_clock = lambda: types.SimpleNamespace(now=lambda: now)
+    command = Twist()
+    command.linear.x, command.angular.z = 0.2, -0.3
+    recorder._on_command(command)
+    recorder._command = (now - rclpy.duration.Duration(seconds=command_age_s),
+                         recorder._command[1])
+    recorder._inputs = types.SimpleNamespace(following=True, read=lambda: inputs)
+    recorder._record()
+
+
+SEEN = Inputs(scan=np.full(36, 1.0), path=np.zeros((16, 2)), goal=np.array([1.0, 0.0, 0.5]))
+
+
+@pytest.mark.parametrize('inputs, command_age_s, recorded', [
+    (SEEN, 0.1, 1), (SEEN, 0.2, 0), ('no recent laser scan', 0.0, 0)])
+def test_only_samples_of_one_moment_are_recorded(recorder_with, inputs, command_age_s, recorded):
+    recorder, _ = recorder_with()
+    sample(recorder, inputs, command_age_s)
+    assert [len(values) for values in recorder.rows.values()] == [recorded] * 6
+
+
+def test_recording_is_read_back_by_the_training(recorder_with, tmp_path):
+    recorder, _ = recorder_with()
+    recorder._drive = 3
+    sample(recorder, SEEN)
+    path = tmp_path / 'new' / 'demo_01.npz'
+    recorder.save(path)
+    demos = load_demos([path])
+    assert demos['command'][0] == pytest.approx([0.2, -0.3])
+    assert demos['goal'][0] == pytest.approx([1.0, 0.0, 0.5])
+    assert (demos['stamp'][0], demos['drive'][0]) == (10.0, 3)
+    assert [file.name for file in path.parent.iterdir()] == ['demo_01.npz']
+
+
+@pytest.mark.parametrize('endings, arrived, sent, cancelled', [
+    ([ARRIVED], True, 1, 0), ([FAILED], False, 1, 0), (['silent'], False, 1, 1),
+    (['no answer', ARRIVED], True, 2, 0), (['no answer', 'no answer', ARRIVED], True, 3, 0)])
+def test_drive_ends_with_nav2s_answer(recorder_with, endings, arrived, sent, cancelled):
+    recorder, nav2 = recorder_with(*endings)
+    assert recorder.drive_to(0, (1.0, 2.0, 0.5)) == arrived
+    assert (nav2.sent, nav2.cancelled) == (sent, cancelled)
+
+
+@pytest.mark.parametrize('endings, reason', [
+    (['refused'], 'refused'), (['no answer'] * 3, 'did not answer')])
+def test_goal_that_nav2_does_not_take_is_an_error(recorder_with, endings, reason):
+    recorder, nav2 = recorder_with(*endings)
+    with pytest.raises(RuntimeError, match=reason):
+        recorder.drive_to(0, (1.0, 2.0, 0.5))
+    assert nav2.sent == len(endings)
+
+
+def test_ctrl_c_stops_the_robot(recorder_with, monkeypatch):
+    recorder, nav2 = recorder_with('silent')
+    spin = rclpy.spin_until_future_complete
+
+    def interrupted(*args, **kwargs):
+        monkeypatch.setattr(record_demos.rclpy, 'spin_until_future_complete', spin)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(record_demos.rclpy, 'spin_until_future_complete', interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        recorder.drive_to(0, (1.0, 2.0, 0.5))
+    assert nav2.cancelled == 1
+
+
+def test_recording_ends_with_the_first_failed_drive(recorder_with, tmp_path):
+    recorder, nav2 = recorder_with(ARRIVED, FAILED, ARRIVED)
+    sample(recorder, SEEN)
+    path = tmp_path / 'demo_01.npz'
+    with pytest.raises(RuntimeError, match='1 of 3'):
+        record_demos.record(recorder, [(1.0, 2.0, 0.5)] * 3, path)
+    assert nav2.sent == 2
+    # What was recorded until then stays
+    assert len(load_demos([path])['stamp']) == 1
+
+
+@pytest.mark.parametrize('arguments, reason', [
+    (('--run-id', 'demo_01', '--seed', '1'), 'already a record called demo_01'),
+    (('--run-id', 'demo_02', '--seed', '1', '--drives', '0'), 'at least 1'),
+    (('--run-id', 'demo_02'), '--seed'), (('--run-id', '../demo', '--seed', '1'), 'invalid')])
+def test_script_refuses_bad_arguments(tmp_path, monkeypatch, capsys, arguments, reason):
+    (tmp_path / 'demo_01.npz').touch()
+    monkeypatch.setattr(record_demos, 'DEMOS_DIR', tmp_path)
+    monkeypatch.setattr('sys.argv', ['record_demos.py', *arguments])
+    with pytest.raises(SystemExit):
+        record_demos.main()
+    assert reason in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('name', ['', '.hidden', '../demo', 'a/b', 'a b'])
+def test_names_that_lead_elsewhere_are_refused(name):
+    assert run_name('demo_01.b') == 'demo_01.b'
+    with pytest.raises(ValueError):
+        run_name(name)

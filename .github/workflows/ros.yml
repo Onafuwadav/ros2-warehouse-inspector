@@ -1,4 +1,4 @@
-# ROS 2 workspace CI builds every package, then runs its tests and the eval script tests
+# ROS 2 workspace CI builds every package, then tests it and the eval and learning scripts
 
 name: ROS 2
 
