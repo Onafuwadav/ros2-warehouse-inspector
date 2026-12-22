@@ -3,7 +3,7 @@
 
 controller_manager:
   ros__parameters:
-    # Hz, just over the 12 ms of four physics steps, so every update covers the same time
+    # Hz, a period just under the 12 ms of four physics steps, so every update covers the same time
     update_rate: 84
 
     joint_state_broadcaster:
