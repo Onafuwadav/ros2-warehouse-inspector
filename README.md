@@ -87,6 +87,7 @@ flowchart LR
 - A trained network can take over the steering from Nav2's local controller. Nav2 still plans the path, checks the goal and handles recoveries
 - The network sees the laser scan, the next 1.5 m of the path and the goal. It runs in OpenCV, so the robot needs no machine learning library
 - It learned from Nav2's own drives, then from drives where it steered itself while Nav2 showed what it would have done. Two simple rules teach it where Nav2 hesitates: before narrow gaps, and on the last 30 cm to a goal
+- That network then learned on by trial and error (PPO), in a fast flat copy of the warehouse made from the Gazebo world file. It is rewarded for getting closer to its goal, and pays for time and for coming close to things. Its position error and the delay of its commands vary from drive to drive, so that what it learns also works in Gazebo
 </details>
 
 <details>
@@ -203,9 +204,13 @@ python3 -m venv --system-site-packages .venv
 python3 learning/record_demos.py --run-id demo_01 --drives 30 --seed 1
 .venv/bin/python learning/train_imitation.py demo_01
 ```
+`train_rl.py` trains a network further without the simulator running. It takes about 40 minutes on 4 CPU cores, and starts from the network in this repo unless `--start` names yours
+```bash
+.venv/bin/python learning/train_rl.py --seed 1
+```
 Then stop navigation and start it again with your own network
 ```bash
-ros2 launch inspector_bringup navigation.launch.py controller:=policy model:=learning/models/imitation.onnx
+ros2 launch inspector_bringup navigation.launch.py controller:=policy model:=learning/models/reinforcement.onnx
 ```
 With `controller:=policy` running, `record_demos.py` lets the network drive and records what Nav2 would have done. Take a new seed each time, and give `train_imitation.py` all the recordings at once
 
@@ -230,10 +235,11 @@ python3 eval/run_deliveries.py --run-id deliveries_01 --trials 30
 python3 eval/delivery_success.py
 bash eval/run_laps.sh 10 nav2_
 bash eval/run_laps.sh 10 imitation_
-python3 eval/compare_controllers.py nav2 imitation --runs 10
+bash eval/run_laps.sh 10 reinforcement_
+python3 eval/compare_controllers.py nav2 imitation reinforcement --runs 10
 python3 eval/update_readme.py
 ```
-The laps and sweeps need the simulation, Nav2 and the inspection nodes running. Start navigation with `camera:=false` for the `nav2_` laps, then again with `camera:=false controller:=policy` for the `imitation_` laps, both without the arm. `capture_frames.py` moves the robot itself, so stop everything and start only `warehouse.launch.py` for it. The deliveries need the robot started with its arm, as in [Move boxes with the arm](#move-boxes-with-the-arm)
+The laps and sweeps need the simulation, Nav2 and the inspection nodes running. Start navigation with `camera:=false` and without the arm for the last three sets of laps: as it is for `nav2_`, with `controller:=policy model:=ros2_ws/src/inspector_learning/models/imitation.onnx` for `imitation_`, and with `controller:=policy` for `reinforcement_`. `capture_frames.py` moves the robot itself, so stop everything and start only `warehouse.launch.py` for it. The deliveries need the robot started with its arm, as in [Move boxes with the arm](#move-boxes-with-the-arm)
 
 ## Results
 
