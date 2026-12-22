@@ -1,7 +1,0 @@
-<?xml version="1.0"?>
-<!-- Arm on its own, turned into inspector_arm.urdf by the build so inspector_waffle.sdf.xacro can include it -->
-<robot name="inspector_arm" xmlns:xacro="http://www.ros.org/wiki/xacro">
-  <xacro:arg name="config" default=""/>
-  <xacro:include filename="arm.urdf.xacro"/>
-  <xacro:inspector_arm config="$(arg config)"/>
-</robot>

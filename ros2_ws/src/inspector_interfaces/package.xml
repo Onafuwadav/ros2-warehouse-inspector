@@ -6,7 +6,7 @@
 <package format="3">
   <name>inspector_interfaces</name>
   <version>0.0.0</version>
-  <description>Messages, services and actions for inspecting shelves and moving boxes</description>
+  <description>Custom messages, services and InspectShelves action</description>
   <maintainer email="Donafuwa@outlook.com">David Onafuwa</maintainer>
   <license>MIT</license>
 

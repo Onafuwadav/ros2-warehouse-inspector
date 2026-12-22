@@ -1,7 +1,7 @@
 # Navigates the warehouse with Nav2, localised by AMCL on the saved map
 
-# Run command, where arm:=true puts the arm on the robot:
-#   ros2 launch inspector_bringup navigation.launch.py arm:=false
+# Run command:
+#   ros2 launch inspector_bringup navigation.launch.py
 
 import os
 
@@ -10,9 +10,8 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import IfElseSubstitution, LaunchConfiguration
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-from nav2_common.launch import RewrittenYaml
 
 
 def generate_launch_description():
@@ -26,8 +25,6 @@ def generate_launch_description():
         DeclareLaunchArgument('sim', default_value='true'),
         DeclareLaunchArgument('headless', default_value='false'),
         DeclareLaunchArgument('rviz', default_value='true'),
-        DeclareLaunchArgument('arm', default_value='false',
-                              description='true = robot carries the arm, and shelves hold boxes'),
         DeclareLaunchArgument('slam', default_value='False',
                               description='True = map live with slam_toolbox instead of AMCL'),
         DeclareLaunchArgument(
@@ -42,20 +39,9 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(
             os.path.join(bringup_dir, 'launch', 'warehouse.launch.py')),
         launch_arguments={'headless': LaunchConfiguration('headless'),
-                          'arm': LaunchConfiguration('arm'),
                           'rviz': 'false'}.items(),
         condition=IfCondition(sim),
     )
-
-    # The position estimate shifts as the robot turns, so at the patrol's 0.05 m it turned back and
-    # forth for 20 s at each stop, while docking steers by the marker and does not need that
-    params_file = LaunchConfiguration('params_file')
-    nav2_params = IfElseSubstitution(
-        LaunchConfiguration('arm'),
-        if_value=RewrittenYaml(
-            source_file=params_file, param_rewrites={'xy_goal_tolerance': '0.2'},
-            convert_types=True),
-        else_value=params_file)
 
     nav2 = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -63,7 +49,7 @@ def generate_launch_description():
         launch_arguments={
             'slam': LaunchConfiguration('slam'),
             'map': LaunchConfiguration('map'),
-            'params_file': nav2_params,
+            'params_file': LaunchConfiguration('params_file'),
             'use_sim_time': 'true',
             # autostart brings lifecycle nodes to active
             'autostart': 'true',

@@ -1,4 +1,4 @@
-# Builds the inspection and delivery state machines, their ROS 2 nodes and tests
+# Builds the mission state machine library, its ROS 2 node and gtests
 
 cmake_minimum_required(VERSION 3.8)
 project(inspector_mission)
@@ -22,8 +22,8 @@ find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 
-# The state machines and YAML loaders as a plain library so gtest can link it without ROS running
-add_library(mission_logic src/mission_logic.cpp src/delivery_logic.cpp)
+# The state machine and YAML loaders as a plain library so gtest can link it without ROS running
+add_library(mission_logic src/mission_logic.cpp)
 target_include_directories(mission_logic PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -42,20 +42,8 @@ target_link_libraries(mission_node
   ${std_msgs_TARGETS}
   ${inspector_interfaces_TARGETS})
 
-add_executable(delivery_node src/delivery_node.cpp)
-target_link_libraries(delivery_node
-  mission_logic
-  rclcpp::rclcpp
-  rclcpp_action::rclcpp_action
-  tf2::tf2
-  tf2_ros::tf2_ros
-  tf2_geometry_msgs::tf2_geometry_msgs
-  ${nav2_msgs_TARGETS}
-  ${geometry_msgs_TARGETS}
-  ${inspector_interfaces_TARGETS})
-
 # Executables go in lib/<package> so `ros2 run inspector_mission mission_node` finds them.
-install(TARGETS mission_logic mission_node delivery_node
+install(TARGETS mission_logic mission_node
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION lib/${PROJECT_NAME})
@@ -74,17 +62,12 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_mission_logic test/test_mission_logic.cpp)
   target_link_libraries(test_mission_logic mission_logic)
-  ament_add_gtest(test_delivery_logic test/test_delivery_logic.cpp)
-  target_link_libraries(test_delivery_logic mission_logic)
 
-  # Runs the real nodes against fake servers, each on a ROS domain no other process uses
+  # Runs the real node against a fake Nav2, on a ROS domain no other process uses
   find_package(ament_cmake_ros REQUIRED)
   ament_add_ros_isolated_pytest_test(test_mission_node test/test_mission_node.py
     TIMEOUT 150
     ENV MISSION_NODE=$<TARGET_FILE:mission_node>)
-  ament_add_ros_isolated_pytest_test(test_delivery_node test/test_delivery_node.py
-    TIMEOUT 200
-    ENV DELIVERY_NODE=$<TARGET_FILE:delivery_node>)
 endif()
 
 ament_package()
