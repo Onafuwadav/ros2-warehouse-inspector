@@ -15,7 +15,7 @@ uint32 markers_failed
 float64 duration_s
 ---
 # --- Feedback ---
-string state 
+string state
 string current_shelf
 uint32 waypoint_index
 uint32 waypoint_count
