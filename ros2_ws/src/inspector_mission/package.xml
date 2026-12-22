@@ -1,6 +1,7 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 
+<!-- C++ mission node that patrols the shelves and reports what it finds at each one -->
 <package format="3">
   <name>inspector_mission</name>
   <version>0.0.0</version>
@@ -10,24 +11,30 @@
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
-  <!-- client side of ROS 2 actions -->
   <depend>rclcpp</depend>
- 
-  <!-- Defines NavigateToPose action  -->
+
+  <!-- Serves InspectShelves and calls NavigateToPose -->
   <depend>rclcpp_action</depend>
 
+  <!-- Defines the NavigateToPose action -->
   <depend>nav2_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>std_msgs</depend>
 
+  <depend>tf2</depend>
   <depend>tf2_ros</depend>
-  
+  <depend>tf2_geometry_msgs</depend>
+
   <depend>inspector_interfaces</depend>
 
-  <!-- Reads shelf waypoint YAML file -->
+  <!-- Reads the shelf waypoint and marker YAML files -->
   <depend>yaml-cpp</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_ros</test_depend>
+  <test_depend>action_msgs</test_depend>
+  <test_depend>python3-pytest</test_depend>
+  <test_depend>rclpy</test_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
 

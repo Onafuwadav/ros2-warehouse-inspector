@@ -1,6 +1,6 @@
 // ROS 2 wrapper around MissionLogic
 
-// Serves: inspect_shelves, get_report, set_focus_threshold
+// Serves: inspect_shelves, get_report
 // Calls:  navigate_to_pose
 // Subscribes: detections, focus_score
 // Publishes: inspection_results, run_events, state
@@ -10,10 +10,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "geometry_msgs/msg/point_stamped.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "inspector_interfaces/action/inspect_shelves.hpp"
 #include "inspector_interfaces/msg/focus_score.hpp"
@@ -21,13 +23,15 @@
 #include "inspector_interfaces/msg/marker_detection_array.hpp"
 #include "inspector_interfaces/msg/run_event.hpp"
 #include "inspector_interfaces/srv/get_inspection_report.hpp"
-#include "inspector_interfaces/srv/set_focus_threshold.hpp"
 #include "inspector_mission/mission_logic.hpp"
 #include "nav2_msgs/action/navigate_to_pose.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
+#include "std_msgs/msg/header.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "tf2/exceptions.h"
+#include "tf2/time.h"
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
 
@@ -41,6 +45,13 @@ using NavGoalHandle = rclcpp_action::ClientGoalHandle<NavigateToPose>;
 using inspector_interfaces::msg::InspectionResult;
 using inspector_interfaces::msg::RunEvent;
 
+// toMsg() casts one to the other
+static_assert(static_cast<int>(ResultStatus::OK) == InspectionResult::OK);
+static_assert(static_cast<int>(ResultStatus::MISSING) == InspectionResult::MISSING);
+static_assert(static_cast<int>(ResultStatus::BLURRY) == InspectionResult::BLURRY);
+static_assert(static_cast<int>(ResultStatus::WRONG_ID) == InspectionResult::WRONG_ID);
+static_assert(static_cast<int>(ResultStatus::NAV_FAILED) == InspectionResult::NAV_FAILED);
+
 class MissionNode : public rclcpp::Node
 {
 public:
@@ -48,22 +59,27 @@ public:
   : Node("mission_node")
   {
     MissionConfig config;
-    config.inspect_timeout_s = declare_parameter<double>("inspect_timeout_s", 5.0);
-    config.min_detections = static_cast<int>(declare_parameter<int>("min_detections", 3));
-    config.focus_threshold = declare_parameter<double>("focus_threshold", 100.0);
+    config.inspect_timeout_s = declare_parameter<double>(
+      "inspect_timeout_s", config.inspect_timeout_s);
+    config.min_detections = static_cast<int>(
+      declare_parameter<int>("min_detections", config.min_detections));
     frame_id_ = declare_parameter<std::string>("frame_id", "map");
     const auto waypoints_file = declare_parameter<std::string>("waypoints_file", "");
+    const auto markers_file = declare_parameter<std::string>("markers_file", "");
     logic_ = MissionLogic(config);
 
     if (waypoints_file.empty()) {
-      RCLCPP_WARN(get_logger(), "No waypoints_file parameter: missions will be empty");
+      RCLCPP_WARN(get_logger(), "No waypoints_file parameter: every mission will be rejected");
     } else {
-      try {
-        waypoints_ = loadWaypoints(waypoints_file);
-        RCLCPP_INFO(get_logger(), "Loaded %zu waypoints", waypoints_.size());
-      } catch (const std::exception & e) {
-        RCLCPP_ERROR(get_logger(), "%s", e.what());
-      }
+      waypoints_ = loadWaypoints(waypoints_file);
+      RCLCPP_INFO(get_logger(), "Loaded %zu waypoints", waypoints_.size());
+    }
+
+    if (markers_file.empty()) {
+      RCLCPP_WARN(get_logger(), "No markers_file parameter: marker position error not measured");
+    } else {
+      marker_positions_ = loadMarkerPositions(markers_file);
+      RCLCPP_INFO(get_logger(), "Loaded %zu marker positions", marker_positions_.size());
     }
 
     tf_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
@@ -77,15 +93,24 @@ public:
     detections_sub_ = create_subscription<inspector_interfaces::msg::MarkerDetectionArray>(
       "/detections", 10,
       [this](inspector_interfaces::msg::MarkerDetectionArray::ConstSharedPtr msg) {
+        if (!logic_.acceptsFrame(rclcpp::Time(msg->header.stamp).seconds())) {return;}
+        const auto expected_id = logic_.expectedMarkerId();
         std::vector<int> ids;
         for (const auto & d : msg->detections) {
           ids.push_back(d.marker_id);
+          // Skipped for other markers because the TF lookup can hold up this node
+          if (expected_id == d.marker_id) {
+            logic_.onMarkerPositionError(d.marker_id, markerPositionError(msg->header, d));
+          }
         }
         apply(logic_.onMarkersSeen(ids, nowSeconds()));
       });
     focus_sub_ = create_subscription<inspector_interfaces::msg::FocusScore>(
       "/focus_score", 10,
       [this](inspector_interfaces::msg::FocusScore::ConstSharedPtr msg) {
+        if (!logic_.acceptsFrame(rclcpp::Time(msg->header.stamp).seconds())) {return;}
+        // focus_node owns the threshold
+        logic_.setFocusThreshold(msg->threshold);
         apply(logic_.onFocusScore(msg->tenengrad, nowSeconds()));
       });
 
@@ -111,17 +136,6 @@ public:
         fillResults(response->results, response->markers_ok, response->markers_failed);
       });
 
-    threshold_srv_ = create_service<inspector_interfaces::srv::SetFocusThreshold>(
-      "~/set_focus_threshold",
-      [this](
-        const std::shared_ptr<inspector_interfaces::srv::SetFocusThreshold::Request> request,
-        std::shared_ptr<inspector_interfaces::srv::SetFocusThreshold::Response> response) {
-        response->previous_threshold = logic_.config().focus_threshold;
-        logic_.setFocusThreshold(request->threshold);
-        response->success = true;
-        response->message = "focus threshold updated";
-      });
-
     timer_ = create_wall_timer(std::chrono::milliseconds(100), [this]() {onTimer();});
 
     publishState();
@@ -134,6 +148,14 @@ private:
   {
     if (active_goal_) {
       RCLCPP_WARN(get_logger(), "Rejecting goal: a mission is already running");
+      return rclcpp_action::GoalResponse::REJECT;
+    }
+    if (waypoints_.empty()) {
+      RCLCPP_WARN(get_logger(), "Rejecting goal: no waypoints loaded");
+      return rclcpp_action::GoalResponse::REJECT;
+    }
+    if (!nav_client_->action_server_is_ready()) {
+      RCLCPP_WARN(get_logger(), "Rejecting goal: navigate_to_pose not available, is Nav2 running?");
       return rclcpp_action::GoalResponse::REJECT;
     }
     if (goal->laps == 0) {
@@ -225,9 +247,13 @@ private:
     publishState();
   }
 
+  // Mission id -> true if that mission has not finished yet
+  bool isRunning(const std::string & run_id) const {return active_goal_ && run_id == run_id_;}
+
   void sendNavGoal(const Waypoint & waypoint)
   {
-    if (!nav_client_->wait_for_action_server(std::chrono::seconds(2))) {
+    // Not waited for, since that would hold up every other callback of this node
+    if (!nav_client_->action_server_is_ready()) {
       RCLCPP_ERROR(get_logger(), "navigate_to_pose not available. Check if Nav2 is running");
       apply(logic_.onNavFailed(nowSeconds()));
       return;
@@ -242,8 +268,14 @@ private:
     goal.pose.pose.orientation.z = std::sin(waypoint.yaw / 2.0);
     goal.pose.pose.orientation.w = std::cos(waypoint.yaw / 2.0);
 
+    // Replies can arrive after a cancel, when no mission or the next one is running
+    const auto run_id = run_id_;
     rclcpp_action::Client<NavigateToPose>::SendGoalOptions options;
-    options.goal_response_callback = [this](NavGoalHandle::SharedPtr handle) {
+    options.goal_response_callback = [this, run_id](NavGoalHandle::SharedPtr handle) {
+        if (!isRunning(run_id)) {
+          if (handle) {nav_client_->async_cancel_goal(handle);}
+          return;
+        }
         nav_goal_ = handle;
         if (!handle) {
           apply(logic_.onNavFailed(nowSeconds()));
@@ -253,12 +285,13 @@ private:
       [this](NavGoalHandle::SharedPtr, const std::shared_ptr<const NavigateToPose::Feedback> fb) {
         distance_remaining_m_ = fb->distance_remaining;
       };
-    options.result_callback = [this](const NavGoalHandle::WrappedResult & result) {
+    options.result_callback = [this, run_id](const NavGoalHandle::WrappedResult & result) {
+        if (!isRunning(run_id)) {return;}
         nav_goal_.reset();
         if (result.code == rclcpp_action::ResultCode::SUCCEEDED) {
           event(RunEvent::INFO, "WAYPOINT_REACHED", "Reached waypoint");
           apply(logic_.onNavSucceeded(nowSeconds()));
-        } else if (result.code != rclcpp_action::ResultCode::CANCELED) {
+        } else {
           event(RunEvent::WARN, "NAV_FAILED", "Nav2 did not reach the waypoint");
           apply(logic_.onNavFailed(nowSeconds()));
         }
@@ -268,6 +301,32 @@ private:
       get_logger(), "Navigating to %s (%.2f, %.2f)", waypoint.shelf.c_str(), waypoint.x,
       waypoint.y);
     nav_client_->async_send_goal(goal, options);
+  }
+
+  // detection in the camera frame -> distance (m) from its ground truth position in frame_id_
+  // Returns -1 if the pose is unknown, the marker has no ground truth or TF is not available
+  double markerPositionError(
+    const std_msgs::msg::Header & header,
+    const inspector_interfaces::msg::MarkerDetection & detection)
+  {
+    const auto truth = marker_positions_.find(detection.marker_id);
+    if (detection.distance_m <= 0.0F || truth == marker_positions_.end()) {
+      return -1.0;
+    }
+    geometry_msgs::msg::PointStamped in_camera;
+    in_camera.header = header;
+    in_camera.point = detection.pose.position;
+    try {
+      // Image stamp, so the robot pose is where it was when the frame was taken
+      const auto in_map = tf_buffer_->transform(
+        in_camera, frame_id_, tf2::durationFromSec(0.05));
+      return std::hypot(
+        in_map.point.x - truth->second.x, in_map.point.y - truth->second.y,
+        in_map.point.z - truth->second.z);
+    } catch (const tf2::TransformException & e) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "marker to map TF: %s", e.what());
+      return -1.0;
+    }
   }
 
   InspectionResult toMsg(const Result & r)
@@ -283,17 +342,17 @@ private:
     msg.dwell_time_s = r.dwell_time_s;
 
     try {
-      const auto tf = tf_buffer_->lookupTransform("map", "base_footprint", tf2::TimePointZero);
+      const auto tf = tf_buffer_->lookupTransform(
+        frame_id_, "base_footprint", tf2::TimePointZero);
       msg.robot_pose.position.x = tf.transform.translation.x;
       msg.robot_pose.position.y = tf.transform.translation.y;
       msg.robot_pose.position.z = tf.transform.translation.z;
       msg.robot_pose.orientation = tf.transform.rotation;
     } catch(const tf2::TransformException & e) {
-      RCLCPP_WARN(get_logger(), "no map -> base_footprint: %s", e.what());
+      RCLCPP_WARN(get_logger(), "no %s -> base_footprint: %s", frame_id_.c_str(), e.what());
     }
 
-    // fix marker_position_error_m once the detector gives pose
-    msg.marker_position_error_m = -1.0;
+    msg.marker_position_error_m = r.marker_position_error_m;
     return msg;
   }
 
@@ -337,6 +396,7 @@ private:
       event(RunEvent::INFO, "MISSION_DONE", "Mission " + run_id_ + " finished");
     }
     active_goal_.reset();
+    nav_goal_.reset();
   }
 
   void publishFeedback()
@@ -376,6 +436,7 @@ private:
 
   MissionLogic logic_;
   std::vector<Waypoint> waypoints_;
+  std::map<int, MarkerPosition> marker_positions_;
   std::string frame_id_;
   std::string run_id_;
   std::string last_state_;
@@ -399,7 +460,6 @@ private:
     detections_sub_;
   rclcpp::Subscription<inspector_interfaces::msg::FocusScore>::SharedPtr focus_sub_;
   rclcpp::Service<inspector_interfaces::srv::GetInspectionReport>::SharedPtr report_srv_;
-  rclcpp::Service<inspector_interfaces::srv::SetFocusThreshold>::SharedPtr threshold_srv_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
 
@@ -408,7 +468,13 @@ private:
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<inspector_mission::MissionNode>());
+  try {
+    rclcpp::spin(std::make_shared<inspector_mission::MissionNode>());
+  } catch (const std::exception & e) {
+    RCLCPP_FATAL(rclcpp::get_logger("mission_node"), "%s", e.what());
+    rclcpp::shutdown();
+    return 1;
+  }
   rclcpp::shutdown();
   return 0;
 }
