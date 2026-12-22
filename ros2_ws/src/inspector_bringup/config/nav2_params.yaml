@@ -2,12 +2,12 @@
 
 # nav2_bringup/params/nav2_params.yaml used as starting point with project specific parameters changed
 
-# Changes for inspecting shelves 
+# Changes for inspecting shelves
 # - inflation_radius: 0.7 -> 0.3
 # - use_astar: false -> true (gives slightly straighter paths)
 # - cost_scaling_factor: 3.0 -> 10.0 (so paths can go closer to shelves)
-# - xy_goal_tolerance: 0.25 -> 0.01 (closer stop in front of markers)
-# - set_initial_pose: true (with pose (0, 0, 0)
+# - xy_goal_tolerance: 0.25 -> 0.05 (closer stop in front of markers)
+# - set_initial_pose: true (with pose (0, 0, 0))
 # - laser_max_range: 100 -> 20
 # - plugin: "nav2_mppi_controller::MPPIController" -> "nav2_rotation_shim_controller::RotationShimController"
 # - primary_controller: "" -> "nav2_mppi_controller::MPPIController"
@@ -19,7 +19,7 @@
 # - rotate_to_goal_heading: -> true
 
 # Changes to be real TB3 values
-# - vx_max/min: +/-0.5 -> +/-0.26 
+# - vx_max/min: +/-0.5 -> +/-0.26
 # - wz_max: 1.9 -> 1.82
 # - vy_max: 0.5 -> 0.0
 # - min/max_velocity: [+/-0.5, 0.0, +/-2.0] -> [+/-0.26, 0.0, +/-1.82]

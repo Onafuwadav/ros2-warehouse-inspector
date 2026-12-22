@@ -1,15 +1,12 @@
-"""
-Build map of warehouse while driving.
+# Builds a map of the warehouse while driving
 
-- Reads scan and odom -> base TF and publishes map and map -> odom TF
+# Reads scan and odom -> base TF and publishes map and map -> odom TF
 
-Run command:
-  ros2 launch inspector_bringup slam.launch.py
+# Run command:
+#   ros2 launch inspector_bringup slam.launch.py
 
-Save map:
-  ros2 run nav2_map_server map_saver_cli -f src/inspector_bringup/maps/warehouse
-"""
-
+# Save map:
+#   ros2 run nav2_map_server map_saver_cli -f src/inspector_bringup/maps/warehouse
 
 import os
 
