@@ -24,7 +24,7 @@ namespace
 
 constexpr double kSurfaceZ = 0.4;
 constexpr double kPi = 3.14159265358979323846;
-const cv::Matx33d kCamera(230.0, 0.0, 160.0, 0.0, 230.0, 120.0, 0.0, 0.0, 1.0);
+const cv::Matx33d kCamera(155.0, 0.0, 160.0, 0.0, 155.0, 120.0, 0.0, 0.0, 1.0);
 const cv::Vec3b kRed(26, 26, 204);
 const cv::Vec3b kGreen(38, 153, 26);
 const cv::Vec3b kShelfBlue(153, 89, 64);
@@ -111,9 +111,11 @@ BoxFinderParams params()
   return p;
 }
 
-std::vector<FoundBox> findIn(const View & view, const BoxFinderParams & p = params())
+std::vector<FoundBox> findIn(
+  const View & view, const BoxFinderParams & p = params(),
+  const cv::Affine3d & pose = cameraPose())
 {
-  return BoxFinder(p).find(view.bgr, view.depth, kCamera, cameraPose());
+  return BoxFinder(p).find(view.bgr, view.depth, kCamera, pose);
 }
 
 }  // namespace
@@ -218,9 +220,21 @@ TEST(BoxFinder, DepthWithoutAReadingIsSkipped)
 TEST(BoxFinder, SkipsATopWithAThirdHidden)
 {
   auto view = render({standing(0.37, 0.0, kRed)});
-  // The box spans about 24 px around column 160
+  // The box spans about 16 px around column 160
   view.depth.colRange(0, 156).setTo(std::numeric_limits<float>::infinity());
   EXPECT_TRUE(findIn(view).empty());
+}
+
+TEST(BoxFinder, SeesBoxesAtTheEndsOfTheArmsReach)
+{
+  // Wrist camera in the look pose, seen from the robot's base
+  const cv::Affine3d pose(cameraPose().rotation(), cv::Vec3d(0.164, 0.0, 0.625));
+  for (const double y : {-0.24, 0.24}) {
+    const auto found = findIn(render({standing(0.34, y, kRed)}, pose), params(), pose);
+    ASSERT_EQ(found.size(), 1u) << "y = " << y;
+    EXPECT_NEAR(found[0].centre[0], 0.34, 0.01);
+    EXPECT_NEAR(found[0].centre[1], y, 0.01);
+  }
 }
 
 TEST(BoxFinder, RejectsImagesThatDoNotFitTogether)

@@ -507,7 +507,7 @@
         </joint>
         <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
           <parameters>$(find inspector_bringup)/config/arm_controllers.yaml</parameters>
-          <!-- Four times the default, so the joints trail their command by about 30 ms -->
+          <!-- Four times the default, so the arm joints trail their command by about 30 ms -->
           <position_proportional_gain>0.4</position_proportional_gain>
         </plugin>
       </xacro:if>

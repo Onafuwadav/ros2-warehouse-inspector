@@ -1,4 +1,4 @@
-# Arm mount, gripper force and wrist camera, read by the xacros in urdf/
+# Arm mount, gripper limits and wrist camera, read by the xacros in urdf/
 
 # Arm base pose relative to base_link (m)
 # The stock TurtleBot3 mount at z = 0.091 cannot reach the shelf cabinet tops 0.4 m above the floor
@@ -22,7 +22,8 @@ column:
 gripper:
   # Force each finger can press with (N), enough to hold a box while the arm swings round
   max_force: 40.0
-  # Faster fingers are inside a box before the simulator stops them, and it then slips (m/s)
+  # Top speed of each finger (m/s)
+  # Faster ones sink into a box before the simulator stops them, and it then slips
   max_speed: 0.05
 
 # Depth camera on top of the wrist, relative to link5 (m, rad)
@@ -33,7 +34,8 @@ wrist_camera:
   pitch: 0.0
   width: 320
   height: 240
-  hfov_rad: 1.2
+  # Wide enough to see every box the arm can reach from look_pose in manipulation.yaml
+  hfov_rad: 1.6
   rate_hz: 3
   near_m: 0.05
   far_m: 2.0

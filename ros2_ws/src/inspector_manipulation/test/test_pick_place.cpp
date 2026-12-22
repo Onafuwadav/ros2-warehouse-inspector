@@ -243,6 +243,19 @@ TEST(Pick, NoBoxOfThatColourIsNotRetried)
   expectAt(arm.at, config().tuck);
 }
 
+TEST(Pick, ReachesBoxesAtTheFrontUpTo24CmToTheSide)
+{
+  const auto outcome = [](double y) {
+      FakeArm arm;
+      arm.shelf = {red(0.34, y)};
+      return PickPlace(config(), kinematics(), arm).pick("red", kQuiet).outcome;
+    };
+  for (const int side : {-1, 1}) {
+    EXPECT_EQ(outcome(side * 0.24), PickOutcome::PICKED);
+    EXPECT_EQ(outcome(side * 0.25), PickOutcome::NOT_FOUND);
+  }
+}
+
 TEST(Pick, BoxOutOfReachCountsAsNotFound)
 {
   FakeArm arm;

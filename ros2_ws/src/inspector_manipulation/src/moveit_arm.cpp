@@ -334,8 +334,6 @@ std::optional<std::vector<Box>> MoveItArm::findBoxes()
   }
   std::vector<Box> boxes;
   for (const auto & box : response->boxes) {
-    RCLCPP_INFO(node_->get_logger(), "Seen: %s box at x = %.3f m, y = %.3f m",
-      box.colour.c_str(), box.position.x, box.position.y);
     boxes.push_back({box.colour, box.position.x, box.position.y, box.position.z});
   }
   return boxes;

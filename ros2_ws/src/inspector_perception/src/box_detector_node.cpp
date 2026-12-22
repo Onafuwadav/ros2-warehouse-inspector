@@ -179,6 +179,12 @@ private:
         msg.position.y = box.centre[1];
         msg.position.z = box.centre[2];
         response->boxes.push_back(msg);
+        RCLCPP_INFO(
+          get_logger(), "Seen: %s box at x = %.3f m, y = %.3f m", box.colour.c_str(),
+          box.centre[0], box.centre[1]);
+      }
+      if (response->boxes.empty()) {
+        RCLCPP_INFO(get_logger(), "Found no whole box");
       }
       response->success = true;
     } catch (const std::exception & e) {
