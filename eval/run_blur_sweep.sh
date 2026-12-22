@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 
 # Record patrol laps at each camera blur level as eval/runs/blur<sigma_px>_<lap>
-# Replaces earlier recordings of the same levels, exits 1 if any lap did not finish
+# Exits 1 if any lap did not finish, and stops at a lap that cannot start
+# Replaces earlier laps of the same levels, one by one, so a sweep that stops leaves some of them
 # Needs sim, Nav2 and inspection nodes already running
 
 # Usage from the repo root:
@@ -33,22 +34,50 @@ done
 # ros2 param set exits 0 even when the node refuses the value, so check the reply as well
 set_blur() {
   local reply
-  reply=$(ros2 param set /blur_injector sigma_px "$(printf '%.2f' "$1")" 2>&1) || true
+  # Ctrl+C also ends the ros2 daemon, and a new one needs some seconds to find the node
+  for _ in 1 2 3 4 5; do
+    reply=$(ros2 param set /blur_injector sigma_px "$(printf '%.2f' "$1")" 2>&1) || true
+    if [[ "$reply" != *"Node not found"* ]]; then break; fi
+  done
   if [[ "$reply" != *successful* ]]; then
     echo "could not set blur to $1 px: ${reply}" >&2
     return 1
   fi
 }
 
+LAPS_SCRIPT=''
+
 # Later laps would be blurred without a warning if the sweep stopped halfway
-trap 'set_blur 0' EXIT
+clean_up() {
+  trap '' INT TERM HUP
+  # Cancels the patrol, the robot would drive on without that
+  if [ -n "$LAPS_SCRIPT" ]; then
+    kill -TERM "$LAPS_SCRIPT" 2>/dev/null || true
+    wait "$LAPS_SCRIPT" || true
+  fi
+  set_blur 0
+}
+trap clean_up EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 failed=0
 for sigma in "${SIGMAS[@]}"; do
   # 2.0 and 2 are the same level, so they must share a name
   sigma=$(awk -v s="$sigma" 'BEGIN { print s + 0 }')
   set_blur "$sigma"
-  rm -rf eval/runs/"blur${sigma}_"*
-  bash eval/run_laps.sh "$LAPS" "blur${sigma}_" || failed=1
+  # In the background, because the shell acts on a signal only when nothing runs in front of it
+  bash eval/run_laps.sh "$LAPS" "blur${sigma}_" &
+  LAPS_SCRIPT=$!
+  code=0
+  wait "$LAPS_SCRIPT" || code=$?
+  LAPS_SCRIPT=''
+  if [ "$code" -gt 1 ]; then exit "$code"; fi
+  if [ "$code" -eq 1 ]; then failed=1; fi
+  # An earlier sweep may have driven more laps
+  for lap in eval/runs/"blur${sigma}_"*; do
+    number=${lap##*_}
+    if [[ "$number" =~ ^[0-9]+$ ]] && ((10#$number > LAPS)); then rm -rf "$lap"; fi
+  done
 done
 exit "$failed"

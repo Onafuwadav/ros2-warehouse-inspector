@@ -450,30 +450,36 @@ def is_running(pid: int) -> bool:
 
 
 ACCEPTED = 'echo "Goal accepted with ID: 1"; '
+FINISHED = ACCEPTED + 'echo "Goal finished with status: SUCCEEDED"'
+OLD_LAPS = ('nav2_01', 'unfinished_nav2_01', 'blur2_01', 'blur2_02', 'blur4_01')
 
 
-# Runs run_laps.sh for lap nav2_01, which is there already, without a robot
+# Runs a lap script without a robot in a folder that has old laps, and returns its exit code
 # recorder, client: shell commands, and wait: condition to wait for in place of every sleep
-def drive_lap(folder: pathlib.Path, recorder: str, client: str, wait: str) -> int:
+def drive_laps(folder: pathlib.Path, recorder: str, client: str, wait: str,
+               script: tuple = ('run_laps.sh', '1', 'nav2_')) -> int:
     for name, text in (('python3', recorder), ('ros2', client),
                        ('sleep', f'while {wait}; do /usr/bin/sleep 0.01; done')):
         stand_in = folder / name
         stand_in.write_text(f'#!/bin/bash\n{text}\n')
         stand_in.chmod(0o755)
     runs = folder / 'eval' / 'runs'
-    for name in ('nav2_01', 'unfinished_nav2_01'):
+    for name in OLD_LAPS:
         (runs / name).mkdir(parents=True)
         (runs / name / 'age').write_text('old')
-    script = common.REPO_ROOT / 'eval' / 'run_laps.sh'
+    # The sweep looks for the other script from the repo root
+    (folder / 'eval' / 'run_laps.sh').symlink_to(common.REPO_ROOT / 'eval' / 'run_laps.sh')
     return subprocess.run(
-        ['bash', '-c', 'echo $$ > script; exec bash "$0" 1 nav2_', str(script)], cwd=folder,
+        ['bash', '-c', 'echo $$ > script; exec bash "$@"', 'bash',
+         str(common.REPO_ROOT / 'eval' / script[0]), *script[1:]], cwd=folder,
         env={**os.environ, 'PATH': f"{folder}:{os.environ['PATH']}"}, timeout=30,
         check=False).returncode
 
 
-# Lap folders -> name and age of each
-def ages(folder: pathlib.Path) -> dict:
-    return {run.name: (run / 'age').read_text() for run in (folder / 'eval' / 'runs').iterdir()}
+# Folder of a test, and a prefix -> name and age of the laps with it, finished or not
+def ages(folder: pathlib.Path, prefix: str = '') -> dict:
+    return {run.name: (run / 'age').read_text()
+            for run in (folder / 'eval' / 'runs').iterdir() if prefix in run.name}
 
 
 RECORDER = ('mkdir -p "eval/runs/$3"; echo -n new > "eval/runs/$3/age"; echo $$ > recorder; '
@@ -481,36 +487,71 @@ RECORDER = ('mkdir -p "eval/runs/$3"; echo -n new > "eval/runs/$3/age"; echo $$ 
 
 
 @pytest.mark.parametrize('client, code, left', [
-    (ACCEPTED + 'echo "Goal finished with status: SUCCEEDED"', 0, {'nav2_01': 'new'}),
+    (FINISHED, 0, {'nav2_01': 'new'}),
     (ACCEPTED + 'echo "Goal finished with status: ABORTED"', 1, {'unfinished_nav2_01': 'new'}),
     # An earlier lap is worth more than one that never started
-    ('echo "Goal was rejected."', 1, {'nav2_01': 'old'}),
-    ('exit 1', 1, {'nav2_01': 'old'})])
+    ('echo "Goal was rejected."', 2, {'nav2_01': 'old'}),
+    ('exit 1', 2, {'nav2_01': 'old'})])
 def test_only_whole_laps_get_their_final_name(tmp_path, client, code, left):
-    assert drive_lap(tmp_path, RECORDER, client, '[ ! -s recorder ]') == code
-    assert ages(tmp_path) == left
+    assert drive_laps(tmp_path, RECORDER, client, '[ ! -s recorder ]') == code
+    assert ages(tmp_path, 'nav2_') == left
     assert not is_running(int((tmp_path / 'recorder').read_text()))
 
 
 def test_old_lap_stays_when_the_recorder_does_not_start(tmp_path):
     wait = '[ ! -s recorder ] || kill -0 "$(cat recorder)"'
-    assert drive_lap(tmp_path, 'echo $$ > recorder', 'touch driven', wait) == 1
-    assert ages(tmp_path) == {'nav2_01': 'old'}
+    assert drive_laps(tmp_path, 'echo $$ > recorder', 'touch driven', wait) == 2
+    assert ages(tmp_path, 'nav2_') == {'nav2_01': 'old'}
     assert not (tmp_path / 'driven').exists()
 
 
+SWEEP = ('run_blur_sweep.sh', '1', '2', '4')
+
+
+# Client that also answers the sweep's change of blur, at the second try, and notes the last one
+def with_blur(client: str) -> str:
+    return ('if [ "$1" = param ]; then\n'
+            '  if [ ! -e found ]; then touch found; echo "Node not found"; exit; fi\n'
+            '  rm found; echo "$5" > blur; echo "successful"; exit\n'
+            'fi\n'
+            f'echo lap >> laps\n{client}')
+
+
 # The client cancels the patrol when it gets the signal of Ctrl+C
+@pytest.mark.parametrize('script', [('run_laps.sh', '1', 'nav2_'), SWEEP])
 @pytest.mark.parametrize('ask, code', [('INT', 130), ('TERM', 143), ('HUP', 143)])
-def test_ending_the_script_cancels_the_patrol(tmp_path, ask, code):
-    client = ACCEPTED + (f"""trap 'touch cancelled; exit' INT
+def test_ending_the_script_cancels_the_patrol(tmp_path, script, ask, code):
+    # Told twice, like by someone who presses Ctrl+C again
+    client = with_blur(ACCEPTED + f"""trap 'kill -{ask} "$(cat script)"; touch cancelled; exit' INT
         touch asked; kill -{ask} "$(cat script)"
         while :; do /usr/bin/sleep 0.01; done""")
     # Once the script has been told to end, it waits for the client
     wait = '[ ! -s recorder ] || { [ -e asked ] && [ ! -e cancelled ]; }'
-    assert drive_lap(tmp_path, RECORDER, client, wait) == code
+    assert drive_laps(tmp_path, RECORDER, client, wait, script) == code
     assert (tmp_path / 'cancelled').exists()
     assert not is_running(int((tmp_path / 'recorder').read_text()))
-    assert ages(tmp_path) == {'nav2_01': 'old', 'unfinished_nav2_01': 'new'}
+    # Only the lap it was on is dropped, and no other one is started
+    assert (tmp_path / 'laps').read_text() == 'lap\n'
+    assert set(ages(tmp_path).values()) == {'old'}
+    assert {'nav2_01', 'blur2_01', 'blur2_02', 'blur4_01'} <= set(ages(tmp_path))
+    if script == SWEEP:
+        assert float((tmp_path / 'blur').read_text()) == 0
+
+
+@pytest.mark.parametrize('client, code, laps, left', [
+    # Lap 2 is from an earlier sweep that drove more laps
+    (FINISHED, 0, 2, {'blur2_01': 'new', 'blur4_01': 'new'}),
+    (ACCEPTED, 1, 2, {'unfinished_blur2_01': 'new', 'unfinished_blur4_01': 'new'}),
+    ('echo "Goal was rejected."', 2, 1,
+     {'blur2_01': 'old', 'blur2_02': 'old', 'blur4_01': 'old'})])
+def test_sweep_replaces_only_what_it_drove(tmp_path, client, code, laps, left):
+    # The recorder of the lap before has ended, so its number says nothing about this one
+    recorder = RECORDER.replace('exec', 'trap "rm recorder; exit" INT;').replace('30', '30 & wait')
+    client = with_blur(client)
+    assert drive_laps(tmp_path, recorder, client, '[ ! -s recorder ]', SWEEP) == code
+    assert ages(tmp_path, 'blur') == left
+    assert len((tmp_path / 'laps').read_text().split()) == laps
+    assert float((tmp_path / 'blur').read_text()) == 0
 
 
 # Ten trials of every seed, with the config files the simulation uses
