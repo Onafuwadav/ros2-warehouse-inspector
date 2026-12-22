@@ -9,6 +9,7 @@ log/
 # Raw logs
 eval/runs/
 learning/demos/
+.venv/
 
 # Machine specific
 **/.vscode/*
