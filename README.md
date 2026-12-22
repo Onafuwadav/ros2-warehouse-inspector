@@ -140,7 +140,7 @@ source install/setup.bash
 | `ros2 launch inspector_bringup navigation.launch.py` | Launches warehouse, AMCL, Nav2 and RViz on the saved map |
 | `ros2 launch inspector_bringup inspection.launch.py` | Starts the ArUco detector, focus scorer, blur injector and mission node |
 | `ros2 launch inspector_manipulation manipulation.launch.py` | Starts MoveIt 2, the box detector, and the nodes that pick, place and deliver boxes |
-| `colcon test && colcon test-result --verbose` | Runs unit tests and ROS linters |
+| `colcon test && colcon test-result --verbose` | Runs unit tests, the ROS nodes and MoveIt against scripted hardware, and ROS linters |
 <!--
 | `docker compose up --build` | Builds images then starts the backend, database and dashboard |
 -->
@@ -305,7 +305,7 @@ _From `eval/perception_latency.py` at commit `e84fc58`_
 <details>
   <summary>Box deliveries with the arm</summary>
 
-This data from `eval/run_deliveries.py` and `eval/delivery_success.py` shows how reliably the robot moves boxes. A delivery only succeeds if the robot reports the right outcome and Gazebo shows the box standing in a slot at the right place. Every trial shuffles all six boxes with a fixed seed, each up to 1 cm off its slot along each axis and turned by up to 10 degrees. Each row is one kind of request, and in the last one the loading bay has no free slot so the box has to go back to its shelf
+This data from `eval/run_deliveries.py` and `eval/delivery_success.py` shows how reliably the robot moves boxes. A delivery only succeeds if the robot reports the right outcome and Gazebo shows the box standing in a slot at the right place. Every trial shuffles all six boxes with a fixed seed, each up to 1 cm off its slot along each axis and turned by up to 10 degrees. Each row is one kind of request. In "Bay full, take the box back" the loading bay has no free slot, so the box has to go back to its shelf
 
 The simulated depth camera has no noise and the lidar sees past the arm's column, so expect a real robot to do worse
 
