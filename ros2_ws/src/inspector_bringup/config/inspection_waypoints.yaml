@@ -1,19 +1,14 @@
 # Inspection waypoints in map frame for inspector_mission
 #
 # Waypoints derived from config/warehouse_markers.yaml
-# new yaw = yaw * -1 (need to face in opposide direction marker is facing)
+# new yaw = yaw * -1 (need to face in opposite direction marker is facing)
 # new y = y - 0.8 (bot stops in front of marker by standoff distance)
 # map = world shifted by the spawn pose:
 # new x = x - (-6.0)
 # new y = y - (0.0)
 
+# Camera faces forward, so each yaw points the robot straight at its marker
 
-# TODO:
-#   - check every pose is reachable in the saved map
-#   - camera yaw or: compute it in the mission node from the camera mount angle
-
-standoff_m: 0.8
-frame_id: map
 waypoints:
   - {shelf: shelf_A1, side: aisle, marker_id: 0, x: 2.400, y: 0.099, yaw: 1.5708}
   - {shelf: shelf_B1, side: aisle, marker_id: 4, x: 2.400, y: -0.099, yaw: -1.5708}
