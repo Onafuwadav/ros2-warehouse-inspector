@@ -104,7 +104,7 @@ def write_result(name: str, meta: dict, metrics: dict, rows: list | None = None)
     return out
 
 
-# run folders in name order whose table (a CSV name without its ending) has rows, empty ones reported
+# run folders in name order whose <table>.csv has rows, empty ones reported
 def runs_with(table: str, prefix: str = '', runs_dir: pathlib.Path = RUNS_DIR) -> list:
     runs = []
     for run in sorted(runs_dir.glob(f'{prefix}*')):
