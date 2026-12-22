@@ -472,7 +472,8 @@ docking_server:
 
       # From delivery_node: marker position as the camera sees it, heading into the cabinet from the map
       use_external_detection_pose: true
-      external_detection_timeout: 1.0
+      # s. On a busy machine frames pause for 0.6 s and arrive 0.5 s late, and the marker stays put
+      external_detection_timeout: 2.5
       # Minus dock_distance_m from cabinet.yaml
       external_detection_translation_x: -0.32
       external_detection_translation_y: 0.0
