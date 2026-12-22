@@ -1,4 +1,4 @@
-# Builds the arm kinematics and pick and place steps, the node that runs them, and their gtests
+# Builds the arm kinematics and pick and place steps, the node that runs them, and their tests
 
 cmake_minimum_required(VERSION 3.8)
 project(inspector_manipulation)
@@ -69,6 +69,9 @@ if(BUILD_TESTING)
   target_link_libraries(test_arm_kinematics pick_place)
   ament_add_gtest(test_pick_place test/test_pick_place.cpp)
   target_link_libraries(test_pick_place pick_place)
+
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_camera_view test/test_camera_view.py)
 
   # Runs the real node and MoveIt on a ROS domain no other process uses
   find_package(ament_cmake_ros REQUIRED)

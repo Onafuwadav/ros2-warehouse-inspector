@@ -41,6 +41,7 @@
   <exec_depend>python3-yaml</exec_depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
   <test_depend>ament_cmake_ros</test_depend>
   <test_depend>action_msgs</test_depend>
   <test_depend>python3-psutil</test_depend>

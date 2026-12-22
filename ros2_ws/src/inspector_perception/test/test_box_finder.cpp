@@ -24,7 +24,7 @@ namespace
 
 constexpr double kSurfaceZ = 0.4;
 constexpr double kPi = 3.14159265358979323846;
-const cv::Matx33d kCamera(155.0, 0.0, 160.0, 0.0, 155.0, 120.0, 0.0, 0.0, 1.0);
+const cv::Matx33d kCamera(148.0, 0.0, 160.0, 0.0, 148.0, 120.0, 0.0, 0.0, 1.0);
 const cv::Vec3b kRed(26, 26, 204);
 const cv::Vec3b kGreen(38, 153, 26);
 const cv::Vec3b kShelfBlue(153, 89, 64);
@@ -232,8 +232,8 @@ TEST(BoxFinder, SeesBoxesAtTheEndsOfTheArmsReach)
   for (const double y : {-0.24, 0.24}) {
     const auto found = findIn(render({standing(0.34, y, kRed)}, pose), params(), pose);
     ASSERT_EQ(found.size(), 1u) << "y = " << y;
-    EXPECT_NEAR(found[0].centre[0], 0.34, 0.01);
-    EXPECT_NEAR(found[0].centre[1], y, 0.01);
+    EXPECT_NEAR(found[0].centre[0], 0.34, 0.004);
+    EXPECT_NEAR(found[0].centre[1], y, 0.004);
   }
 }
 

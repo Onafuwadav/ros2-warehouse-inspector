@@ -18,7 +18,7 @@ TIMEOUT_S = 20.0
 # How long the node waits for a frame: long enough for a busy machine, or not to hold up a test
 PATIENT_S, IMPATIENT_S = 15.0, 2.0
 
-FOCAL_PX = 155.0
+FOCAL_PX = 148.0
 WIDTH, HEIGHT = 320, 240
 CAMERA_X_M, CAMERA_Z_M = 0.35, 1.0
 SURFACE_Z_M, BOX_M = 0.4, [0.04, 0.04, 0.07]

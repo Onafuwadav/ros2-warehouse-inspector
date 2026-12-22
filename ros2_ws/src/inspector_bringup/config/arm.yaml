@@ -34,8 +34,8 @@ wrist_camera:
   pitch: 0.0
   width: 320
   height: 240
-  # Wide enough to see every box the arm can reach from look_pose in manipulation.yaml
-  hfov_rad: 1.6
+  # From look_pose in manipulation.yaml it sees every box within reach
+  hfov_rad: 1.65
   rate_hz: 3
   near_m: 0.05
   far_m: 2.0

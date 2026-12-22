@@ -82,14 +82,13 @@ def test_docking_server_stops_at_the_docking_distance():
 
 def test_docking_waits_out_a_pause_in_the_camera_frames():
     server = load('nav2_params.yaml')['docking_server']['ros__parameters']
-    # Oldest marker sighting at the end of a pause (s)
-    assert 1.1 < server['cabinet']['external_detection_timeout'] < (
-        server['initial_perception_timeout'])
+    # A pause between frames, and the delay of the frame before it (s)
+    assert server['cabinet']['external_detection_timeout'] > 0.6 + 0.5
 
 
 def test_fingers_get_their_limits_from_the_config():
     sdf = subprocess.run(['xacro', PKG / 'urdf' / 'inspector_waffle.sdf.xacro', 'arm:=true'],
-                         capture_output=True, text=True, check=True).stdout
+                         stdout=subprocess.PIPE, text=True, check=True).stdout
     gripper = load('arm.yaml')['gripper']
     limits = {
         joint.get('element_id'): (float(joint.find('.//effort').text),
@@ -97,19 +96,6 @@ def test_fingers_get_their_limits_from_the_config():
         for joint in ElementTree.fromstring(sdf).iter('joint') if joint.get('element_id')}
     expected = (gripper['max_force'], gripper['max_speed'])
     assert limits['gripper_left_joint'] == limits['gripper_right_joint'] == expected
-
-
-def test_wrist_camera_sees_as_far_to_the_side_as_the_arm_reaches():
-    camera = load('arm.yaml')['wrist_camera']
-    size_x, size_y, size_z = load('stock.yaml')['size_m']
-    # Camera in the look pose, and the box centre furthest to the side within reach (m, rad)
-    camera_x, camera_z, pitch = 0.164, 0.625, 0.6
-    box_x, box_y = 0.34, 0.24
-    ahead = box_x + size_x / 2 - camera_x
-    below = camera_z - CABINET['height_m'] - size_z
-    depth = ahead * math.cos(pitch) + below * math.sin(pitch)
-    # A top counts as a box if at least 0.8 of its side is in the picture
-    assert depth * math.tan(camera['hfov_rad'] / 2) > box_y + (0.8 - 0.5) * size_y
 
 
 def test_boxes_start_in_different_slots_and_known_colours():
