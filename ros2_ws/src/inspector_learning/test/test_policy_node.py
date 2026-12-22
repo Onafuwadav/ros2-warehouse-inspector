@@ -1,7 +1,9 @@
 # Unit tests for policy_node: who drives when, and when it stops
 
 import math
+import os
 import pathlib
+import signal
 import types
 
 from action_msgs.msg import GoalStatus, GoalStatusArray
@@ -103,18 +105,29 @@ def test_nav2_drives_during_recoveries(node, statuses):
     assert node.sent == [(-0.05, 0.0)]
 
 
-def test_old_or_missing_inputs_stop_the_robot(node):
+@pytest.mark.parametrize('change, reason', [
+    (lambda node: setattr(node._inputs, '_scan', None), 'no recent laser scan'),
+    (lambda node: setattr(node._inputs, '_plan', None), 'no path yet'),
+    (lambda node: node._inputs._tf.clear(), 'no robot position'),
+    (lambda node: feed(node, scan_age_s=5.0), 'no recent laser scan'),
+    (lambda node: feed(node, position_age_s=5.0), 'no recent robot position')])
+def test_old_or_missing_inputs_stop_the_robot(node, change, reason):
     set_following(node, GoalStatus.STATUS_EXECUTING)
-    node._drive()
-    feed(node, position_age_s=5.0)
-    node._drive()
-    feed(node, scan_age_s=5.0)
-    node._drive()
-    assert node.sent == [(0.0, 0.0)] * 3
-    assert node.asked == []
-    node.time_s += 0.05
     feed(node)
-    # An empty path keeps the last one, since Nav2 is about to give up by itself
+    if 'recent robot' in reason:
+        # The buffer would go on with the newer position from before
+        node._inputs._tf.clear()
+    change(node)
+    assert reason in node._inputs.read()
+    node._drive()
+    assert node.sent == [(0.0, 0.0)]
+    assert node.asked == []
+
+
+def test_empty_path_keeps_the_last_one(node):
+    set_following(node, GoalStatus.STATUS_EXECUTING)
+    feed(node)
+    # Nav2 is about to give up by itself then
     node._inputs._on_plan(Path())
     node._drive()
     assert node.sent[-1] == pytest.approx((0.13, 0.0))
@@ -136,6 +149,17 @@ def test_robot_stops_when_nav2s_controller_goes_silent(node):
         node._nav2_time -= rclpy.duration.Duration(seconds=silence_s)
         node._drive()
         assert (node.sent[-1] != (0.0, 0.0)) == driving
+
+
+def test_only_nav2s_controller_shows_that_it_is_alive(node):
+    set_following(node, GoalStatus.STATUS_EXECUTING)
+    feed(node)
+    alive = node._nav2_time
+    node.time_s += 0.5
+    node._on_nav2_command(twist(0.1))
+    assert node._nav2_time == alive
+    node._on_controller_command(twist(0.1))
+    assert (node._nav2_time - alive).nanoseconds == pytest.approx(0.5e9)
 
 
 def test_silence_before_a_path_does_not_count(node):
@@ -189,21 +213,34 @@ def test_speed_builds_up_within_the_limit(node):
     assert node.sent[-1][0] == pytest.approx(0.08)
 
 
-@pytest.mark.parametrize('end', [KeyboardInterrupt, RuntimeError])
-def test_robot_is_stopped_when_the_node_ends(monkeypatch, end):
-    sent = []
+# main() with its first wait replaced, returns what the robot was told and puts signals back
+@pytest.fixture
+def run_main(monkeypatch):
+    before = signal.getsignal(signal.SIGTERM)
 
-    def spin(node):
-        node._send = lambda speed: sent.append(tuple(speed))
-        raise end
-    monkeypatch.setattr(policy_node.rclpy, 'spin', spin)
-    arguments = ['--ros-args', '-p', f'model:={MODEL}']
-    if end is KeyboardInterrupt:
-        policy_node.main(arguments)
-    else:
-        with pytest.raises(end):
-            policy_node.main(arguments)
-    assert sent == [(0.0, 0.0)]
+    def run(wait, model=MODEL):
+        sent = []
+        monkeypatch.setattr(PolicyNode, '_send', lambda self, speed: sent.append(tuple(speed)))
+        monkeypatch.setattr(
+            policy_node.SingleThreadedExecutor, 'spin_once', lambda self, timeout_sec: wait())
+        policy_node.main(['--ros-args', '-p', f'model:={model}'])
+        return sent
+    yield run
+    signal.signal(signal.SIGTERM, before)
+
+
+@pytest.mark.parametrize('ask', [signal.SIGINT, signal.SIGTERM])
+def test_robot_is_stopped_when_the_node_is_told_to_end(run_main, ask):
+    assert run_main(lambda: os.kill(os.getpid(), ask)) == [(0.0, 0.0)]
+
+
+def test_unusable_model_ends_the_node_with_a_reason(run_main, tmp_path, capfd):
+    with pytest.raises(SystemExit) as ended:
+        run_main(lambda: None, tmp_path / 'missing.onnx')
+    assert ended.value.code == 1
+    printed = ''.join(capfd.readouterr())
+    assert 'cannot use the model missing.onnx' in printed
+    assert str(tmp_path) not in printed
 
 
 @pytest.mark.parametrize('params', [

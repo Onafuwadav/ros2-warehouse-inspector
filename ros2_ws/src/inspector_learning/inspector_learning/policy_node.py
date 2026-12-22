@@ -1,11 +1,13 @@
 # ROS 2 node: drives along Nav2's path with a trained network, in place of Nav2's own controller
 
-# Subscribes: cmd_vel_smoothed (Nav2's command) and the topics in nav_inputs.py
+# Subscribes: cmd_vel_nav and cmd_vel_smoothed (Nav2's command before and after its smoother),
+# and the topics in nav_inputs.py
 # Publishes: cmd_vel_policy
 
 # Nav2 still plans the path, and still decides when a goal is reached and when to recover
 
 import pathlib
+import signal
 
 from geometry_msgs.msg import Twist
 from inspector_learning.nav_inputs import NavInputs
@@ -13,9 +15,13 @@ from inspector_learning.observation import observe
 from inspector_learning.policy import limit_change, Policy
 import numpy as np
 import rclpy
-from rclpy.executors import ExternalShutdownException
+from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
+from rclpy.logging import get_logger
 from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
+
+# Longest wait for a message (s), Ctrl+C only shows between two waits
+WAIT_STEP_S = 0.5
 
 
 class PolicyNode(Node):
@@ -37,6 +43,7 @@ class PolicyNode(Node):
         self._last = np.zeros(2)
         self._last_time = self._nav2_time = self.get_clock().now()
         self._pub = self.create_publisher(Twist, 'cmd_vel_policy', 10)
+        self.create_subscription(Twist, 'cmd_vel_nav', self._on_controller_command, 10)
         self.create_subscription(Twist, 'cmd_vel_smoothed', self._on_nav2_command, 10)
         self.create_timer(1.0 / rate_hz, self._drive)
         self.get_logger().info('Policy ready to drive')
@@ -45,9 +52,12 @@ class PolicyNode(Node):
     def _since(self, time) -> float:
         return (self.get_clock().now() - time).nanoseconds * 1e-9
 
+    # The smoother goes on for a while without the controller, so only this shows that it is alive
+    def _on_controller_command(self, _msg: Twist):
+        self._nav2_time = self.get_clock().now()
+
     # Recoveries such as backing up still come from Nav2
     def _on_nav2_command(self, msg: Twist):
-        self._nav2_time = self.get_clock().now()
         if not self._inputs.following:
             self._steer(np.array([msg.linear.x, msg.angular.z]))
 
@@ -97,9 +107,19 @@ class PolicyNode(Node):
 def main(args=None):
     # Ctrl+C must not close the connection that the last stop goes out over
     rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
-    node = PolicyNode()
+    # Being told to end is the same as Ctrl+C
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        rclpy.spin(node)
+        node = PolicyNode()
+    except (RuntimeError, ValueError) as e:
+        get_logger('policy_node').fatal(str(e))
+        rclpy.try_shutdown()
+        raise SystemExit(1) from None
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    try:
+        while rclpy.ok():
+            executor.spin_once(timeout_sec=WAIT_STEP_S)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:

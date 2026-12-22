@@ -7,5 +7,5 @@ policy_node:
     max_accel: [2.5, 3.2]
     # Without a newer laser scan and robot position than this the robot stops (s)
     max_input_age_s: 0.5
-    # It also stops if Nav2's controller is silent for this long, like Nav2's velocity smoother (s)
+    # It also stops if Nav2's controller is silent for this long, as Nav2 itself would (s)
     max_nav2_silence_s: 1.0

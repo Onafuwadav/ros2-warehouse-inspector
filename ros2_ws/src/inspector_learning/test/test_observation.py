@@ -22,7 +22,7 @@ def test_scan_keeps_the_nearest_range_of_each_sector(degree, sector):
 
 
 @pytest.mark.parametrize('value, expected', [
-    (math.nan, 3.5), (math.inf, 3.5), (20.0, 3.5), (-math.inf, 0.0)])
+    (math.nan, 3.5), (math.inf, 3.5), (20.0, 3.5), (-math.inf, 3.5)])
 def test_scan_limits_odd_ranges(value, expected):
     assert ob.bin_scan(np.full(360, value)) == pytest.approx(expected)
 

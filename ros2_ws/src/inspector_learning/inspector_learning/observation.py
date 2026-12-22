@@ -29,8 +29,8 @@ def bin_scan(ranges) -> np.ndarray:
     ranges = np.asarray(ranges, dtype=np.float32)
     if len(ranges) < SCAN_BINS:
         raise ValueError(f'a scan needs at least {SCAN_BINS} ranges, got {len(ranges)}')
-    # No echo is infinite, and one closer than the laser can measure is minus infinite
-    ranges = np.clip(np.nan_to_num(ranges, nan=np.inf), 0.0, SCAN_LIMIT_M)
+    # Minus infinite is closer than the laser can measure, which is only the robot's own arm column
+    ranges = np.where(np.isfinite(ranges), np.clip(ranges, 0.0, SCAN_LIMIT_M), SCAN_LIMIT_M)
     return np.array([sector.min() for sector in np.array_split(ranges, SCAN_BINS)])
 
 
