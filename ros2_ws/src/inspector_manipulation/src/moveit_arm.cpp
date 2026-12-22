@@ -12,6 +12,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -26,6 +27,7 @@
 #include "moveit_msgs/msg/move_it_error_codes.hpp"
 #include "moveit_msgs/msg/planning_scene.hpp"
 #include "moveit_msgs/msg/robot_trajectory.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
 #include "shape_msgs/msg/solid_primitive.hpp"
 
 namespace inspector_manipulation
@@ -40,6 +42,7 @@ constexpr char kGripperLink[] = "end_effector_link";
 constexpr char kLeftFinger[] = "gripper_left_joint";
 constexpr char kRightFinger[] = "gripper_right_joint";
 constexpr char kCarriedBox[] = "carried_box";
+const std::array<std::string, 4> kArmJoints{"joint1", "joint2", "joint3", "joint4"};
 const std::vector<std::string> kGripperLinks{
   "gripper_left_link", "gripper_right_link", "link5", "wrist_camera_link"};
 
@@ -70,9 +73,8 @@ ArmKinematics makeKinematics(const moveit::core::RobotModelConstPtr & model)
   geometry.hand = offset("end_effector_joint").x();
 
   JointLimits limits;
-  const auto names = std::array<std::string, 4>{"joint1", "joint2", "joint3", "joint4"};
-  for (std::size_t i = 0; i < names.size(); ++i) {
-    const auto & bounds = model->getVariableBounds(names[i]);
+  for (std::size_t i = 0; i < kArmJoints.size(); ++i) {
+    const auto & bounds = model->getVariableBounds(kArmJoints[i]);
     limits.lower[i] = bounds.min_position_;
     limits.upper[i] = bounds.max_position_;
   }
@@ -106,19 +108,54 @@ CollisionObject solidBox(
   return object;
 }
 
-// Waits in short steps, so that a shutdown or keep_waiting returning false ends it early
-// Returns false if there is no result after timeout_s (wall time)
+// Joint state message -> positions, empty unless it holds all of the arm's joints
+// The wheels report on the same topic in messages of their own
+std::optional<JointPositions> readJoints(
+  const sensor_msgs::msg::JointState & msg, rcl_clock_type_t clock)
+{
+  const auto position = [&msg](const std::string & joint) -> std::optional<double> {
+      const auto name = std::find(msg.name.begin(), msg.name.end(), joint);
+      const auto i = static_cast<std::size_t>(name - msg.name.begin());
+      const bool found = name != msg.name.end() && i < msg.position.size();
+      return found ? std::optional(msg.position[i]) : std::nullopt;
+    };
+  JointPositions joints;
+  for (std::size_t i = 0; i < kArmJoints.size(); ++i) {
+    const auto angle = position(kArmJoints[i]);
+    if (!angle) {return std::nullopt;}
+    joints.arm[i] = *angle;
+  }
+  const auto left = position(kLeftFinger);
+  const auto right = position(kRightFinger);
+  if (!left || !right) {return std::nullopt;}
+  joints.fingers = (*left + *right) / 2.0;
+  joints.stamp = rclcpp::Time(msg.header.stamp, clock);
+  return joints;
+}
+
+// Returns false if condition is not true within timeout_s (wall time) or before a shutdown
+bool waitUntil(const std::function<bool()> & condition, double timeout_s)
+{
+  const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(timeout_s);
+  while (!condition()) {
+    if (!rclcpp::ok() || std::chrono::steady_clock::now() > end) {
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return true;
+}
+
+// Same for the result of a future, which keep_waiting returning false also gives up on
 template<typename Future>
 bool waitFor(
   const Future & future, double timeout_s, const std::function<bool()> & keep_waiting)
 {
-  const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(timeout_s);
-  while (rclcpp::ok() && keep_waiting() && std::chrono::steady_clock::now() < end) {
-    if (future.wait_for(std::chrono::milliseconds(20)) == std::future_status::ready) {
-      return true;
-    }
-  }
-  return false;
+  const auto done = [&future]() {
+      return future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    };
+  waitUntil([&]() {return done() || !keep_waiting();}, timeout_s);
+  return done();
 }
 
 }  // namespace
@@ -130,7 +167,6 @@ MoveItArm::MoveItArm(const rclcpp::Node::SharedPtr & node, MoveItArmConfig confi
     throw std::runtime_error("box_size_m needs width, depth and height");
   }
   kinematics_ = std::make_unique<ArmKinematics>(makeKinematics(move_group_.getRobotModel()));
-  move_group_.setPoseReferenceFrame(config_.base_frame);
   move_group_.setMaxVelocityScalingFactor(config_.free_speed);
   move_group_.setMaxAccelerationScalingFactor(config_.free_speed);
   move_group_.setPlanningTime(3.0);
@@ -141,11 +177,24 @@ MoveItArm::MoveItArm(const rclcpp::Node::SharedPtr & node, MoveItArmConfig confi
   planner_ = node_->create_client<GetMotionPlan>("plan_kinematic_path");
   scene_ = node_->create_client<ApplyPlanningScene>("apply_planning_scene");
   detector_ = node_->create_client<DetectBoxes>("detect_boxes");
+  joints_sub_ = node_->create_subscription<sensor_msgs::msg::JointState>(
+    "joint_states", 10,
+    [latest = latest_joints_, clock = node_->get_clock()->get_clock_type()](
+      const sensor_msgs::msg::JointState & msg) {
+      if (const auto joints = readJoints(msg, clock)) {
+        const std::lock_guard lock(latest->mutex);
+        latest->positions = joints;
+      }
+    });
 }
 
-bool MoveItArm::moveTo(const GripperPose & pose)
+bool MoveItArm::moveTo(const GripperPose & pose, bool even_canceled)
 {
+  // In this order, so that a cancel at the same moment shows in one or the other
   const int cancels = cancels_;
+  if (canceled_ && !even_canceled) {
+    return false;
+  }
   const auto joints = kinematics_->solve(pose);
   if (!joints) {
     RCLCPP_WARN(
@@ -180,21 +229,23 @@ bool MoveItArm::execute(const moveit_msgs::msg::RobotTrajectory & trajectory, in
     return false;
   }
   // The controller reports success within its tolerance, while the joints still close the last gap
-  node_->get_clock()->sleep_for(rclcpp::Duration::from_seconds(config_.settle_s));
-  return true;
+  const auto settled = node_->now() + rclcpp::Duration::from_seconds(config_.settle_s);
+  return waitUntil([&]() {return node_->now() >= settled;}, config_.response_timeout_s);
 }
 
-bool MoveItArm::moveStraight(const GripperPose & pose)
+bool MoveItArm::moveStraight(const GripperPose & pose, bool even_canceled)
 {
+  // Same order as in moveTo
   const int cancels = cancels_;
-  const auto start = currentState();
+  if (canceled_ && !even_canceled) {
+    return false;
+  }
+  const auto start = currentJoints();
   if (!start) {
     return false;
   }
-  JointAngles from{};
-  start->copyJointGroupPositions(kArmGroup, from.data());
   const auto line = kinematics_->straightLine(
-    kinematics_->poseOf(from), pose, config_.straight_step_m);
+    kinematics_->poseOf(start->arm), pose, config_.straight_step_m);
   if (line.empty()) {
     RCLCPP_WARN(node_->get_logger(), "No straight line to (%.3f, %.3f, %.3f)",
       pose.x, pose.y, pose.z);
@@ -202,8 +253,9 @@ bool MoveItArm::moveStraight(const GripperPose & pose)
   }
 
   robot_trajectory::RobotTrajectory trajectory(move_group_.getRobotModel(), kArmGroup);
+  moveit::core::RobotState state(move_group_.getRobotModel());
+  state.setToDefaultValues();
   for (const auto & joints : line) {
-    moveit::core::RobotState state(*start);
     state.setJointGroupPositions(kArmGroup, joints.data());
     trajectory.addSuffixWayPoint(state, 0.0);
   }
@@ -241,25 +293,26 @@ bool MoveItArm::moveGripper(double position_m)
   return run<GripperCommand>(*gripper_, goal, []() {return true;});
 }
 
-moveit::core::RobotStatePtr MoveItArm::currentState()
+std::optional<JointPositions> MoveItArm::currentJoints()
 {
-  // The wheels report on the same topic, and until the arm does its joints read 0
-  if (!move_group_.startStateMonitor(5.0)) {
+  const auto asked = node_->now();
+  std::optional<JointPositions> joints;
+  const auto measured = [&]() {
+      const std::lock_guard lock(latest_joints_->mutex);
+      joints = latest_joints_->positions;
+      return joints && joints->stamp >= asked;
+    };
+  if (!waitUntil(measured, config_.joints_timeout_s)) {
     RCLCPP_ERROR(node_->get_logger(), "No joint states from the arm");
-    return nullptr;
+    return std::nullopt;
   }
-  return move_group_.getCurrentState(1.0);
+  return joints;
 }
 
 std::optional<double> MoveItArm::fingerPosition()
 {
-  const auto state = currentState();
-  if (!state) {
-    return std::nullopt;
-  }
-  // Both, because the pair can sit a little to one side of the middle
-  return (state->getVariablePosition(kLeftFinger) +
-         state->getVariablePosition(kRightFinger)) / 2.0;
+  const auto joints = currentJoints();
+  return joints ? std::optional(joints->fingers) : std::nullopt;
 }
 
 std::optional<std::vector<Box>> MoveItArm::findBoxes()
@@ -398,7 +451,12 @@ bool MoveItArm::run(
       return false;
     }
     // The next movement must not start before this one has ended
-    client.async_cancel_goal(handle);
+    try {
+      client.async_cancel_goal(handle);
+    } catch (const rclcpp_action::exceptions::UnknownGoalHandleError &) {
+      // It ended by itself just now
+      return false;
+    }
     waitFor(finished, config_.response_timeout_s, ready);
     return false;
   }

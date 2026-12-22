@@ -28,11 +28,19 @@ void expectStep(const DeliveryCommand & command, DeliveryStep step, const std::s
   EXPECT_EQ(command.station, station);
 }
 
+// Logic of a robot that has folded its arm and is on its way to the first source
+DeliveryLogic onTheWay(const std::vector<std::string> & sources)
+{
+  DeliveryLogic logic;
+  logic.start(sources, "loading_bay");
+  logic.onFolded(true, "");
+  return logic;
+}
+
 // Logic of a robot that carries a box from shelf_A1 and has docked at the loading bay
 DeliveryLogic atDestination()
 {
-  DeliveryLogic logic;
-  logic.start({"shelf_A1"}, "loading_bay");
+  auto logic = onTheWay({"shelf_A1"});
   logic.onDocked(true);
   logic.onPicked(PickEnd::PICKED, 1, "");
   logic.onUndocked();
@@ -59,7 +67,9 @@ protected:
 TEST(DeliveryLogic, CarriesABoxFromSourceToDestination)
 {
   DeliveryLogic logic;
-  expectStep(logic.start({"shelf_A1"}, "loading_bay"), DeliveryStep::DOCK, "shelf_A1");
+  expectStep(logic.start({"shelf_A1"}, "loading_bay"), DeliveryStep::FOLD, "shelf_A1");
+  EXPECT_EQ(logic.state(), DeliveryState::FOLDING);
+  expectStep(logic.onFolded(true, ""), DeliveryStep::DOCK, "shelf_A1");
   EXPECT_EQ(logic.state(), DeliveryState::TO_SOURCE);
   expectStep(logic.onDocked(true), DeliveryStep::PICK, "shelf_A1");
   expectStep(logic.onPicked(PickEnd::PICKED, 2, ""), DeliveryStep::UNDOCK, "shelf_A1");
@@ -76,8 +86,7 @@ TEST(DeliveryLogic, CarriesABoxFromSourceToDestination)
 
 TEST(DeliveryLogic, LooksAtTheNextSourceWhenTheBoxIsNotThere)
 {
-  DeliveryLogic logic;
-  logic.start({"shelf_A1", "shelf_A2"}, "loading_bay");
+  auto logic = onTheWay({"shelf_A1", "shelf_A2"});
   logic.onDocked(true);
   expectStep(logic.onPicked(PickEnd::NOT_FOUND, 1, ""), DeliveryStep::UNDOCK, "shelf_A1");
   expectStep(logic.onUndocked(), DeliveryStep::DOCK, "shelf_A2");
@@ -89,8 +98,7 @@ TEST(DeliveryLogic, LooksAtTheNextSourceWhenTheBoxIsNotThere)
 
 TEST(DeliveryLogic, NotFoundOnceEverySourceWasLookedAt)
 {
-  DeliveryLogic logic;
-  logic.start({"shelf_A1"}, "loading_bay");
+  auto logic = onTheWay({"shelf_A1"});
   logic.onDocked(true);
   logic.onPicked(PickEnd::NOT_FOUND, 1, "");
   expectStep(logic.onUndocked(), DeliveryStep::FINISH, "shelf_A1");
@@ -100,8 +108,7 @@ TEST(DeliveryLogic, NotFoundOnceEverySourceWasLookedAt)
 
 TEST(DeliveryLogic, UnreachableSourceIsSkippedButRemembered)
 {
-  DeliveryLogic logic;
-  logic.start({"shelf_A1", "shelf_A2"}, "loading_bay");
+  auto logic = onTheWay({"shelf_A1", "shelf_A2"});
   expectStep(logic.onDocked(false), DeliveryStep::DOCK, "shelf_A2");
   logic.onDocked(true);
   logic.onPicked(PickEnd::NOT_FOUND, 1, "");
@@ -112,8 +119,7 @@ TEST(DeliveryLogic, UnreachableSourceIsSkippedButRemembered)
 
 TEST(DeliveryLogic, FailedPickBacksOutBeforeItEnds)
 {
-  DeliveryLogic logic;
-  logic.start({"shelf_A1", "shelf_A2"}, "loading_bay");
+  auto logic = onTheWay({"shelf_A1", "shelf_A2"});
   logic.onDocked(true);
   expectStep(logic.onPicked(PickEnd::FAILED, 3, "slipped"), DeliveryStep::UNDOCK, "shelf_A1");
   expectStep(logic.onUndocked(), DeliveryStep::FINISH, "shelf_A1");
@@ -135,8 +141,7 @@ TEST(DeliveryLogic, FullDestinationSendsTheBoxBack)
 
 TEST(DeliveryLogic, UnreachableDestinationSendsTheBoxBack)
 {
-  DeliveryLogic logic;
-  logic.start({"shelf_A1"}, "loading_bay");
+  auto logic = onTheWay({"shelf_A1"});
   logic.onDocked(true);
   logic.onPicked(PickEnd::PICKED, 1, "");
   logic.onUndocked();
@@ -168,8 +173,7 @@ TEST(DeliveryLogic, FailedPlaceIsNotADelivery)
 
 TEST(DeliveryLogic, CancelEndsTheDeliveryAfterTheRunningStep)
 {
-  DeliveryLogic logic;
-  logic.start({"shelf_A1", "shelf_A2"}, "loading_bay");
+  auto logic = onTheWay({"shelf_A1", "shelf_A2"});
   logic.cancel();
   EXPECT_EQ(logic.state(), DeliveryState::TO_SOURCE);
   expectStep(logic.onDocked(false), DeliveryStep::FINISH, "shelf_A1");
@@ -178,8 +182,7 @@ TEST(DeliveryLogic, CancelEndsTheDeliveryAfterTheRunningStep)
 
 TEST(DeliveryLogic, CancelRemembersABoxThatWasAlreadyPicked)
 {
-  DeliveryLogic logic;
-  logic.start({"shelf_A1"}, "loading_bay");
+  auto logic = onTheWay({"shelf_A1"});
   logic.onDocked(true);
   logic.cancel();
   expectStep(logic.onPicked(PickEnd::PICKED, 1, ""), DeliveryStep::FINISH, "shelf_A1");
@@ -189,8 +192,7 @@ TEST(DeliveryLogic, CancelRemembersABoxThatWasAlreadyPicked)
 
 TEST(DeliveryLogic, CancelOnTheWayStopsWithTheBoxInTheGripper)
 {
-  DeliveryLogic leaving;
-  leaving.start({"shelf_A1"}, "loading_bay");
+  auto leaving = onTheWay({"shelf_A1"});
   leaving.onDocked(true);
   leaving.onPicked(PickEnd::PICKED, 1, "");
   auto driving = leaving;
@@ -211,13 +213,51 @@ TEST(DeliveryLogic, CancelWhilePlacingDependsOnWhetherTheBoxWasPutDown)
   auto kept = atDestination();
   auto placed = kept;
   kept.cancel();
-  expectStep(kept.onPlaced(PlaceEnd::FAILED, ""), DeliveryStep::FINISH, "loading_bay");
+  expectStep(kept.onPlaced(PlaceEnd::FAILED, "let go"), DeliveryStep::FINISH, "loading_bay");
   EXPECT_EQ(kept.outcome(), DeliveryOutcome::CANCELED);
+  // Where the box is now is something only the arm can tell
+  EXPECT_NE(kept.message().find("let go"), std::string::npos);
+  EXPECT_EQ(kept.message().find("gripper"), std::string::npos);
 
   placed.cancel();
   // Already done, but the robot stays where it is
   expectStep(placed.onPlaced(PlaceEnd::PLACED, ""), DeliveryStep::FINISH, "loading_bay");
   EXPECT_EQ(placed.outcome(), DeliveryOutcome::DELIVERED);
+}
+
+TEST(DeliveryLogic, NeverDrivesWithTheArmStretchedOut)
+{
+  DeliveryLogic folding;
+  folding.start({"shelf_A1", "shelf_A2"}, "loading_bay");
+  expectStep(folding.onFolded(false, "stuck"), DeliveryStep::FINISH, "shelf_A1");
+  EXPECT_EQ(folding.outcome(), DeliveryOutcome::ARM_FAILED);
+  EXPECT_EQ(folding.message(), "stuck");
+
+  auto picking = onTheWay({"shelf_A1", "shelf_A2"});
+  picking.onDocked(true);
+  auto canceled = picking;
+  expectStep(
+    picking.onPicked(PickEnd::NOT_FOLDED, 1, "stuck"), DeliveryStep::FINISH, "shelf_A1");
+  EXPECT_EQ(picking.outcome(), DeliveryOutcome::ARM_FAILED);
+  EXPECT_EQ(picking.message(), "stuck");
+
+  // The next one to use the robot has to know, so it counts for more than the cancel
+  canceled.cancel();
+  canceled.onPicked(PickEnd::NOT_FOLDED, 1, "stuck");
+  EXPECT_EQ(canceled.outcome(), DeliveryOutcome::ARM_FAILED);
+
+  auto placing = atDestination();
+  expectStep(placing.onPlaced(PlaceEnd::NOT_FOLDED, "stuck"), DeliveryStep::FINISH, "loading_bay");
+  EXPECT_EQ(placing.outcome(), DeliveryOutcome::ARM_FAILED);
+}
+
+TEST(DeliveryLogic, CancelWhileFoldingStopsBeforeTheFirstDrive)
+{
+  DeliveryLogic logic;
+  logic.start({"shelf_A1"}, "loading_bay");
+  logic.cancel();
+  expectStep(logic.onFolded(true, ""), DeliveryStep::FINISH, "shelf_A1");
+  EXPECT_EQ(logic.outcome(), DeliveryOutcome::CANCELED);
 }
 
 TEST(DeliveryLogic, CancelWhileBringingTheBoxBackStops)
@@ -235,8 +275,7 @@ TEST(DeliveryLogic, ReportsOutOfTurnDoNotStartAnything)
   expectStep(idle.onDocked(true), DeliveryStep::FINISH, "");
   EXPECT_EQ(idle.state(), DeliveryState::IDLE);
 
-  DeliveryLogic logic;
-  logic.start({"shelf_A1"}, "loading_bay");
+  auto logic = onTheWay({"shelf_A1"});
   expectStep(logic.onPlaced(PlaceEnd::PLACED, ""), DeliveryStep::FINISH, "shelf_A1");
   EXPECT_NE(logic.outcome(), DeliveryOutcome::DELIVERED);
 }
@@ -245,6 +284,7 @@ TEST(DeliveryLogic, EveryStateHasItsOwnName)
 {
   const std::map<DeliveryState, std::string> names{
     {DeliveryState::IDLE, "IDLE"},
+    {DeliveryState::FOLDING, "FOLDING"},
     {DeliveryState::TO_SOURCE, "TO_SOURCE"},
     {DeliveryState::PICKING, "PICKING"},
     {DeliveryState::LEAVING_SOURCE, "LEAVING_SOURCE"},
@@ -272,10 +312,10 @@ TEST(DeliveryLogic, StartForgetsTheLastDelivery)
   logic.onPlaced(PlaceEnd::PLACED, "");
   logic.cancel();
   logic.onUndocked();
-  expectStep(logic.start({"shelf_B1"}, "loading_bay"), DeliveryStep::DOCK, "shelf_B1");
+  expectStep(logic.start({"shelf_B1"}, "loading_bay"), DeliveryStep::FOLD, "shelf_B1");
   EXPECT_EQ(logic.pickedFrom(), "");
   EXPECT_EQ(logic.pickAttempts(), 0);
-  expectStep(logic.onDocked(true), DeliveryStep::PICK, "shelf_B1");
+  expectStep(logic.onFolded(true, ""), DeliveryStep::DOCK, "shelf_B1");
 }
 
 TEST(DeliveryLogic, RejectsRoutesThatMakeNoSense)

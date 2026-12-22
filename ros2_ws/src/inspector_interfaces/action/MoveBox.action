@@ -15,7 +15,8 @@ uint8 PICK_FAILED=2   # a box was there but could not be grasped
 uint8 RETURNED=3      # the destination was full or out of reach, so the box went back
 uint8 PLACE_FAILED=4  # the box was lost, or could not be put down
 uint8 DOCK_FAILED=5   # a station could not be reached
-uint8 CANCELED=6      # stopped where it was, with the box still in the gripper if source is set
+uint8 CANCELED=6      # stopped where it was, message says where a box it had picked is
+uint8 ARM_FAILED=7    # the arm did not fold, and the robot does not drive with it stretched out
 uint8 outcome
 string message
 string source         # Station the box was picked from, empty if it never was

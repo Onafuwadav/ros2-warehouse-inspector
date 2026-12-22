@@ -61,6 +61,7 @@ std::string toString(DeliveryState state)
 {
   switch (state) {
     case DeliveryState::IDLE: return "IDLE";
+    case DeliveryState::FOLDING: return "FOLDING";
     case DeliveryState::TO_SOURCE: return "TO_SOURCE";
     case DeliveryState::PICKING: return "PICKING";
     case DeliveryState::LEAVING_SOURCE: return "LEAVING_SOURCE";
@@ -84,7 +85,17 @@ DeliveryCommand DeliveryLogic::start(
   *this = DeliveryLogic();
   sources_ = sources;
   destination_ = destination;
-  return go(DeliveryState::TO_SOURCE, DeliveryStep::DOCK, sources_.front());
+  return go(DeliveryState::FOLDING, DeliveryStep::FOLD, sources_.front());
+}
+
+DeliveryCommand DeliveryLogic::onFolded(bool ok, const std::string & message)
+{
+  if (!expects(DeliveryState::FOLDING)) {
+    return stop();
+  }
+  return ok ?
+         go(DeliveryState::TO_SOURCE, DeliveryStep::DOCK, sources_.front()) :
+         finish(DeliveryOutcome::ARM_FAILED, message);
 }
 
 DeliveryCommand DeliveryLogic::onDocked(bool ok)
@@ -117,6 +128,9 @@ DeliveryCommand DeliveryLogic::onPicked(PickEnd end, int attempts, const std::st
   if (end == PickEnd::PICKED) {
     picked_from_ = station_;
   }
+  if (state_ == DeliveryState::PICKING && end == PickEnd::NOT_FOLDED) {
+    return finish(DeliveryOutcome::ARM_FAILED, message);
+  }
   if (!expects(DeliveryState::PICKING)) {
     return stop();
   }
@@ -128,11 +142,19 @@ DeliveryCommand DeliveryLogic::onPicked(PickEnd end, int attempts, const std::st
 
 DeliveryCommand DeliveryLogic::onPlaced(PlaceEnd end, const std::string & message)
 {
+  if (state_ == DeliveryState::PLACING && end == PlaceEnd::NOT_FOLDED) {
+    return finish(DeliveryOutcome::ARM_FAILED, message);
+  }
   if (state_ == DeliveryState::PLACING && end == PlaceEnd::PLACED) {
     const auto outcome = returning_ ? DeliveryOutcome::RETURNED : DeliveryOutcome::DELIVERED;
     const auto text = returning_ ? return_reason_ : "delivered to " + station_;
     // A cancel came too late to stop this, but still keeps the robot from driving on
     return canceled_ ? finish(outcome, text) : leaveAndFinish(outcome, text);
+  }
+  if (state_ == DeliveryState::PLACING && canceled_) {
+    // Only the arm knows whether it had let go of the box
+    return finish(
+      DeliveryOutcome::CANCELED, "the box from " + picked_from_ + " was not placed: " + message);
   }
   if (!expects(DeliveryState::PLACING)) {
     return stop();
@@ -213,9 +235,9 @@ DeliveryCommand DeliveryLogic::stop()
   if (decided_ || state_ == DeliveryState::IDLE) {
     return {DeliveryStep::FINISH, station_};
   }
-  return finish(
-    DeliveryOutcome::CANCELED,
-    picked_from_.empty() ? "canceled" : "canceled, the box from " + picked_from_ + " was picked");
+  const std::string box =
+    picked_from_.empty() ? "" : ", the box from " + picked_from_ + " is in the gripper";
+  return finish(DeliveryOutcome::CANCELED, "canceled" + box);
 }
 
 }  // namespace inspector_mission

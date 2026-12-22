@@ -62,19 +62,34 @@ public:
   int fail_move = 0;
   int slip_at_move = 0;
   int cancel_at_move = 0;
+  int cancel_after_move = 0;
   int refuse_scene = 0;
+  int throw_at_move = 0;
+  // Openings of the gripper still to fail
+  int refuse_open = 0;
   // Every move from this one on fails (0 = never)
   int dead_from_move = 0;
   bool detector_works = true;
   bool gripper_works = true;
+  // No path to the fold is free of the boxes on the shelf
+  bool boxes_in_the_way = false;
   // Boxes put down vanish, as if they rolled off the shelf
   bool lose_placed = false;
 
-  bool moveTo(const GripperPose & pose) override {return move(pose);}
-  bool moveStraight(const GripperPose & pose) override {return move(pose);}
+  bool moveTo(const GripperPose & pose, bool even_canceled) override
+  {
+    const bool blocked = boxes_in_the_way && !obstacles.empty() && pose.x == config().tuck.x;
+    return !blocked && move(pose, even_canceled);
+  }
+
+  bool moveStraight(const GripperPose & pose, bool even_canceled) override
+  {
+    return move(pose, even_canceled);
+  }
 
   bool openGripper() override
   {
+    if (!gripper_works || refuse_open-- > 0) {return false;}
     open = true;
     if (held) {
       held->x = at.x;
@@ -82,12 +97,13 @@ public:
       if (!lose_placed) {shelf.push_back(*held);}
       held.reset();
     }
-    return gripper_works;
+    return true;
   }
 
   bool closeGripper() override
   {
-    if (!open) {return gripper_works;}
+    if (!gripper_works) {return false;}
+    if (!open) {return true;}
     open = false;
     const auto near = std::find_if(
       shelf.begin(), shelf.end(), [&](const Box & box) {
@@ -97,7 +113,7 @@ public:
       held = *near;
       shelf.erase(near);
     }
-    return gripper_works;
+    return true;
   }
 
   std::optional<double> fingerPosition() override
@@ -125,10 +141,12 @@ public:
   bool canceled() const override {return canceled_;}
 
 private:
-  bool move(const GripperPose & pose)
+  bool move(const GripperPose & pose, bool even_canceled)
   {
+    if (canceled_ && !even_canceled) {return false;}
     moves.push_back(pose);
     const int count = static_cast<int>(moves.size());
+    if (count == throw_at_move) {throw std::runtime_error("lost the controller");}
     if (count == slip_at_move) {held.reset();}
     if (count == cancel_at_move) {
       canceled_ = true;
@@ -136,6 +154,7 @@ private:
     }
     if (count == fail_move || (dead_from_move > 0 && count >= dead_from_move)) {return false;}
     at = pose;
+    if (count == cancel_after_move) {canceled_ = true;}
     return true;
   }
 
@@ -324,7 +343,7 @@ TEST(Pick, ReportsAnArmThatDoesNotFold)
   empty.dead_from_move = 2;
   PickPlace robot(config(), kinematics(), empty);
   auto report = robot.pick("red", kQuiet);
-  EXPECT_EQ(report.outcome, PickOutcome::ARM_FAILED);
+  EXPECT_EQ(report.outcome, PickOutcome::NOT_FOLDED);
   EXPECT_EQ(report.message.find("hold a box"), std::string::npos);
 
   FakeArm full;
@@ -332,9 +351,74 @@ TEST(Pick, ReportsAnArmThatDoesNotFold)
   full.dead_from_move = 5;
   PickPlace other(config(), kinematics(), full);
   report = other.pick("red", kQuiet);
-  EXPECT_EQ(report.outcome, PickOutcome::ARM_FAILED);
+  EXPECT_EQ(report.outcome, PickOutcome::NOT_FOLDED);
   EXPECT_NE(report.message.find("hold a box"), std::string::npos);
   EXPECT_TRUE(full.held);
+}
+
+TEST(Pick, FoldsAtTheSecondTry)
+{
+  FakeArm arm;
+  arm.shelf = {red()};
+  arm.fail_move = 5;
+  PickPlace robot(config(), kinematics(), arm);
+  EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::PICKED);
+  EXPECT_EQ(arm.moves.size(), 6U);
+  expectAt(arm.at, config().tuck);
+}
+
+TEST(Pick, FoldsPastBoxesThatThePlannerCannotAvoid)
+{
+  FakeArm arm;
+  arm.shelf = {red(), green()};
+  arm.boxes_in_the_way = true;
+  PickPlace robot(config(), kinematics(), arm);
+  EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::PICKED);
+  EXPECT_TRUE(arm.obstacles.empty());
+  expectAt(arm.at, config().tuck);
+}
+
+TEST(Pick, TriesAgainAfterTheGripperDidNotOpen)
+{
+  FakeArm arm;
+  arm.shelf = {red()};
+  arm.refuse_open = 1;
+  PickPlace robot(config(), kinematics(), arm);
+  EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::PICKED);
+
+  // Never opens, and says so
+  FakeArm shut;
+  shut.shelf = {red()};
+  shut.refuse_open = 3;
+  PickPlace other(config(), kinematics(), shut);
+  const auto report = other.pick("red", kQuiet);
+  EXPECT_EQ(report.outcome, PickOutcome::ARM_FAILED);
+  EXPECT_NE(report.message.find("did not open"), std::string::npos);
+}
+
+TEST(Fold, FoldsFromAnywhere)
+{
+  FakeArm arm;
+  PickPlace robot(config(), kinematics(), arm);
+  EXPECT_TRUE(robot.fold());
+  ASSERT_EQ(arm.moves.size(), 1U);
+  expectAt(arm.at, config().tuck);
+
+  arm.dead_from_move = 2;
+  EXPECT_FALSE(robot.fold());
+}
+
+TEST(Fold, BacksOutFirstAfterAPickThatBrokeOff)
+{
+  FakeArm arm;
+  arm.shelf = {red(), green()};
+  arm.throw_at_move = 3;
+  PickPlace robot(config(), kinematics(), arm);
+  EXPECT_THROW(robot.pick("red", kQuiet), std::runtime_error);
+  EXPECT_TRUE(robot.fold());
+  ASSERT_EQ(arm.moves.size(), 5U);
+  expectAt(arm.moves[3], {0.29, 0.0, kGraspZ, 0.0});
+  expectAt(arm.moves[4], config().tuck);
 }
 
 TEST(Pick, WorksAgainAfterThePlannerRefusedObstaclesOnce)
@@ -513,7 +597,9 @@ TEST_F(Place, FailedMoveKeepsTheBox)
 TEST_F(Place, CancelKeepsTheBox)
 {
   arm.cancel_at_move = 2;
-  EXPECT_EQ(robot.place(kQuiet).outcome, PlaceOutcome::CANCELED);
+  const auto report = robot.place(kQuiet);
+  EXPECT_EQ(report.outcome, PlaceOutcome::CANCELED);
+  EXPECT_NE(report.message.find("in the gripper"), std::string::npos);
   EXPECT_TRUE(arm.held);
   expectAt(arm.at, config().tuck);
 }
@@ -550,7 +636,34 @@ TEST_F(Place, ReportsAPlannerThatRefusesObstacles)
 TEST_F(Place, ReportsAnArmThatDoesNotFold)
 {
   arm.dead_from_move = 6;
-  EXPECT_EQ(robot.place(kQuiet).outcome, PlaceOutcome::ARM_FAILED);
+  const auto report = robot.place(kQuiet);
+  EXPECT_EQ(report.outcome, PlaceOutcome::NOT_FOLDED);
+  // The box is where it belongs all the same
+  EXPECT_NE(report.message.find("placed the box"), std::string::npos);
+}
+
+TEST_F(Place, KeepsTheBoxInAGripperThatDoesNotOpen)
+{
+  arm.refuse_open = 1;
+  const auto report = robot.place(kQuiet);
+  EXPECT_EQ(report.outcome, PlaceOutcome::ARM_FAILED);
+  EXPECT_NE(report.message.find("did not open"), std::string::npos);
+  EXPECT_TRUE(arm.carrying);
+  // Up again with the box, not back through the ones beside it
+  ASSERT_EQ(arm.moves.size(), 5U);
+  expectAt(arm.moves[3], {0.35, 0.0, 0.499, 0.0});
+  expectAt(arm.moves[4], config().tuck);
+  EXPECT_EQ(robot.place(kQuiet).outcome, PlaceOutcome::PLACED);
+}
+
+TEST_F(Place, CancelSaysWhatBecameOfTheBox)
+{
+  // Falls out on the way to the slot, and the cancel comes before anyone notices
+  arm.slip_at_move = 2;
+  arm.cancel_after_move = 2;
+  const auto report = robot.place(kQuiet);
+  EXPECT_EQ(report.outcome, PlaceOutcome::CANCELED);
+  EXPECT_NE(report.message.find("fell"), std::string::npos);
 }
 
 TEST(PickPlaceConfig, RejectsSettingsThatCannotWork)

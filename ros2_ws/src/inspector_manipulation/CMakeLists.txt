@@ -15,6 +15,7 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(control_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
 find_package(shape_msgs REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(moveit_msgs REQUIRED)
@@ -41,6 +42,7 @@ target_link_libraries(pick_place_node
   moveit_ros_planning_interface::moveit_move_group_interface
   ${control_msgs_TARGETS}
   ${geometry_msgs_TARGETS}
+  ${sensor_msgs_TARGETS}
   ${shape_msgs_TARGETS}
   ${moveit_msgs_TARGETS}
   ${inspector_interfaces_TARGETS})

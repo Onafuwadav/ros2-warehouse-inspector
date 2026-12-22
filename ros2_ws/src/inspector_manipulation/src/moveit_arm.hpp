@@ -6,6 +6,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "moveit_msgs/srv/get_motion_plan.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
 
 namespace inspector_manipulation
 {
@@ -39,7 +41,8 @@ struct MoveItArmConfig
   double straight_step_m = 0.005;
   // Pause after each movement for the joints to come to rest (s)
   double settle_s = 0.3;
-  // Longest waits for an answer and for a movement to end (s, wall time)
+  // Longest waits for joint positions, an answer and the end of a movement (s, wall time)
+  double joints_timeout_s = 5.0;
   double response_timeout_s = 30.0;
   double move_timeout_s = 90.0;
 
@@ -52,17 +55,25 @@ struct MoveItArmConfig
   double board_height_m = 0.8;
 };
 
+struct JointPositions
+{
+  JointAngles arm{};
+  // Middle of both fingers, because the pair can sit a little to one side (m)
+  double fingers = 0.0;
+  rclcpp::Time stamp;
+};
+
 class MoveItArm : public Arm
 {
 public:
-  // Reads link lengths and joint limits from the robot model, node has to be spinning elsewhere
-  // Throws std::runtime_error if the robot model or move_group cannot be reached
+  // Waits for move_group as long as it takes, while node has to be spinning elsewhere
+  // Throws std::runtime_error if the robot model lacks a joint, or box_size_m a value
   MoveItArm(const rclcpp::Node::SharedPtr & node, MoveItArmConfig config);
 
   const ArmKinematics & kinematics() const {return *kinematics_;}
 
-  bool moveTo(const GripperPose & pose) override;
-  bool moveStraight(const GripperPose & pose) override;
+  bool moveTo(const GripperPose & pose, bool even_canceled) override;
+  bool moveStraight(const GripperPose & pose, bool even_canceled) override;
   bool openGripper() override;
   bool closeGripper() override;
   std::optional<double> fingerPosition() override;
@@ -85,8 +96,8 @@ private:
   using DetectBoxes = inspector_interfaces::srv::DetectBoxes;
   using GetMotionPlan = moveit_msgs::srv::GetMotionPlan;
 
-  // Empty if the arm's joint positions are not known
-  moveit::core::RobotStatePtr currentState();
+  // Positions measured after the call, empty if none arrive in time
+  std::optional<JointPositions> currentJoints();
   // cancels is the count from when the movement was asked for; a later cancel stops it
   bool execute(const moveit_msgs::msg::RobotTrajectory & trajectory, int cancels);
   bool moveGripper(double position_m);
@@ -116,6 +127,15 @@ private:
   rclcpp::Client<GetMotionPlan>::SharedPtr planner_;
   rclcpp::Client<ApplyPlanningScene>::SharedPtr scene_;
   rclcpp::Client<DetectBoxes>::SharedPtr detector_;
+
+  // Written by the spinning thread, which may still do so while this object is destroyed
+  struct LatestJoints
+  {
+    std::mutex mutex;
+    std::optional<JointPositions> positions;
+  };
+  const std::shared_ptr<LatestJoints> latest_joints_ = std::make_shared<LatestJoints>();
+  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr joints_sub_;
 
   // What the planning scene should hold
   std::vector<moveit_msgs::msg::CollisionObject> obstacles_;

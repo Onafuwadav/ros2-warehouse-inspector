@@ -16,6 +16,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/DetectBoxes.srv"
   "srv/GetInspectionReport.srv"
   "srv/SetFocusThreshold.srv"
+  "action/FoldArm.action"
   "action/InspectShelves.action"
   "action/MoveBox.action"
   "action/PickBox.action"

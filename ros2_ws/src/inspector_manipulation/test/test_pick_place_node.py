@@ -10,10 +10,12 @@ import time
 from action_msgs.msg import GoalStatus
 from control_msgs.action import FollowJointTrajectory, GripperCommand
 from geometry_msgs.msg import Point
-from inspector_interfaces.action import PickBox, PlaceBox
+from inspector_interfaces.action import FoldArm, PickBox, PlaceBox
 from inspector_interfaces.msg import BoxDetection
 from inspector_interfaces.srv import DetectBoxes
 from launch import LaunchDescription, LaunchService
+from launch.actions import RegisterEventHandler
+from launch.event_handlers import OnProcessExit
 from moveit_msgs.srv import GetPlanningScene
 import psutil
 import pytest
@@ -42,14 +44,21 @@ RED, GREEN = ('red', 0.37, 0.0), ('green', 0.37, 0.12)
 
 
 # Starts only the nodes under test, set up the way the launch file does it
-def launch_nodes():
+# Puts the name and exit code of each one in exits when it ends
+def launch_nodes(exits):
     spec = importlib.util.spec_from_file_location('manipulation_launch', LAUNCH_FILE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     everything = module.generate_launch_description().entities
+    nodes = [node for node in everything if node.node_executable in NODES]
+
+    def on_exit(event, _):
+        exits.put((event.action.node_executable, event.returncode))
+
     service = LaunchService()
-    service.include_launch_description(LaunchDescription(
-        [node for node in everything if node.node_executable in NODES]))
+    service.include_launch_description(LaunchDescription([
+        *nodes, *[RegisterEventHandler(OnProcessExit(target_action=node, on_exit=on_exit))
+                  for node in nodes]]))
     service.run()
 
 
@@ -65,7 +74,9 @@ class Robot:
 
     def __init__(self):
         # Spawned, because a fork would copy the threads of rclpy
-        self.launch = multiprocessing.get_context('spawn').Process(target=launch_nodes)
+        context = multiprocessing.get_context('spawn')
+        self.exits = context.SimpleQueue()
+        self.launch = context.Process(target=launch_nodes, args=(self.exits,))
         self.launch.start()
         rclpy.init()
         self.node = rclpy.create_node('pick_place_test')
@@ -79,6 +90,8 @@ class Robot:
         self.detector_works = True
         self.stuck = False
         self.moving = False
+        # Movements that a cancel ended
+        self.canceled_moves = 0
 
         self.clock = self.node.create_publisher(Clock, '/clock', 10)
         self.states = self.node.create_publisher(JointState, '/joint_states', 10)
@@ -97,11 +110,14 @@ class Robot:
             GetPlanningScene, 'get_planning_scene', callback_group=group)
         self.pick = ActionClient(self.node, PickBox, 'pick_box', callback_group=group)
         self.place = ActionClient(self.node, PlaceBox, 'place_box', callback_group=group)
+        self.fold = ActionClient(self.node, FoldArm, 'fold_arm', callback_group=group)
         self.executor = MultiThreadedExecutor(num_threads=8)
         self.executor.add_node(self.node)
         self.spinner = threading.Thread(target=self.executor.spin)
         self.spinner.start()
-        # Works once all of them have found each other
+
+    # Returns once all the nodes have found each other
+    def wait_until_ready(self):
         wait_for(lambda: self.run(self.pick, PickBox.Goal(
             colour='purple')).result.outcome == PickBox.Result.NOT_FOUND, 'a first pick')
 
@@ -126,6 +142,7 @@ class Robot:
             if handle.is_cancel_requested:
                 self.moving = False
                 handle.canceled()
+                self.canceled_moves += 1
                 return FollowJointTrajectory.Result()
             if points:
                 self.joints.update(zip(trajectory.joint_names, points.pop(0).positions))
@@ -207,17 +224,26 @@ class Robot:
         self.executor.shutdown(TIMEOUT_S)
         self.spinner.join(TIMEOUT_S)
         # The node leaves these behind, where the next robot's nodes would still find them
-        for leftover in (*self.controllers, self.pick, self.place):
+        for leftover in (*self.controllers, self.pick, self.place, self.fold):
             leftover.destroy()
         self.node.destroy_node()
         rclpy.shutdown()
+        codes = {}
+        while not self.exits.empty():
+            name, code = self.exits.get()
+            codes[name] = code
+        # move_group is not checked, because the released one crashes while it stops
+        assert codes['pick_place_node'] == 0
 
 
 @pytest.fixture
 def robot():
     robot = Robot()
-    yield robot
-    robot.close()
+    try:
+        robot.wait_until_ready()
+        yield robot
+    finally:
+        robot.close()
 
 
 def test_moveit_knows_the_carried_box_until_it_is_placed(robot):
@@ -251,6 +277,8 @@ def test_cancel_stops_a_movement_and_folds_the_arm(robot):
     # The arm is busy, so nobody else gets it
     assert not robot.start(robot.place, PlaceBox.Goal())[0].accepted
     robot.wait(handle.cancel_goal_async(), 'the cancel reply')
+    # Before letting go, or the movement could simply have ended by itself
+    wait_for(lambda: robot.canceled_moves == 1, 'the movement to be cancelled')
     robot.stuck = False
     reply = robot.end_of(handle)
     assert (reply.status, reply.result.outcome) == (
@@ -261,6 +289,16 @@ def test_cancel_stops_a_movement_and_folds_the_arm(robot):
     assert robot.run(robot.pick, PickBox.Goal(colour='purple')).result.outcome == (
         PickBox.Result.NOT_FOUND)
     assert list(robot.joints.values()) == pytest.approx(list(folded.values()), abs=0.01)
+
+
+def test_the_arm_folds_from_anywhere_and_when_it_already_is(robot):
+    folded = list(robot.joints.values())
+    robot.joints = dict(zip(ARM_JOINTS, [0.5, 0.3, -0.3, 0.2]))
+    for _ in range(2):
+        reply = robot.run(robot.fold, FoldArm.Goal())
+        assert (reply.status, reply.result.outcome) == (
+            GoalStatus.STATUS_SUCCEEDED, FoldArm.Result.FOLDED), reply.result.message
+        assert list(robot.joints.values()) == pytest.approx(folded, abs=0.01)
 
 
 def test_a_detector_error_ends_the_pick(robot):
@@ -276,7 +314,7 @@ def test_a_planner_that_dies_is_reported(robot):
     handle, _ = robot.start(robot.pick, PickBox.Goal(colour='red'))
     wait_for(lambda: robot.moving, 'the arm to move')
     robot.process('move_group').kill()
-    assert robot.end_of(handle).result.outcome == PickBox.Result.ARM_FAILED
+    assert robot.end_of(handle).result.outcome == PickBox.Result.NOT_FOLDED
 
 
 def test_the_node_stops_during_a_movement(robot):
@@ -285,6 +323,6 @@ def test_the_node_stops_during_a_movement(robot):
     wait_for(lambda: robot.moving, 'the arm to move')
     node = robot.process('pick_place_node')
     node.send_signal(signal.SIGINT)
-    # launch collects the exit code first, so only whether it ends can be seen from here
+    # How it ended is checked when the robot closes
     psutil.wait_procs([node], timeout=TIMEOUT_S)
     assert not node.is_running()

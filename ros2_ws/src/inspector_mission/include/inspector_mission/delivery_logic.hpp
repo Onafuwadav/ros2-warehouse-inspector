@@ -2,8 +2,12 @@
 
 // Free of ROS so gtest can run whole deliveries in microseconds
 
+// FOLDING comes first, since the robot never drives with its arm stretched out
+
 // TO_SOURCE, PICKING and LEAVING_SOURCE repeat for each source until one has the box
-// TO_DESTINATION, PLACING and LEAVING_DESTINATION repeat once to bring back a box that did not fit
+
+// TO_DESTINATION, PLACING and LEAVING_DESTINATION repeat once to bring the box back
+// if it did not fit, or if the robot could not dock at its destination
 
 #ifndef INSPECTOR_MISSION__DELIVERY_LOGIC_HPP_
 #define INSPECTOR_MISSION__DELIVERY_LOGIC_HPP_
@@ -38,6 +42,7 @@ std::vector<std::string> shelvesOf(const Stations & stations);
 enum class DeliveryState
 {
   IDLE,
+  FOLDING,
   TO_SOURCE,
   PICKING,
   LEAVING_SOURCE,
@@ -59,13 +64,15 @@ enum class DeliveryOutcome : std::uint8_t
   PLACE_FAILED = 4,
   DOCK_FAILED = 5,
   CANCELED = 6,
+  ARM_FAILED = 7,
 };
 
 // How a pick or place ended, as far as the next step depends on it
-enum class PickEnd {PICKED, NOT_FOUND, FAILED};
-enum class PlaceEnd {PLACED, NO_SPACE, FAILED};
+// After NOT_FOLDED the arm is still stretched out, with or without the box
+enum class PickEnd {PICKED, NOT_FOUND, FAILED, NOT_FOLDED};
+enum class PlaceEnd {PLACED, NO_SPACE, FAILED, NOT_FOLDED};
 
-enum class DeliveryStep {DOCK, PICK, PLACE, UNDOCK, FINISH};
+enum class DeliveryStep {FOLD, DOCK, PICK, PLACE, UNDOCK, FINISH};
 
 struct DeliveryCommand
 {
@@ -83,6 +90,7 @@ public:
     const std::vector<std::string> & sources, const std::string & destination);
 
   // Each returns the next step, and does nothing but finish after a cancel or out of turn
+  DeliveryCommand onFolded(bool ok, const std::string & message);
   DeliveryCommand onDocked(bool ok);
   DeliveryCommand onPicked(PickEnd end, int attempts, const std::string & message);
   DeliveryCommand onPlaced(PlaceEnd end, const std::string & message);

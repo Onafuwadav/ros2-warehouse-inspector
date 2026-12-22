@@ -6,9 +6,9 @@ import time
 from action_msgs.msg import GoalStatus
 from action_msgs.srv import CancelGoal
 from inspector_interfaces.action import InspectShelves
-from inspector_interfaces.msg import InspectionResult
+from inspector_interfaces.msg import InspectionResult, RunEvent
 from nav2_msgs.action import NavigateToPose
-from node_harness import Harness, TIMEOUT_S, wait_for
+from node_harness import Harness, StubServer, TIMEOUT_S, wait_for
 import pytest
 from rclpy.action import GoalResponse
 
@@ -52,6 +52,29 @@ def test_mission_goes_on_after_a_refused_drive(harness):
     outcome = harness.result_of(harness.start(MISSION))
     assert [r.status for r in outcome.result.results] == [InspectionResult.NAV_FAILED] * 2
     assert nav2.goals_asked == 2
+
+
+def test_operator_is_told_about_a_refused_drive(harness):
+    start_nav2(harness).reply = GoalResponse.REJECT
+    codes = []
+    harness.node.create_subscription(
+        RunEvent, 'run_events', lambda event: codes.append(event.code), 10)
+
+    # Repeated, because events from before the node has found the subscription are lost
+    def told():
+        harness.result_of(harness.start(MISSION))
+        return 'NAV_FAILED' in codes
+
+    wait_for(told, 'the event')
+
+
+def test_drive_counts_as_nav_failed_when_nav2_disappears(harness):
+    with StubServer('navigate_to_pose') as nav2:
+        mission = harness.start(MISSION)
+        nav2.wait_for_goal()
+    outcome = harness.result_of(mission)
+    assert outcome.status == GoalStatus.STATUS_SUCCEEDED
+    assert [r.status for r in outcome.result.results] == [InspectionResult.NAV_FAILED]
 
 
 def test_cancel_before_nav2_accepts_still_stops_the_drive(harness):

@@ -2,16 +2,13 @@
 
 import math
 import os
-import pathlib
-import subprocess
-import sys
 
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseStamped, TransformStamped
-from inspector_interfaces.action import MoveBox, PickBox, PlaceBox
+from inspector_interfaces.action import FoldArm, MoveBox, PickBox, PlaceBox
 from inspector_interfaces.msg import MarkerDetection, MarkerDetectionArray
 from nav2_msgs.action import DockRobot, UndockRobot
-from node_harness import Harness, TIMEOUT_S, wait_for
+from node_harness import Harness, StubServer, wait_for
 import pytest
 from rclpy.action import GoalResponse
 from tf2_ros import StaticTransformBroadcaster
@@ -40,6 +37,15 @@ def harness(tmp_path, request):
     harness.close()
 
 
+# fold_arm server that always succeeds at once, unless a test says otherwise
+def serve_folding(harness):
+    fold = harness.serve(FoldArm, 'fold_arm')
+    # More deliveries than any test runs
+    for index in range(10):
+        fold.end(index, 'succeed')
+    return fold
+
+
 # Fake servers for everything a delivery needs
 class Robot:
 
@@ -48,6 +54,7 @@ class Robot:
         self.undock = harness.serve(UndockRobot, 'undock_robot')
         self.pick = harness.serve(PickBox, 'pick_box')
         self.place = harness.serve(PlaceBox, 'place_box')
+        self.fold = serve_folding(harness)
 
 
 @pytest.fixture
@@ -154,6 +161,22 @@ def test_docking_refused_by_nav2_counts_as_dock_failed(harness, robot):
     assert result.outcome == MoveBox.Result.DOCK_FAILED
 
 
+def test_nothing_drives_while_the_arm_does_not_fold(harness, robot):
+    robot.fold.end(0, 'abort', outcome=FoldArm.Result.NOT_FOLDED, message='stuck')
+    result = harness.result_of(harness.start(order())).result
+    assert (result.outcome, result.message) == (MoveBox.Result.ARM_FAILED, 'stuck')
+    assert robot.dock.goals_asked == 0
+
+    # Folds the second time, and then stays stretched out after the pick
+    delivery = harness.start(order())
+    robot.dock.goal(0)
+    robot.dock.end(0, 'succeed')
+    robot.pick.goal(0)
+    robot.pick.end(0, 'abort', outcome=PickBox.Result.NOT_FOLDED, message='stuck')
+    assert harness.result_of(delivery).result.outcome == MoveBox.Result.ARM_FAILED
+    assert robot.undock.goals_asked == 0
+
+
 def test_search_goes_on_after_a_refused_docking(harness, robot):
     robot.dock.reply = GoalResponse.REJECT
     outcome = harness.result_of(harness.start(order(sources=['shelf_A1', 'shelf_A2'])))
@@ -211,28 +234,32 @@ def test_cancel_before_nav2_accepts_still_stops_the_docking(harness, robot):
     assert harness.result_of(delivery).status == GoalStatus.STATUS_CANCELED
 
 
+def test_cancel_before_nav2_refuses_starts_no_other_docking(harness, robot):
+    robot.dock.may_accept.clear()
+    robot.dock.reply = GoalResponse.REJECT
+    delivery = harness.start(order(sources=['shelf_A1', 'shelf_A2']))
+    wait_for(lambda: robot.dock.goals_asked == 1, 'the docking request')
+    harness.cancel(delivery)
+    robot.dock.may_accept.set()
+    assert harness.result_of(delivery).status == GoalStatus.STATUS_CANCELED
+    assert robot.dock.goals_asked == 1
+
+
 def test_delivery_fails_when_a_server_disappears(harness):
     dock = harness.serve(DockRobot, 'dock_robot')
     undock = harness.serve(UndockRobot, 'undock_robot')
     harness.serve(PlaceBox, 'place_box')
-    # A process of its own, so that it can end in the middle of a goal
-    stub = subprocess.Popen(
-        [sys.executable, str(pathlib.Path(__file__).with_name('pick_server_stub.py'))],
-        stdout=subprocess.PIPE, text=True)
-    try:
+    serve_folding(harness)
+    with StubServer('pick_box') as pick:
         delivery = harness.start(order())
         dock.goal(0)
         dock.end(0, 'succeed')
-        assert stub.stdout.readline() == 'started\n'
-    finally:
-        stub.terminate()
-        stub.wait(TIMEOUT_S)
-        stub.stdout.close()
-    undock.goal(0)
-    undock.end(0, 'succeed')
+        pick.wait_for_goal()
     result = harness.result_of(delivery).result
-    assert result.outcome == MoveBox.Result.PICK_FAILED
+    assert result.outcome == MoveBox.Result.ARM_FAILED
     assert result.message
+    # Nobody knows whether the arm is still between the boxes
+    assert undock.goals_asked == 0
 
 
 def test_dock_pose_is_the_marker_with_the_heading_from_the_map(harness, robot):

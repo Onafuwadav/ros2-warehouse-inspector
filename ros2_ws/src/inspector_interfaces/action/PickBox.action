@@ -10,6 +10,7 @@ uint8 GRASP_FAILED=2    # every attempt ended without a box in the gripper
 uint8 ALREADY_HOLDING=3
 uint8 ARM_FAILED=4      # the arm, gripper or box detector did not respond as it should
 uint8 CANCELED=5
+uint8 NOT_FOLDED=6      # the arm is still stretched out, message says if it may hold a box
 uint8 outcome
 string message
 uint32 attempts        # Grasps tried

@@ -1,6 +1,6 @@
-// ROS 2 node: serves pick_box and place_box for the station the robot is docked at
+// ROS 2 node: picks up and puts down boxes at the station the robot is docked at
 
-// Serves: pick_box, place_box
+// Serves: pick_box, place_box, fold_arm
 // Calls:  MoveIt's move_group, gripper_command, detect_boxes
 
 // Each goal runs in its own thread, since a pick waits for the arm again and again
@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "inspector_interfaces/action/fold_arm.hpp"
 #include "inspector_interfaces/action/pick_box.hpp"
 #include "inspector_interfaces/action/place_box.hpp"
 #include "inspector_manipulation/pick_place.hpp"
@@ -27,6 +28,7 @@
 namespace inspector_manipulation
 {
 
+using inspector_interfaces::action::FoldArm;
 using inspector_interfaces::action::PickBox;
 using inspector_interfaces::action::PlaceBox;
 
@@ -37,12 +39,14 @@ static_assert(static_cast<int>(PickOutcome::GRASP_FAILED) == PickBox::Result::GR
 static_assert(static_cast<int>(PickOutcome::ALREADY_HOLDING) == PickBox::Result::ALREADY_HOLDING);
 static_assert(static_cast<int>(PickOutcome::ARM_FAILED) == PickBox::Result::ARM_FAILED);
 static_assert(static_cast<int>(PickOutcome::CANCELED) == PickBox::Result::CANCELED);
+static_assert(static_cast<int>(PickOutcome::NOT_FOLDED) == PickBox::Result::NOT_FOLDED);
 static_assert(static_cast<int>(PlaceOutcome::PLACED) == PlaceBox::Result::PLACED);
 static_assert(static_cast<int>(PlaceOutcome::NOT_HOLDING) == PlaceBox::Result::NOT_HOLDING);
 static_assert(static_cast<int>(PlaceOutcome::NO_SPACE) == PlaceBox::Result::NO_SPACE);
 static_assert(static_cast<int>(PlaceOutcome::NOT_SEEN) == PlaceBox::Result::NOT_SEEN);
 static_assert(static_cast<int>(PlaceOutcome::ARM_FAILED) == PlaceBox::Result::ARM_FAILED);
 static_assert(static_cast<int>(PlaceOutcome::CANCELED) == PlaceBox::Result::CANCELED);
+static_assert(static_cast<int>(PlaceOutcome::NOT_FOLDED) == PlaceBox::Result::NOT_FOLDED);
 
 // Parameter with x, y, z (m) and pitch (rad) -> gripper pose
 GripperPose declarePose(rclcpp::Node & node, const std::string & name)
@@ -93,6 +97,7 @@ public:
     arm.cabinet_height_m = steps.surface_z_m;
     arm.board_height_m = node->declare_parameter<double>("cabinet.board_height_m");
 
+    RCLCPP_INFO(node->get_logger(), "Waiting for move_group");
     arm_ = std::make_unique<MoveItArm>(node, arm);
     pick_place_ = std::make_unique<PickPlace>(steps, arm_->kinematics(), *arm_);
 
@@ -123,6 +128,14 @@ public:
         result->outcome = static_cast<std::uint8_t>(report.outcome);
         result->message = report.message;
         return std::pair{result, report.outcome == PlaceOutcome::PLACED};
+      });
+    fold_server_ = serve<FoldArm>(
+      "fold_arm", [this](const auto &) {
+        const bool folded = pick_place_->fold();
+        auto result = std::make_shared<FoldArm::Result>();
+        result->outcome = folded ? FoldArm::Result::FOLDED : FoldArm::Result::NOT_FOLDED;
+        result->message = folded ? "folded the arm" : "the arm did not fold for driving";
+        return std::pair{result, folded};
       });
     RCLCPP_INFO(node->get_logger(), "Ready to pick and place boxes");
   }
@@ -155,6 +168,8 @@ private:
           RCLCPP_WARN(node_->get_logger(), "Rejecting %s: the arm is busy", name.c_str());
           return rclcpp_action::GoalResponse::REJECT;
         }
+        // Before accepting, because a cancel can follow at once
+        arm_->clearCancel();
         return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
       },
       [this](const Handle<Action> &) {
@@ -163,7 +178,6 @@ private:
       },
       [this, name, work](const Handle<Action> & handle) {
         if (worker_.joinable()) {worker_.join();}
-        arm_->clearCancel();
         worker_ = std::thread([this, name, work, handle]() {run<Action>(name, work, handle);});
       });
   }
@@ -180,7 +194,7 @@ private:
       }
     } catch (const std::exception & e) {
       result = std::make_shared<typename Action::Result>();
-      result->outcome = Action::Result::ARM_FAILED;
+      result->outcome = Action::Result::NOT_FOLDED;
       result->message = e.what();
       reached = false;
     }
@@ -208,6 +222,7 @@ private:
   std::thread worker_;
   rclcpp_action::Server<PickBox>::SharedPtr pick_server_;
   rclcpp_action::Server<PlaceBox>::SharedPtr place_server_;
+  rclcpp_action::Server<FoldArm>::SharedPtr fold_server_;
 };
 
 }  // namespace inspector_manipulation

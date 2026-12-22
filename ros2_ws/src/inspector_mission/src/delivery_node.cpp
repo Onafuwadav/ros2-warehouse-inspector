@@ -1,7 +1,7 @@
 // ROS 2 wrapper around DeliveryLogic
 
 // Serves: move_box
-// Calls:  dock_robot, undock_robot, pick_box, place_box
+// Calls:  dock_robot, undock_robot, fold_arm, pick_box, place_box
 // Subscribes: detections
 // Publishes: detected_dock_pose (map pose of the marker being docked at), run_events
 
@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "geometry_msgs/msg/pose_stamped.hpp"
+#include "inspector_interfaces/action/fold_arm.hpp"
 #include "inspector_interfaces/action/move_box.hpp"
 #include "inspector_interfaces/action/pick_box.hpp"
 #include "inspector_interfaces/action/place_box.hpp"
@@ -39,6 +40,7 @@
 namespace inspector_mission
 {
 
+using inspector_interfaces::action::FoldArm;
 using inspector_interfaces::action::MoveBox;
 using inspector_interfaces::action::PickBox;
 using inspector_interfaces::action::PlaceBox;
@@ -56,6 +58,7 @@ static_assert(static_cast<int>(DeliveryOutcome::RETURNED) == MoveBox::Result::RE
 static_assert(static_cast<int>(DeliveryOutcome::PLACE_FAILED) == MoveBox::Result::PLACE_FAILED);
 static_assert(static_cast<int>(DeliveryOutcome::DOCK_FAILED) == MoveBox::Result::DOCK_FAILED);
 static_assert(static_cast<int>(DeliveryOutcome::CANCELED) == MoveBox::Result::CANCELED);
+static_assert(static_cast<int>(DeliveryOutcome::ARM_FAILED) == MoveBox::Result::ARM_FAILED);
 
 class DeliveryNode : public rclcpp::Node
 {
@@ -76,6 +79,7 @@ public:
 
     dock_client_ = rclcpp_action::create_client<DockRobot>(this, "dock_robot");
     undock_client_ = rclcpp_action::create_client<UndockRobot>(this, "undock_robot");
+    fold_client_ = rclcpp_action::create_client<FoldArm>(this, "fold_arm");
     pick_client_ = rclcpp_action::create_client<PickBox>(this, "pick_box");
     place_client_ = rclcpp_action::create_client<PlaceBox>(this, "place_box");
 
@@ -135,7 +139,9 @@ private:
     if (!dock_client_->action_server_is_ready() || !undock_client_->action_server_is_ready()) {
       return reject("Nav2's docking server is not available");
     }
-    if (!pick_client_->action_server_is_ready() || !place_client_->action_server_is_ready()) {
+    if (!fold_client_->action_server_is_ready() || !pick_client_->action_server_is_ready() ||
+      !place_client_->action_server_is_ready())
+    {
       return reject("the pick and place node is not available");
     }
     return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
@@ -157,6 +163,13 @@ private:
   {
     publishFeedback();
     switch (command.step) {
+      case DeliveryStep::FOLD: {
+          send<FoldArm>(
+            fold_client_, FoldArm::Goal(), [this](bool ok, const FoldArm::Result & result) {
+              return logic_.onFolded(ok, messageOf(result.message));
+            });
+          break;
+        }
       case DeliveryStep::DOCK: {
           DockRobot::Goal goal;
           goal.dock_id = command.station;
@@ -181,6 +194,8 @@ private:
                 end = PickEnd::PICKED;
               } else if (result.outcome == PickBox::Result::NOT_FOUND) {
                 end = PickEnd::NOT_FOUND;
+              } else if (isStretchedOut(result)) {
+                end = PickEnd::NOT_FOLDED;
               }
               const auto message = messageOf(result.message);
               event(
@@ -198,6 +213,8 @@ private:
                 end = PlaceEnd::PLACED;
               } else if (result.outcome == PlaceBox::Result::NO_SPACE) {
                 end = PlaceEnd::NO_SPACE;
+              } else if (isStretchedOut(result)) {
+                end = PlaceEnd::NOT_FOLDED;
               }
               const auto message = messageOf(result.message);
               event(
@@ -223,7 +240,15 @@ private:
     }
   }
 
-  // Message of a pick or place -> the same, or why there is none
+  // Result of a failed pick or place -> whether the arm has to count as stretched out
+  // Without a message there was no result, and nobody knows how far the arm got
+  template<typename Result>
+  static bool isStretchedOut(const Result & result)
+  {
+    return result.outcome == Result::NOT_FOLDED || result.message.empty();
+  }
+
+  // Message of the arm -> the same, or why there is none
   static std::string messageOf(const std::string & message)
   {
     return message.empty() ? "the arm did not take the order, or stopped answering" : message;
@@ -290,11 +315,12 @@ private:
     if (!active_goal_) {
       return;
     }
-    // Waits until the running step has a handle to cancel, then for that step to end
-    if (cancel_requested_ && cancel_step_) {
+    if (cancel_requested_) {
       logic_.cancel();
-      const auto cancel_step = std::exchange(cancel_step_, nullptr);
-      cancel_step();
+      // The running step may have no handle to cancel yet, and still has to end after it did
+      if (const auto cancel_step = std::exchange(cancel_step_, nullptr)) {
+        cancel_step();
+      }
     }
     // Copied, because giving up on the step replaces it
     if (const auto check_step = check_step_) {
@@ -400,6 +426,7 @@ private:
   rclcpp_action::Server<MoveBox>::SharedPtr action_server_;
   rclcpp_action::Client<DockRobot>::SharedPtr dock_client_;
   rclcpp_action::Client<UndockRobot>::SharedPtr undock_client_;
+  rclcpp_action::Client<FoldArm>::SharedPtr fold_client_;
   rclcpp_action::Client<PickBox>::SharedPtr pick_client_;
   rclcpp_action::Client<PlaceBox>::SharedPtr place_client_;
   rclcpp::Publisher<RunEvent>::SharedPtr event_pub_;

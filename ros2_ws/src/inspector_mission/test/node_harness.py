@@ -1,6 +1,9 @@
 # Runs a real node as its own process and acts as the action servers and the operator around it
 
+import pathlib
+import select
 import subprocess
+import sys
 import threading
 import time
 
@@ -67,6 +70,29 @@ class FakeServer:
         how, result = self.outcomes[index]
         getattr(handle, how)()
         return result
+
+
+# Action server in a process of its own, so that it can go away in the middle of a goal
+class StubServer:
+
+    # name is one that action_server_stub.py knows
+    def __init__(self, name: str):
+        self.process = subprocess.Popen(
+            [sys.executable, str(pathlib.Path(__file__).with_name('action_server_stub.py')), name],
+            stdout=subprocess.PIPE, text=True)
+
+    def wait_for_goal(self):
+        readable, _, _ = select.select([self.process.stdout], [], [], TIMEOUT_S)
+        assert readable, 'timed out waiting for the stub to get a goal'
+        assert self.process.stdout.readline() == 'started\n'
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.process.terminate()
+        self.process.wait(TIMEOUT_S)
+        self.process.stdout.close()
 
 
 # Starts the node under test, and a node of its own for the fakes and the operator

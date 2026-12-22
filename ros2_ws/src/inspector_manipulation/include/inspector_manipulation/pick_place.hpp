@@ -29,10 +29,13 @@ class Arm
 public:
   virtual ~Arm() = default;
 
-  // Around obstacles, by whatever path the planner finds; false if the arm did not get there
-  virtual bool moveTo(const GripperPose & pose) = 0;
+  // Both moves return false if the arm did not get there, and a cancel always stops them
+  // After a cancel they only start if even_canceled is set, which is for getting out of the way
+
+  // Around obstacles, by whatever path the planner finds
+  virtual bool moveTo(const GripperPose & pose, bool even_canceled) = 0;
   // Along a straight line without looking for obstacles, for the last few centimetres to a box
-  virtual bool moveStraight(const GripperPose & pose) = 0;
+  virtual bool moveStraight(const GripperPose & pose, bool even_canceled) = 0;
   virtual bool openGripper() = 0;
   // Closes until the fingers meet or a box stops them
   virtual bool closeGripper() = 0;
@@ -87,6 +90,7 @@ enum class PickOutcome : std::uint8_t
   ALREADY_HOLDING = 3,
   ARM_FAILED = 4,
   CANCELED = 5,
+  NOT_FOLDED = 6,
 };
 
 // Same values as the outcome constants in PlaceBox.action
@@ -98,6 +102,7 @@ enum class PlaceOutcome : std::uint8_t
   NOT_SEEN = 3,
   ARM_FAILED = 4,
   CANCELED = 5,
+  NOT_FOLDED = 6,
 };
 
 struct PickReport
@@ -124,7 +129,9 @@ public:
   // Throws std::invalid_argument if there are no attempts or slots, or a set pose is out of reach
   PickPlace(PickPlaceConfig config, const ArmKinematics & kinematics, Arm & arm);
 
-  // Both leave the arm tucked unless it stopped responding, whatever the outcome
+  // Folds the arm for driving, from wherever it is; false if it did not get there
+  bool fold();
+  // Both start with the arm folded, and leave it so unless the outcome is NOT_FOLDED
   PickReport pick(const std::string & colour, const Progress & progress);
   PlaceReport place(const Progress & progress);
 
@@ -132,9 +139,10 @@ private:
   PickReport tryPick(const std::string & colour, int attempt, const Progress & progress);
   PlaceReport tryPlace(const Progress & progress);
 
-  // Same as the calls of arm_, but false without moving after a cancel
+  // Moves that a cancel ends, and that do not start after one
   bool moveTo(const GripperPose & pose);
   bool moveStraight(const GripperPose & pose);
+  bool open();
   // Whether something is between the closed fingers, empty if the gripper does not answer
   std::optional<bool> holding();
   // Folds the arm even after a cancel, since the robot must not drive with it stretched out
@@ -161,6 +169,7 @@ private:
   // Starts as true, because an earlier run may have left a box in the gripper
   bool closed_ = true;
   // Way straight out from between the boxes, set while the gripper is among them
+  // Outlives a pick or place that ended in an exception, so that the next one starts with it
   std::optional<GripperPose> way_out_;
 };
 
