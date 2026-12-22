@@ -1,8 +1,9 @@
 # Tests the flat warehouse: what the laser sees, the paths, and how the robot is slowed down
 
 import math
+import xml.etree.ElementTree as ElementTree
 
-from demo_files import CONFIG_DIR
+from demo_files import CONFIG_DIR, REPO_ROOT
 import numpy as np
 import pytest
 import warehouse_sim
@@ -34,15 +35,21 @@ def test_only_what_the_laser_can_see_becomes_a_box(tmp_path):
     pillar = ('<collision><pose>0 3 0.5 0 0 0</pose><geometry><cylinder><radius>0.5</radius>'
               '<length>1</length></cylinder></geometry></collision>')
     world = write_world(
-        tmp_path, BOX.format('1 2 0.5', 0, '0.5 1 1'), BOX.format('1 2 0.5', 0, '0.1 0.1 2'),
+        # Twice the same box, and a smaller one inside
+        tmp_path, BOX.format('1 2 0.5', 0, '0.5 1 1'), BOX.format('1 2 0.5', 0, '0.5 1 1'),
+        BOX.format('1 2 0.5', 0, '0.1 0.1 2'),
         # Above and below the laser
         BOX.format('5 5 1.5', 0, '1 1 1'), BOX.format('6 6 0.05', 0, '1 1 0.1'), ball, pillar)
     assert sorted(load_boxes(world).tolist()) == [[-0.5, 2.5, 0.5, 3.5], [0.75, 1.5, 1.25, 2.5]]
 
 
-def test_boxes_at_an_angle_are_refused(tmp_path):
+def test_boxes_that_cannot_be_simulated_are_refused(tmp_path):
     with pytest.raises(ValueError, match='shelf stands at an angle'):
         load_boxes(write_world(tmp_path, BOX.format('0 0 0', 0, '1 1 1'), turned=0.5))
+    world = write_world(tmp_path, BOX.format('0 0 0', 0, '1 1 1'))
+    world.write_text(world.read_text().replace('<link>', '<link><pose>1 0 0 0 0 0</pose>'))
+    with pytest.raises(ValueError, match='shelf has a link with a pose'):
+        load_boxes(world)
 
 
 def test_the_warehouse_has_all_its_shelves():
@@ -52,10 +59,12 @@ def test_the_warehouse_has_all_its_shelves():
 
 
 def test_laser_measures_from_its_own_place(room):
-    ranges = room.scan((0.5, 0.0, 0.0))
-    # Straight ahead, and behind
+    ranges = room.scan((0.5, 0.3, 0.0))
+    # Straight ahead, behind, to the left and to the right
     assert ranges[0] == pytest.approx(1.5 - LASER_AHEAD_M, abs=1e-3)
     assert ranges[180] == pytest.approx(2.5 + LASER_AHEAD_M, abs=2e-3)
+    assert ranges[90] == pytest.approx(0.7, abs=1e-3)
+    assert ranges[270] == pytest.approx(1.3, abs=1e-3)
     # Turned to the left, the wall 2 m ahead is now on its right
     ranges = room.scan((0.0, 0.0, math.pi / 2))
     assert ranges[0] == pytest.approx(1.0 - LASER_AHEAD_M, abs=1e-3)
@@ -100,11 +109,14 @@ def test_routes_are_not_kept_forever(room, monkeypatch):
 # Speeds that lead away from the wall, or stop well before it, are left alone
 @pytest.mark.parametrize('x, speed, share', [
     (0.0, (0.26, 0.0), 1.0), (1.7, (-0.26, 0.0), 1.0),
-    # The front is 5 cm from the wall and gets there in 0.2 s, of the 1.2 s that are looked ahead
-    (1.72, (0.26, 0.0), 1 / 6), (1.8, (0.26, 0.0), 0.0)])
+    # The front is 5 cm from the wall and gets there in 0.2 s, but only the first 0.1 s of these is
+    # free, of the 1.2 s that are looked ahead
+    (1.72, (0.26, 0.0), 1 / 12), (1.75, (0.26, 0.0), 0.0),
+    # Too close already, so that it cannot even turn or back away
+    (1.8, (0.26, 0.0), 0.0), (1.8, (0.0, 1.0), 0.0), (1.8, (-0.26, 0.0), 0.0)])
 def test_robot_slows_down_before_a_wall(room, x, speed, share):
     slowed = slow_down(room.scan((x, 0.0, 0.0)), np.array(speed))
-    assert slowed == pytest.approx(np.array(speed) * share, abs=0.03)
+    assert slowed == pytest.approx(np.array(speed) * share, abs=1e-6)
 
 
 # The flat warehouse is only worth training in if it drives by Nav2's own numbers
@@ -114,7 +126,22 @@ def test_robot_and_costs_are_those_of_nav2():
     assert costmap['robot_radius'] == warehouse_sim.ROBOT_RADIUS_M
     assert costmap['inflation_layer']['inflation_radius'] == warehouse_sim.INFLATION_M
     assert costmap['inflation_layer']['cost_scaling_factor'] == warehouse_sim.COST_SCALING
+    # Nav2 adds 1 cm to the robot by itself
+    assert warehouse_sim.MONITOR_RADIUS_M == pytest.approx(costmap['robot_radius'] + 0.01)
     monitor = settings['collision_monitor']['ros__parameters']['FootprintApproach']
     assert monitor['time_before_collision'] == warehouse_sim.MONITOR_AHEAD_S
     assert monitor['simulation_time_step'] == warehouse_sim.MONITOR_STEP_S
     assert monitor['min_points'] == warehouse_sim.MONITOR_POINTS
+
+
+def test_laser_is_the_one_on_the_robot():
+    robot = ElementTree.parse(REPO_ROOT / 'ros2_ws' / 'src' / 'inspector_bringup' / 'urdf'
+                              / 'inspector_waffle.sdf.xacro')
+    laser = next(s for s in robot.iter('sensor') if s.get('name') == 'hls_lfcd_lds')
+    beams, first, last, largest, noise = (float(next(laser.iter(name)).text) for name in (
+        'samples', 'min_angle', 'max_angle', 'max', 'stddev'))
+    assert warehouse_sim.BEAMS == pytest.approx(np.linspace(first, last, int(beams)))
+    assert (warehouse_sim.LASER_MAX_M, warehouse_sim.LASER_NOISE_M) == (largest, noise)
+    ahead, _, height = (float(v) for v in laser.find('pose').text.split()[:3])
+    assert (warehouse_sim.LASER_AHEAD_M, warehouse_sim.LASER_HEIGHT_M) == pytest.approx(
+        (ahead, height))

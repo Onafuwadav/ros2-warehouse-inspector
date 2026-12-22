@@ -3,6 +3,7 @@
 numpy<2
 gymnasium<2
 onnx<2
+protobuf
 # The same version as on the robot, so that a model it cannot read fails here
 opencv-python-headless==4.6.0.66
 pytest

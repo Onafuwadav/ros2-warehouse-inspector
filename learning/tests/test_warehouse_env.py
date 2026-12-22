@@ -33,9 +33,11 @@ def env():
     return WarehouseEnv()
 
 
+# Without the errors in the heading and the laser that every drive has
 @pytest.fixture(autouse=True)
-def steady_robot(monkeypatch):
+def exact_robot(monkeypatch):
     monkeypatch.setattr(warehouse_env, 'HEADING_ERROR_RAD', 0.0)
+    monkeypatch.setattr(warehouse_env, 'LASER_NOISE_M', 0.0)
 
 
 def test_environment_keeps_to_the_rules_of_gymnasium(env):
@@ -92,7 +94,16 @@ def test_drive_to_the_goal_is_a_success(env):
     assert total == pytest.approx(expected, abs=0.1)
 
 
-# Like Nav2, which only looks at the heading once the robot has been at the place
+# Rolls 8 cm past the goal while it turns, which Nav2 forgives only until the next path
+@pytest.mark.parametrize('new_path, reached', [(False, True), (True, False)])
+def test_place_is_remembered_until_the_next_path(env, new_path, reached):
+    begin(env, (0.0, 0.0, 1.0), (0.0, 0.0, 0.0))
+    env.step(np.zeros(2))
+    env._pose = np.array([0.0, 0.08, 0.1])
+    env._steps = 9 if new_path else 1
+    assert env.step(np.zeros(2))[4]['is_success'] == reached
+
+
 def test_heading_counts_too(env):
     begin(env, (-0.5, 0.0, 0.0), (0.5, 0.0, 1.5))
     rows = drive_on(env, (1.0, 0.0), 37)
@@ -144,11 +155,59 @@ def test_commands_reach_the_wheels_late(env):
         assert (env._pose[0] > 0.0) == moved
 
 
-def test_position_error_wanders_with_the_given_spread(env):
+def test_position_error_changes_only_on_the_way(env, monkeypatch):
+    monkeypatch.setattr(warehouse_env, 'HEADING_ERROR_RAD', 0.02)
     begin(env, (0.0, 0.0, 0.0), (5.0, 0.0, 0.0), position_error_m=0.05)
+    first = env._error.copy()
+    assert first.all()
+    drive_on(env, (0.0, 0.0), 20)
+    assert np.array_equal(env._error, first)
+    assert env._believed == pytest.approx(first)
     errors = []
     for _ in range(20_000):
-        env._sense()
-        errors.append(env._error[:2].copy())
+        env._move(MAX_SPEED)
+        errors.append(env._error.copy())
+    assert np.std(errors, axis=0) == pytest.approx([0.05, 0.05, 0.02], rel=0.15)
+    assert np.abs(np.mean(errors, axis=0)).max() < 0.02
+    # From one step to the next it hardly changes
+    assert np.abs(np.diff(errors, axis=0)).mean() < 0.01
+
+
+def test_every_drive_starts_with_another_position_error(env):
+    errors = []
+    for seed in range(300):
+        begin(env, (0.0, 0.0, 0.0), (5.0, 0.0, 0.0), position_error_m=0.05)
+        env.reset(seed=seed)
+        errors.append(env._error[:2])
     assert np.std(errors) == pytest.approx(0.05, rel=0.15)
-    assert abs(np.mean(errors)) < 0.02
+
+
+def test_path_is_planned_anew_every_second(env):
+    begin(env, (0.0, 0.0, 0.0), (5.0, 0.0, 0.0))
+    first = env._path
+    drive_on(env, (1.0, 0.0), 9)
+    assert env._path is first
+    env.step(np.array([1.0, 0.0]))
+    assert math.dist(env._path[0], env._pose[:2]) < 0.05
+
+
+def test_scans_are_noisy_and_come_every_other_step(env, monkeypatch):
+    monkeypatch.setattr(warehouse_env, 'LASER_NOISE_M', 0.01)
+    begin(env, (0.0, 0.0, 0.0), (5.0, 0.0, 0.0))
+    noise = env._ranges - env._warehouse.scan(env._pose)
+    assert np.std(noise) == pytest.approx(0.01, rel=0.2)
+    first = env._ranges
+    env.step(np.zeros(2))
+    assert env._ranges is first
+    env.step(np.zeros(2))
+    assert env._ranges is not first
+
+
+def test_changing_the_turning_speed_costs(env):
+    rewards = []
+    for turning in (0.0, 0.1):
+        begin(env, (0.0, 0.0, 0.0), (5.0, 0.0, 0.0), delay_steps=1)
+        rewards.append(env.step(np.array([0.0, turning]))[1])
+        # The same turning speed again is free
+        assert env.step(np.array([0.0, turning]))[1] == pytest.approx(-warehouse_env.TIME_COST)
+    assert rewards[0] - rewards[1] == pytest.approx(warehouse_env.TURN_CHANGE_COST * 0.05)

@@ -10,6 +10,7 @@ import argparse
 import math
 import multiprocessing
 import pathlib
+import signal
 from typing import NamedTuple
 
 from demo_files import MODELS_DIR, REPO_ROOT
@@ -31,9 +32,8 @@ ROBOTS = 16
 ROLLOUT_STEPS = 512
 BATCH = 1024
 EPOCHS = 6
-# Falls to zero over the training
 LEARNING_RATE = 2e-4
-# An update stops early when the network has moved this far from the one before (KL divergence)
+# An update stops early once the network has moved 1.5 times this far from the last one (KL)
 LARGEST_UPDATE = 0.01
 # How much a reward one step later counts, which looks about 10 s ahead
 DISCOUNT = 0.99
@@ -49,7 +49,7 @@ CHECK_WORKERS = 4
 # Seeds of these drives, and of those that nothing is chosen by
 CHECK_SEED = 1_000_000
 FINAL_SEED = 2_000_000
-# Errors of the robot's own position in the drives at the end (m)
+# Spread of the error in the robot's own position in the drives at the end (m)
 FINAL_ERRORS_M = (0.02, 0.05)
 
 
@@ -65,6 +65,21 @@ class Score(NamedTuple):
         return (f'{self.arrived:.1%} arrived, {self.touched:.1%} touched something, '
                 f'{self.time_s:.1f} s, {100 * self.least_room_m:.1f} cm of room, '
                 f'reward {self.reward:.2f}')
+
+
+# Ctrl+C reaches every process, and helpers that it ends halfway would block the end of the script
+def ignore_ctrl_c():
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+def make_robot() -> WarehouseEnv:
+    ignore_ctrl_c()
+    return WarehouseEnv()
+
+
+# share of the training that is left -> learning rate, which falls to zero
+def learning_rate(left: float) -> float:
+    return LEARNING_RATE * left
 
 
 # network, seed of each drive and settings of the environment -> rows for Score, one per drive
@@ -134,12 +149,14 @@ class SteeringPolicy(ActorCriticPolicy):
         self.optimizer = self.optimizer_class(
             self.parameters(), lr=lr_schedule(1), **self.optimizer_kwargs)
 
+    # False holds the network and the spread of its speeds as they are, and only the critic learns
     def let_network_learn(self, learns: bool):
         self.action_net.requires_grad_(learns)
         self.log_std.requires_grad_(learns)
 
 
 # Lets the network go once the critic knows enough, and saves the best network so far
+# One that touches things more often than the network at the start is never the best
 class KeepBest(BaseCallback):
 
     def __init__(self, workers, output: pathlib.Path):
@@ -147,6 +164,7 @@ class KeepBest(BaseCallback):
         self._workers = workers
         self._output = output
         self._best = -math.inf
+        self._most_touched = 1.0
         self._next_check = 0
 
     def _on_step(self) -> bool:
@@ -164,7 +182,9 @@ class KeepBest(BaseCallback):
     def check(self):
         network = self.model.policy.action_net
         score = check(self._workers, network, CHECK_SEED)
-        better = score.reward > self._best
+        if self.num_timesteps == 0:
+            self._most_touched = score.touched
+        better = score.reward > self._best and score.touched <= self._most_touched
         print(f"step {self.num_timesteps}: {score}{', best so far' if better else ''}", flush=True)
         if better:
             self._best = score.reward
@@ -173,10 +193,10 @@ class KeepBest(BaseCallback):
 
 # Network file to start from, steps in all, seed, file for the best network, and worker processes
 def train(start: pathlib.Path, steps: int, seed: int, output: pathlib.Path, workers):
-    robots = VecNormalize(SubprocVecEnv([WarehouseEnv] * ROBOTS), norm_obs=False, gamma=DISCOUNT)
+    robots = VecNormalize(SubprocVecEnv([make_robot] * ROBOTS), norm_obs=False, gamma=DISCOUNT)
     try:
         model = PPO(
-            SteeringPolicy, robots, learning_rate=lambda left: LEARNING_RATE * left,
+            SteeringPolicy, robots, learning_rate=learning_rate,
             n_steps=ROLLOUT_STEPS, batch_size=BATCH, n_epochs=EPOCHS, gamma=DISCOUNT,
             target_kl=LARGEST_UPDATE, seed=seed, device='cpu',
             policy_kwargs={'start': start, 'log_std_init': math.log(TRIED_SPREAD)})
@@ -203,13 +223,13 @@ def main():
     check_output(parser, args.output)
 
     # A new process for each worker, because a copy of this one could hang in PyTorch
-    with multiprocessing.get_context('forkserver').Pool(CHECK_WORKERS) as workers:
+    with multiprocessing.get_context('forkserver').Pool(CHECK_WORKERS, ignore_ctrl_c) as workers:
         train(args.start, args.steps, args.seed, args.output, workers)
-        print('Drives through the gaps between the shelves, none of them seen before:')
+        print('Drives through the gaps, with seeds not used for training or choosing:')
         for error in FINAL_ERRORS_M:
             for name, network in (('before', before), ('after', load(args.output))):
                 score = check(workers, network, FINAL_SEED, position_error_m=error, crossings=True)
-                print(f'{100 * error:.0f} cm position error, {name}: {score}')
+                print(f'{100 * error:.0f} cm spread of the position error, {name}: {score}')
     print(f'wrote {args.output.name}')
 
 

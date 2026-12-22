@@ -6,18 +6,17 @@ import math
 import pathlib
 import xml.etree.ElementTree as ElementTree
 
-from demo_files import REPO_ROOT
+from demo_files import CONFIG_DIR, REPO_ROOT
 import numpy as np
 from scipy.ndimage import uniform_filter1d
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import dijkstra
+import yaml
 
 WORLD_FILE = (
     REPO_ROOT / 'ros2_ws' / 'src' / 'inspector_bringup' / 'worlds' / 'warehouse.sdf')
-# Where the robot starts in the world, which is the origin of the map (m)
-MAP_ORIGIN = np.array([-6.0, 0.0])
 # Height of the laser above the floor, and how far ahead of the robot's middle it is (m)
-LASER_HEIGHT_M = 0.18
+LASER_HEIGHT_M = 0.15
 LASER_AHEAD_M = -0.064
 LASER_MAX_M = 20.0
 LASER_NOISE_M = 0.01
@@ -49,11 +48,16 @@ def _pose(element) -> np.ndarray:
     return np.array((element.text if element is not None else '0 0 0 0 0 0').split(), dtype=float)
 
 
-# world file -> x and y limits (x0, y0, x1, y1) in the map of all that the laser can see (m)
-# Raises ValueError if something stands at an angle, because only upright boxes are simulated
+# world file -> x0, y0, x1, y1 in the map of all that the laser sees (m), round things as squares
+# Raises ValueError for a link or model that is placed in a way that is not simulated
 def load_boxes(world_file: pathlib.Path) -> np.ndarray:
-    boxes = []
+    spawn = yaml.safe_load((CONFIG_DIR / 'warehouse_markers.yaml').read_text())['spawn_pose']
+    # The map begins where the robot starts
+    origin = np.array([spawn['x'], spawn['y']])
+    boxes = set()
     for model in ElementTree.parse(world_file).iter('model'):
+        if model.find('link/pose') is not None:
+            raise ValueError(f"{model.get('name')} has a link with a pose of its own")
         for collision in model.iter('collision'):
             size = collision.find('geometry/box/size')
             radius = collision.find('geometry/cylinder/radius')
@@ -68,13 +72,13 @@ def load_boxes(world_file: pathlib.Path) -> np.ndarray:
             if np.any(pose[3:]):
                 raise ValueError(f"{model.get('name')} stands at an angle")
             if abs(pose[2] - LASER_HEIGHT_M) <= size[2] / 2:
-                middle = pose[:2] - MAP_ORIGIN
-                boxes.append([*(middle - size[:2] / 2), *(middle + size[:2] / 2)])
-    boxes = np.array(boxes)
+                middle = pose[:2] - origin
+                corners = [*(middle - size[:2] / 2), *(middle + size[:2] / 2)]
+                boxes.add(tuple(round(float(corner), 6) for corner in corners))
+    boxes = np.array(sorted(boxes))
     # What stands inside something larger cannot be seen or touched
-    inside = [any(i != j and np.all(outer[:2] <= box[:2] + 1e-6)
-                  and np.all(box[2:] <= outer[2:] + 1e-6) for j, outer in enumerate(boxes))
-              for i, box in enumerate(boxes)]
+    inside = [any(i != j and np.all(outer[:2] <= box[:2]) and np.all(box[2:] <= outer[2:])
+                  for j, outer in enumerate(boxes)) for i, box in enumerate(boxes)]
     return boxes[~np.array(inside)]
 
 
@@ -100,7 +104,7 @@ class Warehouse:
         outside = np.maximum(np.maximum(self.boxes[:, :2] - places, places - self.boxes[:, 2:]), 0)
         return np.hypot(outside[..., 0], outside[..., 1]).min(axis=1)
 
-    # Graph of all free cells, with what Nav2's planner would pay for each move
+    # which cells are free, and their distance to a box (m) -> graph with the cost of every move
     def _connect(self, free: np.ndarray, distance: np.ndarray):
         inflated = np.where(distance < INFLATION_M,
                             252 * np.exp(-COST_SCALING * (distance - ROBOT_RADIUS_M)), 0.0)
@@ -181,15 +185,17 @@ class Warehouse:
 
 
 # scan (m) and speed (m/s, rad/s) -> the speed, slowed down like Nav2's collision monitor does
+# With something closer than MONITOR_RADIUS_M all motion is blocked, also away from it
 def slow_down(ranges: np.ndarray, speed: np.ndarray) -> np.ndarray:
     points = np.stack([ranges * np.cos(BEAMS) + LASER_AHEAD_M, ranges * np.sin(BEAMS)], axis=1)
     # Points further away than the robot gets in that time cannot matter
     reach = MONITOR_RADIUS_M + abs(speed[0]) * MONITOR_AHEAD_S
     points = points[np.hypot(*points.T) <= reach]
-    times = np.arange(round(MONITOR_AHEAD_S / MONITOR_STEP_S) + 1) * MONITOR_STEP_S
+    times = np.arange(round(MONITOR_AHEAD_S / MONITOR_STEP_S) + 2) * MONITOR_STEP_S
     steps = MONITOR_STEP_S * speed[0] * np.stack(
         [np.cos(times * speed[1]), np.sin(times * speed[1])], axis=1)
     places = np.concatenate([np.zeros((1, 2)), np.cumsum(steps[:-1], axis=0)])
     close = ((points - places[:, None]) ** 2).sum(axis=2) < MONITOR_RADIUS_M ** 2
     hits = np.flatnonzero(close.sum(axis=1) >= MONITOR_POINTS)
-    return speed * (times[hits[0]] / MONITOR_AHEAD_S) if len(hits) else speed
+    # Nav2 counts the time before the step that touches
+    return speed * (times[max(hits[0] - 1, 0)] / MONITOR_AHEAD_S) if len(hits) else speed
