@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -184,6 +185,76 @@ TEST(DeliveryLogic, CancelRemembersABoxThatWasAlreadyPicked)
   expectStep(logic.onPicked(PickEnd::PICKED, 1, ""), DeliveryStep::FINISH, "shelf_A1");
   EXPECT_EQ(logic.outcome(), DeliveryOutcome::CANCELED);
   EXPECT_EQ(logic.pickedFrom(), "shelf_A1");
+}
+
+TEST(DeliveryLogic, CancelOnTheWayStopsWithTheBoxInTheGripper)
+{
+  DeliveryLogic leaving;
+  leaving.start({"shelf_A1"}, "loading_bay");
+  leaving.onDocked(true);
+  leaving.onPicked(PickEnd::PICKED, 1, "");
+  auto driving = leaving;
+  leaving.cancel();
+  expectStep(leaving.onUndocked(), DeliveryStep::FINISH, "shelf_A1");
+  EXPECT_EQ(leaving.outcome(), DeliveryOutcome::CANCELED);
+  EXPECT_NE(leaving.message().find("shelf_A1"), std::string::npos);
+
+  driving.onUndocked();
+  driving.cancel();
+  expectStep(driving.onDocked(false), DeliveryStep::FINISH, "loading_bay");
+  EXPECT_EQ(driving.outcome(), DeliveryOutcome::CANCELED);
+  EXPECT_EQ(driving.pickedFrom(), "shelf_A1");
+}
+
+TEST(DeliveryLogic, CancelWhilePlacingDependsOnWhetherTheBoxWasPutDown)
+{
+  auto kept = atDestination();
+  auto placed = kept;
+  kept.cancel();
+  expectStep(kept.onPlaced(PlaceEnd::FAILED, ""), DeliveryStep::FINISH, "loading_bay");
+  EXPECT_EQ(kept.outcome(), DeliveryOutcome::CANCELED);
+
+  placed.cancel();
+  // Already done, but the robot stays where it is
+  expectStep(placed.onPlaced(PlaceEnd::PLACED, ""), DeliveryStep::FINISH, "loading_bay");
+  EXPECT_EQ(placed.outcome(), DeliveryOutcome::DELIVERED);
+}
+
+TEST(DeliveryLogic, CancelWhileBringingTheBoxBackStops)
+{
+  auto logic = atDestination();
+  logic.onPlaced(PlaceEnd::NO_SPACE, "");
+  logic.cancel();
+  expectStep(logic.onUndocked(), DeliveryStep::FINISH, "loading_bay");
+  EXPECT_EQ(logic.outcome(), DeliveryOutcome::CANCELED);
+}
+
+TEST(DeliveryLogic, ReportsOutOfTurnDoNotStartAnything)
+{
+  DeliveryLogic idle;
+  expectStep(idle.onDocked(true), DeliveryStep::FINISH, "");
+  EXPECT_EQ(idle.state(), DeliveryState::IDLE);
+
+  DeliveryLogic logic;
+  logic.start({"shelf_A1"}, "loading_bay");
+  expectStep(logic.onPlaced(PlaceEnd::PLACED, ""), DeliveryStep::FINISH, "shelf_A1");
+  EXPECT_NE(logic.outcome(), DeliveryOutcome::DELIVERED);
+}
+
+TEST(DeliveryLogic, EveryStateHasItsOwnName)
+{
+  const std::map<DeliveryState, std::string> names{
+    {DeliveryState::IDLE, "IDLE"},
+    {DeliveryState::TO_SOURCE, "TO_SOURCE"},
+    {DeliveryState::PICKING, "PICKING"},
+    {DeliveryState::LEAVING_SOURCE, "LEAVING_SOURCE"},
+    {DeliveryState::TO_DESTINATION, "TO_DESTINATION"},
+    {DeliveryState::PLACING, "PLACING"},
+    {DeliveryState::LEAVING_DESTINATION, "LEAVING_DESTINATION"},
+    {DeliveryState::DONE, "DONE"}};
+  for (const auto & [state, name] : names) {
+    EXPECT_EQ(toString(state), name);
+  }
 }
 
 TEST(DeliveryLogic, CancelWhileBackingOutKeepsTheOutcome)

@@ -2,15 +2,18 @@
 
 import math
 import os
+import pathlib
+import subprocess
+import sys
 
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseStamped, TransformStamped
 from inspector_interfaces.action import MoveBox, PickBox, PlaceBox
 from inspector_interfaces.msg import MarkerDetection, MarkerDetectionArray
 from nav2_msgs.action import DockRobot, UndockRobot
-from node_harness import Harness, wait_for
+from node_harness import Harness, TIMEOUT_S, wait_for
 import pytest
-from rclpy.action import ActionServer, GoalResponse
+from rclpy.action import GoalResponse
 from tf2_ros import StaticTransformBroadcaster
 
 DOCKS = """docks:
@@ -20,10 +23,16 @@ DOCKS = """docks:
 """
 
 
-@pytest.fixture
-def harness(tmp_path):
+ONE_SHELF = """docks:
+  shelf_A1: {pose: [2.4, 0.6, 1.5], id: "0"}
+  loading_bay: {pose: [-0.1, 1.9, 3.0], id: "16"}
+"""
+
+
+@pytest.fixture(params=[DOCKS])
+def harness(tmp_path, request):
     path = tmp_path / 'docks.yaml'
-    path.write_text(DOCKS)
+    path.write_text(request.param)
     harness = Harness(
         os.environ['DELIVERY_NODE'], [f'docks_file:={path}', "colours:=['red', 'green']"],
         MoveBox, '/move_box')
@@ -100,6 +109,16 @@ def test_orders_that_make_no_sense_are_rejected(harness, robot):
     harness.start(order())
 
 
+@pytest.mark.parametrize('harness', [ONE_SHELF], indirect=True)
+def test_order_with_no_shelf_to_search_is_rejected(harness, robot):
+    # Accepted first, which shows that the rejection below is not for missing servers
+    first = harness.start(order())
+    robot.dock.goal(0)
+    robot.dock.end(0, 'abort')
+    harness.result_of(first)
+    assert not harness.send(order(destination='shelf_A1', sources=[])).accepted
+
+
 def test_every_other_shelf_is_searched_when_no_source_is_given(harness, robot):
     delivery = harness.start(order(destination='shelf_A1', sources=[]))
     assert robot.dock.goal(0).dock_id == 'shelf_A2'
@@ -135,6 +154,13 @@ def test_docking_refused_by_nav2_counts_as_dock_failed(harness, robot):
     assert result.outcome == MoveBox.Result.DOCK_FAILED
 
 
+def test_search_goes_on_after_a_refused_docking(harness, robot):
+    robot.dock.reply = GoalResponse.REJECT
+    outcome = harness.result_of(harness.start(order(sources=['shelf_A1', 'shelf_A2'])))
+    assert outcome.result.outcome == MoveBox.Result.DOCK_FAILED
+    assert robot.dock.goals_asked == 2
+
+
 def test_cancel_stops_the_running_step_and_starts_no_other(harness, robot):
     delivery = harness.start(order())
     robot.dock.goal(0)
@@ -145,6 +171,32 @@ def test_cancel_stops_the_running_step_and_starts_no_other(harness, robot):
     assert outcome.status == GoalStatus.STATUS_CANCELED
     assert outcome.result.outcome == MoveBox.Result.CANCELED
     assert not robot.pick.handles
+
+
+def test_cancel_reports_a_box_that_was_already_picked(harness, robot):
+    delivery = harness.start(order())
+    robot.dock.goal(0)
+    robot.dock.end(0, 'succeed')
+    robot.pick.goal(0)
+    harness.cancel(delivery)
+    wait_for(lambda: robot.pick.handles[0].is_cancel_requested, 'the pick to be cancelled')
+    robot.pick.end(0, 'succeed', outcome=PickBox.Result.PICKED, attempts=1)
+    outcome = harness.result_of(delivery)
+    assert outcome.status == GoalStatus.STATUS_CANCELED
+    assert outcome.result.source == 'shelf_A1'
+
+
+def test_cancel_after_the_box_was_placed_counts_as_delivered(harness, robot):
+    delivery = harness.start(order())
+    drive_box_to_bay(robot)
+    robot.place.end(0, 'succeed', outcome=PlaceBox.Result.PLACED)
+    robot.undock.goal(1)
+    harness.cancel(delivery)
+    wait_for(lambda: robot.undock.handles[1].is_cancel_requested, 'undocking to be cancelled')
+    robot.undock.end(1, 'canceled')
+    outcome = harness.result_of(delivery)
+    assert outcome.status == GoalStatus.STATUS_SUCCEEDED
+    assert outcome.result.outcome == MoveBox.Result.DELIVERED
 
 
 def test_cancel_before_nav2_accepts_still_stops_the_docking(harness, robot):
@@ -163,21 +215,24 @@ def test_delivery_fails_when_a_server_disappears(harness):
     dock = harness.serve(DockRobot, 'dock_robot')
     undock = harness.serve(UndockRobot, 'undock_robot')
     harness.serve(PlaceBox, 'place_box')
-    # Never runs its goal, because a server with a running goal cannot be destroyed
-    accepted = []
-    pick = ActionServer(
-        harness.node, PickBox, 'pick_box', lambda _: PickBox.Result(),
-        handle_accepted_callback=accepted.append, callback_group=harness.group)
-
-    delivery = harness.start(order())
-    dock.goal(0)
-    dock.end(0, 'succeed')
-    wait_for(lambda: accepted, 'the pick to start')
-    accepted.clear()
-    pick.destroy()
+    # A process of its own, so that it can end in the middle of a goal
+    stub = subprocess.Popen(
+        [sys.executable, str(pathlib.Path(__file__).with_name('pick_server_stub.py'))],
+        stdout=subprocess.PIPE, text=True)
+    try:
+        delivery = harness.start(order())
+        dock.goal(0)
+        dock.end(0, 'succeed')
+        assert stub.stdout.readline() == 'started\n'
+    finally:
+        stub.terminate()
+        stub.wait(TIMEOUT_S)
+        stub.stdout.close()
     undock.goal(0)
     undock.end(0, 'succeed')
-    assert harness.result_of(delivery).result.outcome == MoveBox.Result.PICK_FAILED
+    result = harness.result_of(delivery).result
+    assert result.outcome == MoveBox.Result.PICK_FAILED
+    assert result.message
 
 
 def test_dock_pose_is_the_marker_with_the_heading_from_the_map(harness, robot):

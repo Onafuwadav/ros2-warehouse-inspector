@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
@@ -94,6 +95,18 @@ public:
   }
 
 private:
+  // Stations to look at: the ones asked for, or else every shelf but the destination
+  std::vector<std::string> sourcesOf(const MoveBox::Goal & goal) const
+  {
+    if (!goal.sources.empty()) {
+      return goal.sources;
+    }
+    auto shelves = shelvesOf(stations_);
+    shelves.erase(
+      std::remove(shelves.begin(), shelves.end(), goal.destination), shelves.end());
+    return shelves;
+  }
+
   rclcpp_action::GoalResponse onGoalRequest(const MoveBox::Goal & goal)
   {
     const auto reject = [this](const std::string & why) {
@@ -106,7 +119,10 @@ private:
     if (std::find(colours_.begin(), colours_.end(), goal.colour) == colours_.end()) {
       return reject("no boxes are '" + goal.colour + "'");
     }
-    auto named = goal.sources;
+    auto named = sourcesOf(goal);
+    if (named.empty()) {
+      return reject("there is no shelf to look at");
+    }
     named.push_back(goal.destination);
     for (const auto & station : named) {
       if (!stations_.count(station)) {
@@ -131,15 +147,9 @@ private:
     cancel_requested_ = false;
     started_at_s_ = now().seconds();
     const auto goal = handle->get_goal();
-    auto sources = goal->sources;
-    if (sources.empty()) {
-      sources = shelvesOf(stations_);
-      sources.erase(
-        std::remove(sources.begin(), sources.end(), goal->destination), sources.end());
-    }
     event(
       RunEvent::INFO, "DELIVERY_STARTED", goal->colour + " box to " + goal->destination);
-    apply(logic_.start(sources, goal->destination));
+    apply(logic_.start(sourcesOf(*goal), goal->destination));
   }
 
   // Next step from the logic -> action goal, or the result of the whole delivery
@@ -172,11 +182,11 @@ private:
               } else if (result.outcome == PickBox::Result::NOT_FOUND) {
                 end = PickEnd::NOT_FOUND;
               }
+              const auto message = messageOf(result.message);
               event(
                 ok ? RunEvent::INFO : RunEvent::WARN, ok ? "BOX_PICKED" : "BOX_NOT_PICKED",
-                logic_.station() + ": " + result.message);
-              return logic_.onPicked(
-                end, static_cast<int>(result.attempts), result.message);
+                logic_.station() + ": " + message);
+              return logic_.onPicked(end, static_cast<int>(result.attempts), message);
             });
           break;
         }
@@ -189,10 +199,11 @@ private:
               } else if (result.outcome == PlaceBox::Result::NO_SPACE) {
                 end = PlaceEnd::NO_SPACE;
               }
+              const auto message = messageOf(result.message);
               event(
                 ok ? RunEvent::INFO : RunEvent::WARN, ok ? "BOX_PLACED" : "BOX_NOT_PLACED",
-                logic_.station() + ": " + result.message);
-              return logic_.onPlaced(end, result.message);
+                logic_.station() + ": " + message);
+              return logic_.onPlaced(end, message);
             });
           break;
         }
@@ -212,6 +223,12 @@ private:
     }
   }
 
+  // Message of a pick or place -> the same, or why there is none
+  static std::string messageOf(const std::string & message)
+  {
+    return message.empty() ? "the arm did not take the order, or stopped answering" : message;
+  }
+
   // Sends a goal and applies what next returns once it ended; ok is false unless it succeeded
   // A refused goal and a server that went away count as failed, with an empty result
   template<typename Action>
@@ -226,26 +243,35 @@ private:
         if (step != step_id_) {return;}
         ++step_id_;
         cancel_step_ = nullptr;
-        give_up_if_gone_ = nullptr;
+        check_step_ = nullptr;
         apply(next(ok, result));
       };
-    give_up_if_gone_ = [this, client, end]() {
-        if (!client->action_server_is_ready()) {
-          RCLCPP_ERROR(get_logger(), "An action server stopped during the delivery");
-          end(false, typename Action::Result());
+    step_refused_ = false;
+    check_step_ = [this, client, end]() {
+        if (!step_refused_ && client->action_server_is_ready()) {
+          return;
         }
+        RCLCPP_ERROR(
+          get_logger(), step_refused_ ?
+          "An action server refused a step" : "An action server stopped during the delivery");
+        // It may only have been out of sight for a moment, and must not go on beside the next step
+        if (cancel_step_) {
+          cancel_step_();
+        }
+        end(false, typename Action::Result());
       };
 
     typename rclcpp_action::Client<Action>::SendGoalOptions options;
     options.goal_response_callback =
-      [this, client, step, end](
+      [this, client, step](
       typename rclcpp_action::ClientGoalHandle<Action>::SharedPtr handle) {
-        if (!handle) {
-          end(false, typename Action::Result());
+        if (step != step_id_) {
+          if (handle) {client->async_cancel_goal(handle);}
           return;
         }
-        if (step != step_id_) {
-          client->async_cancel_goal(handle);
+        if (!handle) {
+          // Left to the timer, since sending the next goal from here locks up the client
+          step_refused_ = true;
           return;
         }
         cancel_step_ = [client, handle]() {client->async_cancel_goal(handle);};
@@ -270,9 +296,9 @@ private:
       const auto cancel_step = std::exchange(cancel_step_, nullptr);
       cancel_step();
     }
-    // Copied, because giving up replaces it
-    if (const auto give_up_if_gone = give_up_if_gone_) {
-      give_up_if_gone();
+    // Copied, because giving up on the step replaces it
+    if (const auto check_step = check_step_) {
+      check_step();
     }
     publishFeedback();
   }
@@ -290,10 +316,10 @@ private:
     event(
       delivered ? RunEvent::INFO : RunEvent::WARN,
       delivered ? "DELIVERY_DONE" : "DELIVERY_FAILED", result->message);
-    if (active_goal_->is_canceling()) {
-      active_goal_->canceled(result);
-    } else if (delivered) {
+    if (delivered) {
       active_goal_->succeed(result);
+    } else if (active_goal_->is_canceling()) {
+      active_goal_->canceled(result);
     } else {
       active_goal_->abort(result);
     }
@@ -343,7 +369,11 @@ private:
 
   void event(std::uint8_t severity, const std::string & code, const std::string & text)
   {
-    RCLCPP_INFO(get_logger(), "%s: %s", code.c_str(), text.c_str());
+    if (severity == RunEvent::INFO) {
+      RCLCPP_INFO(get_logger(), "%s: %s", code.c_str(), text.c_str());
+    } else {
+      RCLCPP_WARN(get_logger(), "%s: %s", code.c_str(), text.c_str());
+    }
     RunEvent msg;
     msg.header.stamp = now();
     msg.severity = severity;
@@ -361,7 +391,9 @@ private:
   bool cancel_requested_{false};
   std::uint64_t step_id_{0};
   std::function<void()> cancel_step_;
-  std::function<void()> give_up_if_gone_;
+  // Ends the running step if its server refused it or went away
+  std::function<void()> check_step_;
+  bool step_refused_{false};
 
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
   std::shared_ptr<tf2_ros::TransformListener> tf_listener_;

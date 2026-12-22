@@ -225,7 +225,12 @@ private:
       apply(logic_.cancel());
       return;
     }
-    apply(logic_.onTick(nowSeconds()));
+    if (nav_refused_) {
+      nav_refused_ = false;
+      apply(logic_.onNavFailed(nowSeconds()));
+    } else {
+      apply(logic_.onTick(nowSeconds()));
+    }
     if (!active_goal_) {
       return;
     }
@@ -268,6 +273,7 @@ private:
     goal.pose.pose.orientation.z = std::sin(waypoint.yaw / 2.0);
     goal.pose.pose.orientation.w = std::cos(waypoint.yaw / 2.0);
 
+    nav_refused_ = false;
     // Replies can arrive after a cancel, when no mission or the next one is running
     const auto run_id = run_id_;
     rclcpp_action::Client<NavigateToPose>::SendGoalOptions options;
@@ -277,9 +283,8 @@ private:
           return;
         }
         nav_goal_ = handle;
-        if (!handle) {
-          apply(logic_.onNavFailed(nowSeconds()));
-        }
+        // Left to the timer, since sending the next goal from here locks up the client
+        nav_refused_ = !handle;
       };
     options.feedback_callback =
       [this](NavGoalHandle::SharedPtr, const std::shared_ptr<const NavigateToPose::Feedback> fb) {
@@ -447,6 +452,7 @@ private:
   std::shared_ptr<InspectGoalHandle> active_goal_;
   std::vector<InspectionResult> published_;
   NavGoalHandle::SharedPtr nav_goal_;
+  bool nav_refused_{false};
 
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
   std::shared_ptr<tf2_ros::TransformListener> tf_listener_;

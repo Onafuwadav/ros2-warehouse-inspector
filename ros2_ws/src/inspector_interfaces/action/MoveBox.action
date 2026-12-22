@@ -12,10 +12,10 @@ string destination
 uint8 DELIVERED=0
 uint8 NOT_FOUND=1     # no source had a box of that colour
 uint8 PICK_FAILED=2   # a box was there but could not be grasped
-uint8 RETURNED=3      # the destination was full, so the box went back where it came from
+uint8 RETURNED=3      # the destination was full or out of reach, so the box went back
 uint8 PLACE_FAILED=4  # the box was lost, or could not be put down
 uint8 DOCK_FAILED=5   # a station could not be reached
-uint8 CANCELED=6
+uint8 CANCELED=6      # stopped where it was, with the box still in the gripper if source is set
 uint8 outcome
 string message
 string source         # Station the box was picked from, empty if it never was

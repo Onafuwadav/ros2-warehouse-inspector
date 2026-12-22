@@ -2,15 +2,13 @@
 
 // Free of ROS so gtest can run whole deliveries in microseconds
 
-//   TO_SOURCE -- docked --> PICKING -- picked --> LEAVING_SOURCE --> TO_DESTINATION
-//       ^                      |                                         |
-//       +-- next source <- not found                                   docked
-//                                                                        v
-//   DONE <-- LEAVING_DESTINATION <-- placed, or full: back to the source - PLACING
+// TO_SOURCE, PICKING and LEAVING_SOURCE repeat for each source until one has the box
+// TO_DESTINATION, PLACING and LEAVING_DESTINATION repeat once to bring back a box that did not fit
 
 #ifndef INSPECTOR_MISSION__DELIVERY_LOGIC_HPP_
 #define INSPECTOR_MISSION__DELIVERY_LOGIC_HPP_
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>

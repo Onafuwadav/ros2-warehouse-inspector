@@ -15,13 +15,14 @@ from rclpy.action import GoalResponse
 WAYPOINTS = """waypoints:
   - {shelf: shelf_A1, side: aisle, marker_id: 0, x: 1.0, y: 0.0, yaw: 0.0}
 """
+SECOND_SIDE = '  - {shelf: shelf_A1, side: wall, marker_id: 8, x: 2.0, y: 0.0, yaw: 0.0}\n'
 MISSION = InspectShelves.Goal(laps=1)
 
 
-@pytest.fixture
-def harness(tmp_path):
+@pytest.fixture(params=[WAYPOINTS])
+def harness(tmp_path, request):
     path = tmp_path / 'waypoints.yaml'
-    path.write_text(WAYPOINTS)
+    path.write_text(request.param)
     harness = Harness(
         os.environ['MISSION_NODE'], [f'waypoints_file:={path}'], InspectShelves,
         '/inspect_shelves')
@@ -42,6 +43,15 @@ def test_drive_refused_by_nav2_counts_as_nav_failed(harness):
     outcome = harness.result_of(harness.start(MISSION))
     assert outcome.status == GoalStatus.STATUS_SUCCEEDED
     assert [r.status for r in outcome.result.results] == [InspectionResult.NAV_FAILED]
+
+
+@pytest.mark.parametrize('harness', [WAYPOINTS + SECOND_SIDE], indirect=True)
+def test_mission_goes_on_after_a_refused_drive(harness):
+    nav2 = start_nav2(harness)
+    nav2.reply = GoalResponse.REJECT
+    outcome = harness.result_of(harness.start(MISSION))
+    assert [r.status for r in outcome.result.results] == [InspectionResult.NAV_FAILED] * 2
+    assert nav2.goals_asked == 2
 
 
 def test_cancel_before_nav2_accepts_still_stops_the_drive(harness):

@@ -128,13 +128,14 @@ DeliveryCommand DeliveryLogic::onPicked(PickEnd end, int attempts, const std::st
 
 DeliveryCommand DeliveryLogic::onPlaced(PlaceEnd end, const std::string & message)
 {
+  if (state_ == DeliveryState::PLACING && end == PlaceEnd::PLACED) {
+    const auto outcome = returning_ ? DeliveryOutcome::RETURNED : DeliveryOutcome::DELIVERED;
+    const auto text = returning_ ? return_reason_ : "delivered to " + station_;
+    // A cancel came too late to stop this, but still keeps the robot from driving on
+    return canceled_ ? finish(outcome, text) : leaveAndFinish(outcome, text);
+  }
   if (!expects(DeliveryState::PLACING)) {
     return stop();
-  }
-  if (end == PlaceEnd::PLACED) {
-    return returning_ ?
-           leaveAndFinish(DeliveryOutcome::RETURNED, return_reason_) :
-           leaveAndFinish(DeliveryOutcome::DELIVERED, "delivered to " + station_);
   }
   if (end == PlaceEnd::NO_SPACE && !returning_) {
     returning_ = true;

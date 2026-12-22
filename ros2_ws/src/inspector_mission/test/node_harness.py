@@ -116,12 +116,21 @@ class Harness:
     def result_of(self, handle):
         return self.wait(handle.get_result_async(), 'the result')
 
+    # Raises AssertionError if the node crashed or did not stop when asked to
     def close(self):
         self.process.terminate()
-        self.process.wait(TIMEOUT_S)
-        for server in self.servers:
-            server.release()
-        self.executor.shutdown(TIMEOUT_S)
-        self.spinner.join(TIMEOUT_S)
-        self.node.destroy_node()
-        rclpy.shutdown()
+        try:
+            assert self.process.wait(TIMEOUT_S) == 0, 'the node did not exit cleanly'
+        finally:
+            # Does nothing to a process that has ended
+            self.process.kill()
+            for server in self.servers:
+                server.release()
+            self.executor.shutdown(TIMEOUT_S)
+            self.spinner.join(TIMEOUT_S)
+            # The node leaves these behind, where the next test's node would still find them
+            for server in self.servers:
+                server.server.destroy()
+            self.client.destroy()
+            self.node.destroy_node()
+            rclpy.shutdown()
