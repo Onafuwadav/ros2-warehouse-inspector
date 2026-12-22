@@ -3,8 +3,8 @@
 
 controller_manager:
   ros__parameters:
-    # Divides evenly into the 3 ms physics step, so every update covers the same time
-    update_rate: 111
+    # Hz, just over the 12 ms of four physics steps, so every update covers the same time
+    update_rate: 84
 
     joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster

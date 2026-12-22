@@ -1,4 +1,4 @@
-# Arm mount and wrist camera, shared by the arm xacro, the bridge and inspector_manipulation
+# Arm mount, gripper force and wrist camera, read by the xacros in urdf/
 
 # Arm base pose relative to base_link (m)
 # The stock TurtleBot3 mount at z = 0.091 cannot reach the shelf cabinet tops 0.4 m above the floor

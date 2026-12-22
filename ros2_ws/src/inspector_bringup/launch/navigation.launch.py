@@ -1,8 +1,7 @@
 # Navigates the warehouse with Nav2, localised by AMCL on the saved map
 
-# Run command:
-#   ros2 launch inspector_bringup navigation.launch.py
-#   ros2 launch inspector_bringup navigation.launch.py arm:=true
+# Run command, where arm:=true puts the arm on the robot:
+#   ros2 launch inspector_bringup navigation.launch.py arm:=false
 
 import os
 

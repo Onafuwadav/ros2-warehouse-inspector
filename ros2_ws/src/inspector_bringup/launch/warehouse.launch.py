@@ -11,6 +11,7 @@
 #   ros2 run teleop_twist_keyboard teleop_twist_keyboard
 
 import os
+from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -28,15 +29,10 @@ from launch_ros.substitutions import FindPackageShare
 import yaml
 
 
-def load_yaml(path):
-    with open(path) as f:
-        return yaml.safe_load(f)
-
-
 # inspector_bringup share folder and a launch condition -> one spawner per box in config/stock.yaml
 def box_spawners(bringup_dir, condition):
-    slots = load_yaml(os.path.join(bringup_dir, 'config', 'box_slots.yaml'))
-    stock = load_yaml(os.path.join(bringup_dir, 'config', 'stock.yaml'))
+    slots = yaml.safe_load(Path(bringup_dir, 'config', 'box_slots.yaml').read_text())
+    stock = yaml.safe_load(Path(bringup_dir, 'config', 'stock.yaml').read_text())
     model = os.path.join(bringup_dir, 'urdf', 'box.sdf.xacro')
     spawners = []
     for index, box in enumerate(stock['boxes']):

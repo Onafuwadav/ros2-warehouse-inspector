@@ -1,13 +1,7 @@
 # Generate warehouse, ArUco marker models, ground-truth YAML, docks and box slots
 
-# Inputs:  config/cabinet.yaml (cabinet sizes, docking distance, box slots),
-#          config/stock.yaml (box size)
-# Outputs: worlds/warehouse.sdf (Gazebo world),
-#          models/aruco_marker_<id>/ (Gazebo model per marker),
-#          config/warehouse_markers.yaml (marker ids + world poses),
-#          config/docks.yaml (where the robot docks to use the arm, map frame),
-#          config/box_slots.yaml (where boxes stand on shelves and bays, world frame),
-#          model.config, model.sdf, materials/textures/aruco_<id>.png
+# Input: config/cabinet.yaml and config/stock.yaml
+# Output: worlds/warehouse.sdf, models/aruco_marker_<id>/ and the generated files in config/
 
 import math
 from pathlib import Path
@@ -79,7 +73,10 @@ def box_model(name, x, y, z, sx, sy, sz, rgb, yaw=0.0, comment=None):
 def dock_pose(mx, my, myaw):
     x = mx + CABINET['dock_distance_m'] * math.cos(myaw) - SPAWN['x']
     y = my + CABINET['dock_distance_m'] * math.sin(myaw) - SPAWN['y']
-    return x, y, math.remainder(myaw + math.pi, math.tau)
+    # The map frame starts where the robot does, turned the same way
+    c, s = math.cos(SPAWN['yaw']), math.sin(SPAWN['yaw'])
+    yaw = math.remainder(myaw + math.pi - SPAWN['yaw'], math.tau)
+    return c * x + s * y, c * y - s * x, yaw
 
 
 # Marker pose (world) -> centres x, y, z of boxes standing in each slot (world)

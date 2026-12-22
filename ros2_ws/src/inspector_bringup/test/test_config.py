@@ -1,12 +1,14 @@
 # Checks that the config files the arm, the docking server and the simulation share agree
 
+import importlib.util
 import math
 import pathlib
 
 import pytest
 import yaml
 
-CONFIG = pathlib.Path(__file__).resolve().parents[1] / 'config'
+PKG = pathlib.Path(__file__).resolve().parents[1]
+CONFIG = PKG / 'config'
 
 
 def load(name: str) -> dict:
@@ -42,6 +44,17 @@ def test_docked_robot_faces_the_marker(station):
     assert math.hypot(x - marker['pose']['x'], y - marker['pose']['y']) < 0.002
     turn = yaw + WORLD['spawn_pose']['yaw'] - marker['pose']['yaw'] - math.pi
     assert math.cos(turn) == pytest.approx(1.0, abs=1e-6)
+
+
+def test_docks_follow_a_robot_that_starts_turned(monkeypatch):
+    path = PKG / 'tools' / 'generate_warehouse.py'
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    monkeypatch.setitem(generator.CABINET, 'dock_distance_m', 0.5)
+    monkeypatch.setattr(generator, 'SPAWN', {'x': 1.0, 'y': 2.0, 'yaw': math.pi / 2})
+    # Docked at (3.5, 5) looking along -x, seen from (1, 2) looking along +y
+    assert generator.dock_pose(3.0, 5.0, 0.0) == pytest.approx((3.0, -2.5, math.pi / 2))
 
 
 @pytest.mark.parametrize('station', STATIONS)
