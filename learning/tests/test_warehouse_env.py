@@ -51,17 +51,20 @@ def test_the_same_seed_gives_the_same_drive(env):
     assert not np.array_equal(runs[0], runs[2])
 
 
-def test_drives_start_and_end_with_room_around_the_robot(env):
-    errors, delays = set(), set()
-    for seed in range(60):
+def test_drives_differ_and_some_start_in_a_tight_spot(env):
+    errors, delays, tight = set(), set(), 0
+    for seed in range(100):
         env.reset(seed=seed)
-        places = [env.drive.start[:2], env.drive.goal[:2]]
-        assert env._warehouse.distance_to_boxes(places).min() > 0.3
+        at_start, at_goal = env._warehouse.distance_to_boxes([env.drive.start[:2],
+                                                              env.drive.goal[:2]])
+        assert at_start >= warehouse_env.TIGHT_M[0] and at_goal >= warehouse_env.CLEARANCE_M
+        tight += at_start < warehouse_env.CLEARANCE_M
         assert 0.0 <= env.drive.position_error_m <= warehouse_env.POSITION_ERROR_M
         errors.add(env.drive.position_error_m > warehouse_env.POSITION_ERROR_M / 2)
         delays.add(env.drive.delay_steps)
     assert errors == {True, False}
     assert delays == {0, 1, 2}
+    assert 10 < tight < 30
 
 
 def test_crossings_go_to_the_other_side_of_the_shelves():

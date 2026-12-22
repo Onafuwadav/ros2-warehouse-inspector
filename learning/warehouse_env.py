@@ -26,8 +26,12 @@ GOAL_RAD = 0.25
 # Kinds of drives: through a gap to the other side of the shelves, between any two shelves
 CROSSING_SHARE = 0.5
 SHELVES_SHARE = 0.3
-# Room around the start and goal of all other drives (m)
+# Room around the goal of all other drives, and around the start of most of them (m)
 CLEARANCE_M = 0.35
+# Share of all drives that start right beside something, to learn how to get out of there
+TIGHT_SHARE = 0.2
+# Room around the robot's middle there, from where the collision monitor would just let it go (m)
+TIGHT_M = (0.24, 0.3)
 # Spread of the start around a shelf's waypoint (m, rad)
 START_SPREAD = np.array([0.05, 0.05, 0.15])
 # Largest error of the robot's own position, drawn for each drive (m), and of its heading (rad)
@@ -78,12 +82,13 @@ class WarehouseEnv(gymnasium.Env):
         settings = yaml.safe_load(POLICY_CONFIG.read_text())['policy_node']['ros__parameters']
         self._max_accel = np.array(settings['max_accel'])
 
-    def _draw_place(self) -> np.ndarray:
+    # least and largest distance to the nearest box (m) -> place there with any heading
+    def _draw_place(self, least_m: float, largest_m: float = math.inf) -> np.ndarray:
         boxes = self._warehouse.boxes
         low, high = boxes[:, :2].min(axis=0), boxes[:, 2:].max(axis=0)
         while True:
             place = self.np_random.uniform(low, high)
-            if self._warehouse.distance_to_boxes(place)[0] >= CLEARANCE_M:
+            if least_m <= self._warehouse.distance_to_boxes(place)[0] <= largest_m:
                 return np.array([*place, self.np_random.uniform(-math.pi, math.pi)])
 
     def _draw_drive(self) -> Drive:
@@ -96,7 +101,9 @@ class WarehouseEnv(gymnasium.Env):
             start, goal = (self.np_random.choice(self._stops[side]) for side in sides)
             start = start + self.np_random.uniform(-START_SPREAD, START_SPREAD)
         else:
-            start, goal = self._draw_place(), self._draw_place()
+            start, goal = self._draw_place(CLEARANCE_M), self._draw_place(CLEARANCE_M)
+        if not self._crossings and self.np_random.random() < TIGHT_SHARE:
+            start = self._draw_place(*TIGHT_M)
         error = self._position_error_m
         if error is None:
             error = self.np_random.uniform(0.0, POSITION_ERROR_M)
