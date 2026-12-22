@@ -440,6 +440,98 @@ def test_a_run_that_breaks_off_is_kept_apart(run_main, tmp_path):
     assert common.runs_with('deliveries', runs_dir=tmp_path) == []
 
 
+def test_a_stopped_run_is_kept_apart(run_main, tmp_path):
+    warehouse = FakeWarehouse()
+
+    def stop(_):
+        raise KeyboardInterrupt
+
+    warehouse.deliver = stop
+    with pytest.raises(SystemExit, match='stopped'):
+        run_main(warehouse)
+    assert (tmp_path / 'unfinished_run').exists()
+
+
+@pytest.mark.parametrize('name', ['', '.', '..', '../run', 'a/b', '/run', '.hidden', 'a b'])
+def test_run_names_cannot_lead_out_of_the_runs_folder(run_main, name):
+    with pytest.raises(SystemExit):
+        run_main(FakeWarehouse(), '--run-id', name)
+
+
+# move_box server as an action client sees it; script holds how each wait for it ends:
+# a value it answers, None for no answer in time, or an exception
+class FakeRobot:
+
+    accepted = True
+
+    def __init__(self, script: list):
+        self.script = script
+        self.cancels = 0
+
+    def send_goal_async(self, _):
+        return rclpy.task.Future()
+
+    def get_result_async(self):
+        return rclpy.task.Future()
+
+    def cancel_goal_async(self):
+        self.cancels += 1
+
+    def wait(self, _, future, timeout_sec):
+        assert timeout_sec > 0
+        # A real one returns at once for an answer it already has
+        if future.done():
+            return
+        end = self.script.pop(0)
+        if isinstance(end, BaseException):
+            raise end
+        if end is not None:
+            future.set_result(self if end == 'accepts' else end)
+
+
+@pytest.fixture
+def order(monkeypatch):
+    def deliver(robot):
+        monkeypatch.setattr(run_deliveries.rclpy, 'create_node', lambda _: None)
+        monkeypatch.setattr(run_deliveries.rclpy, 'spin_until_future_complete', robot.wait)
+        monkeypatch.setattr(run_deliveries, 'ActionClient', lambda *_: robot)
+        robot.wait_for_server = lambda _: True
+        return run_deliveries.Operator().deliver(
+            {'colour': 'red', 'sources': [], 'destination': 'loading_bay'})
+    return deliver
+
+
+DELIVERED = MoveBox.Impl.GetResultService.Response(result=MoveBox.Result(message='done'))
+
+
+@pytest.mark.parametrize('script, cancels', [
+    (['accepts', DELIVERED], 0),
+    # Too slow, or accepted when nobody expected it any more
+    (['accepts', None, DELIVERED], 1), ([None, 'accepts', DELIVERED], 1)])
+def test_an_order_that_takes_too_long_is_cancelled(order, script, cancels):
+    robot = FakeRobot(script)
+    assert order(robot).message == 'done'
+    assert robot.cancels == cancels
+    assert robot.script == []
+
+
+@pytest.mark.parametrize('script, cancels', [
+    ([None, None], 0), (['accepts', None, None], 1)])
+def test_a_robot_that_stops_answering_is_an_error(order, script, cancels):
+    robot = FakeRobot(script)
+    with pytest.raises(RuntimeError):
+        order(robot)
+    assert robot.cancels == cancels
+
+
+def test_ctrl_c_cancels_the_delivery_and_waits_for_its_end(order):
+    robot = FakeRobot(['accepts', KeyboardInterrupt(), DELIVERED])
+    with pytest.raises(KeyboardInterrupt):
+        order(robot)
+    assert robot.cancels == 1
+    assert robot.script == []
+
+
 # Rows like run_deliveries.py writes: two gets with one box lost, and a stock that never docked
 def delivery_metrics():
     def row(scenario, succeeded, error, picked, attempts, duration, knocked='0'):

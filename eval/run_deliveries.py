@@ -12,22 +12,21 @@ import csv
 import json
 import math
 import random
+import re
 import subprocess
 
 from common import load_slots, load_stock, rel, RUNS_DIR
 from inspector_interfaces.action import MoveBox
 import rclpy
 from rclpy.action import ActionClient
+from rclpy.signals import SignalHandlerOptions
 
 WORLD = 'warehouse'
 GET_BAY = 'loading_bay'
 STOCK_BAY = 'offloading_bay'
 
-# Repeats through the trials
-# get:    fetch a box from a named shelf to the loading bay
-# stock:  put a box from the offloading bay on a shelf
-# search: fetch a box without saying which shelf it is on
-# full:   fetch a box to a loading bay with no free slot, so it has to go back
+# Repeats through the trials; search is a get that leaves out which shelf the box is on,
+# and full a get while the loading bay has no free slot, so the box has to go back
 SCENARIOS = ['get', 'stock', 'get', 'stock', 'search', 'get', 'stock', 'get', 'stock', 'full']
 
 # Boxes start up to this far from the middle of their slot, and turned by up to this much
@@ -54,7 +53,7 @@ FIELDS = ['trial', 'scenario', 'colour', 'source', 'destination', 'expected', 'o
 
 OUTCOMES = {getattr(MoveBox.Result, name): name for name in (
     'DELIVERED', 'NOT_FOUND', 'PICK_FAILED', 'RETURNED', 'PLACE_FAILED', 'DOCK_FAILED',
-    'CANCELED')}
+    'CANCELED', 'ARM_FAILED')}
 
 
 # trial number from 1, seed, stock.yaml and box_slots.yaml -> what to ask for and where each box is
@@ -193,19 +192,30 @@ class Operator:
 
     # plan -> MoveBox result, raises RuntimeError if the robot does not take or finish the order
     def deliver(self, plan: dict):
-        handle = self.wait(self.client.send_goal_async(MoveBox.Goal(
-            colour=plan['colour'], sources=plan['sources'], destination=plan['destination'])),
-            REPLY_TIMEOUT_S)
-        if handle is None or not handle.accepted:
-            raise RuntimeError('the order was not accepted')
-        future = handle.get_result_async()
-        reply = self.wait(future, DELIVERY_TIMEOUT_S)
+        sent = self.client.send_goal_async(MoveBox.Goal(
+            colour=plan['colour'], sources=plan['sources'], destination=plan['destination']))
+        try:
+            handle = self.wait(sent, REPLY_TIMEOUT_S)
+            if handle is not None and not handle.accepted:
+                raise RuntimeError('the order was not accepted')
+            reply = handle and self.wait(handle.get_result_async(), DELIVERY_TIMEOUT_S)
+        except KeyboardInterrupt:
+            print('cancelling the delivery', flush=True)
+            self.call_off(sent)
+            raise
+        reply = reply or self.call_off(sent)
         if reply is None:
-            handle.cancel_goal_async()
-            reply = self.wait(future, CANCEL_TIMEOUT_S)
-        if reply is None:
-            raise RuntimeError('the delivery did not end after it was cancelled')
+            raise RuntimeError('the delivery did not start, or not end after it was cancelled')
         return reply.result
+
+    # Cancels an order, even if the robot only accepts it now, so that it does not drive on alone
+    # Returns the robot's reply, or None if there is none
+    def call_off(self, sent):
+        handle = self.wait(sent, REPLY_TIMEOUT_S)
+        if handle is None or not handle.accepted:
+            return None
+        handle.cancel_goal_async()
+        return self.wait(handle.get_result_async(), CANCEL_TIMEOUT_S)
 
 
 # plan and MoveBox result -> its row, once Gazebo has said where the boxes are
@@ -240,9 +250,17 @@ def run_trials(numbers: range, seed: int, f):
               f"{row['duration_s']} s", flush=True)
 
 
+# Name for a run folder -> the same, raises ValueError if it could lead anywhere else
+def run_name(text: str) -> str:
+    if not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*', text):
+        raise ValueError
+    return text
+
+
 def main():
     parser = argparse.ArgumentParser(description='Seeded box deliveries')
-    parser.add_argument('--run-id', required=True)
+    parser.add_argument('--run-id', type=run_name, required=True,
+                        help='letters, digits, _, - and . (not first)')
     parser.add_argument('--trials', type=int, default=len(SCENARIOS))
     parser.add_argument('--first', type=int, default=1, help='number of the first trial')
     parser.add_argument('--seed', type=int, default=1)
@@ -256,12 +274,15 @@ def main():
     if run_dir.exists() or unfinished.exists():
         parser.error(f'there is already a run called {args.run_id}')
     unfinished.mkdir(parents=True)
-    rclpy.init()
+    # Ctrl+C must not close the connection that the running delivery is cancelled over
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     try:
         with open(unfinished / 'deliveries.csv', 'w', newline='') as f:
             run_trials(range(args.first, args.first + args.trials), args.seed, f)
     except RuntimeError as e:
         raise SystemExit(f'{e}, see {rel(unfinished)}') from e
+    except KeyboardInterrupt:
+        raise SystemExit(f'stopped, see {rel(unfinished)}') from None
     finally:
         rclpy.shutdown()
     unfinished.rename(run_dir)
