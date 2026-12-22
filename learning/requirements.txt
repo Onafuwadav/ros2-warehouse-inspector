@@ -1,7 +1,9 @@
 # For training only, the robot runs the finished model with OpenCV
-numpy<3
+# numpy 1 because the robot's version of OpenCV needs it
+numpy<2
 onnx<2
-opencv-python-headless<6
+# The same version as on the robot, so that a model it cannot read fails here
+opencv-python-headless==4.6.0.66
 pytest
 pyyaml
 # Later versions may drop the exporter whose files the robot's OpenCV can read

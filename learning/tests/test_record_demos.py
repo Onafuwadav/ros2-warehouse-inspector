@@ -163,12 +163,32 @@ def test_drive_ends_with_nav2s_answer(recorder_with, endings, arrived, sent, can
 
 
 @pytest.mark.parametrize('endings, reason', [
-    (['refused'], 'refused'), (['no answer'] * 3, 'did not answer')])
+    (['refused'], 'refused'), (['no answer'] * 3, 'did not answer'),
+    (['no answer', 'refused'], 'refused')])
 def test_goal_that_nav2_does_not_take_is_an_error(recorder_with, endings, reason):
     recorder, nav2 = recorder_with(*endings)
     with pytest.raises(RuntimeError, match=reason):
         recorder.drive_to(0, (1.0, 2.0, 0.5))
     assert nav2.sent == len(endings)
+
+
+def test_goal_that_is_only_taken_late_is_cancelled(recorder_with, monkeypatch, capsys):
+    recorder, nav2 = recorder_with('no answer', 'refused')
+    send = nav2.send_goal_async
+    lost = []
+
+    def send_and_answer_the_first_late(goal):
+        if lost:
+            nav2.endings.insert(0, 'silent')
+            lost[0].set_result(send(goal).result())
+        future = send(goal)
+        lost.append(future)
+        return future
+    nav2.send_goal_async = send_and_answer_the_first_late
+    with pytest.raises(RuntimeError, match='refused'):
+        recorder.drive_to(0, (1.0, 2.0, 0.5))
+    assert nav2.cancelled == 1
+    assert 'still be moving' not in capsys.readouterr().out
 
 
 def test_ctrl_c_stops_the_robot(recorder_with, monkeypatch):
@@ -193,6 +213,13 @@ def test_recording_ends_with_the_first_failed_drive(recorder_with, tmp_path):
     assert nav2.sent == 2
     # What was recorded until then stays
     assert len(load_demos([path])['stamp']) == 1
+
+
+def test_recording_without_samples_is_an_error(recorder_with, tmp_path):
+    recorder, _ = recorder_with(ARRIVED)
+    with pytest.raises(RuntimeError, match='nothing was recorded'):
+        record_demos.record(recorder, [(1.0, 2.0, 0.5)], tmp_path / 'demo_01.npz')
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize('arguments, reason', [

@@ -9,6 +9,7 @@
 import argparse
 import math
 import random
+import signal
 import time
 
 from action_msgs.msg import GoalStatus
@@ -126,16 +127,17 @@ class DemoRecorder(Node):
             rclpy.spin_until_future_complete(self, future, timeout_sec=WAIT_STEP_S)
         return future.result() if future.done() else None
 
-    # Cancels a goal, even if Nav2 only accepts it now, so that the robot does not drive on alone
-    def _call_off(self, sent):
-        handle = self._wait(sent, REPLY_TIMEOUT_S)
-        if handle is not None and handle.accepted:
-            handle.cancel_goal_async()
-            if self._wait(handle.get_result_async(), CANCEL_TIMEOUT_S) is not None:
-                return
-        elif handle is not None:
-            return
-        print('Nav2 did not confirm the stop, so the robot may still be moving', flush=True)
+    # Cancels goals, even if Nav2 only accepts them now, so that the robot does not drive on alone
+    def _call_off(self, sent: list):
+        confirmed = True
+        for future in sent:
+            handle = self._wait(future, REPLY_TIMEOUT_S)
+            if handle is not None and handle.accepted:
+                handle.cancel_goal_async()
+                handle = self._wait(handle.get_result_async(), CANCEL_TIMEOUT_S)
+            confirmed &= handle is not None
+        if not confirmed:
+            print('Nav2 did not confirm the stop, so the robot may still be moving', flush=True)
 
     # goal (x, y, yaw) in the map -> True if the robot got there
     # Raises RuntimeError if Nav2 refuses the goal or never answers
@@ -147,27 +149,25 @@ class DemoRecorder(Node):
         pose.pose.orientation.z = math.sin(goal[2] / 2)
         pose.pose.orientation.w = math.cos(goal[2] / 2)
         message = NavigateToPose.Goal(pose=pose)
-        sent = self._client.send_goal_async(message)
+        sent = []
         try:
             # Right after start-up an answer can get lost, and sending again replaces the goal
-            for _ in range(SENDS - 1):
-                if self._wait(sent, REPLY_TIMEOUT_S) is None:
-                    sent = self._client.send_goal_async(message)
-            handle = self._wait(sent, REPLY_TIMEOUT_S)
-            if handle is not None and not handle.accepted:
-                raise RuntimeError('Nav2 refused the goal')
-            reply = handle and self._wait(handle.get_result_async(), DRIVE_TIMEOUT_S)
+            handle = None
+            while handle is None and len(sent) < SENDS:
+                sent.append(self._client.send_goal_async(message))
+                handle = self._wait(sent[-1], REPLY_TIMEOUT_S)
+            accepted = handle is not None and handle.accepted
+            reply = accepted and self._wait(handle.get_result_async(), DRIVE_TIMEOUT_S)
         except KeyboardInterrupt:
             print('cancelling the drive', flush=True)
             self._call_off(sent)
             raise
-        if handle is None:
+        if not reply:
             self._call_off(sent)
-            raise RuntimeError('Nav2 did not answer')
-        if reply is None:
-            self._call_off(sent)
-            return False
-        return reply.status == GoalStatus.STATUS_SUCCEEDED
+        if not accepted:
+            problem = 'did not answer' if handle is None else 'refused the goal'
+            raise RuntimeError(f'Nav2 {problem}')
+        return bool(reply) and reply.status == GoalStatus.STATUS_SUCCEEDED
 
     def save(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -184,7 +184,7 @@ class DemoRecorder(Node):
 
 
 # Drives to every goal and saves after each one, a drive that fails is the last one
-# Raises RuntimeError after a failed drive, or if Nav2 does not answer
+# Raises RuntimeError after a failed drive, without any samples, or if Nav2 does not answer
 def record(recorder: DemoRecorder, goals: list, path):
     for i, goal in enumerate(goals):
         arrived = recorder.drive_to(i, goal)
@@ -197,6 +197,8 @@ def record(recorder: DemoRecorder, goals: list, path):
         if not arrived:
             raise RuntimeError(f'stopped after {i} of {len(goals)} drives, '
                                'because the robot may still be stuck')
+    if not recorder.rows['stamp']:
+        raise RuntimeError('nothing was recorded, because Nav2 sent no commands along a path')
 
 
 def main():
@@ -215,6 +217,8 @@ def main():
 
     # Ctrl+C must not close the connection that the running drive is cancelled over
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    # Being told to end is the same as Ctrl+C
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         record(DemoRecorder(), draw_goals(args.drives, args.seed), path)
     except RuntimeError as e:

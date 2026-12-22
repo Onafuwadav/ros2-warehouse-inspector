@@ -1,7 +1,6 @@
 # Trains the network that copies Nav2's steering, from demo files to an ONNX model
 
 # Reads learning/demos/<run-id>.npz and writes learning/models/imitation.onnx, or --output
-# navigation.launch.py drives with it through model:=<file>
 # Install learning/requirements.txt first, and build and source the workspace
 
 # Usage from the repo root:
@@ -230,7 +229,10 @@ def main():
     demos = load_demos(files)
     print(f"{len(demos['drive'])} samples, "
           f'{np.mean(~makes_headway(demos)):.0%} of them without headway by Nav2')
-    test = held_back(demos['drive'], args.seed)
+    try:
+        test = held_back(demos['drive'], args.seed)
+    except ValueError as e:
+        parser.error(str(e))
     recorded = {name: values[~test] for name, values in demos.items()}
     unseen = {name: values[test] for name, values in demos.items()}
     moved = moved_goals(recorded, args.seed)

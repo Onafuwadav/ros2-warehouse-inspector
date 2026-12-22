@@ -146,8 +146,8 @@ def test_rule_for_the_goal_ends_within_what_nav2_accepts():
 @pytest.fixture
 def run_main(tmp_path, monkeypatch):
     monkeypatch.setattr(ti, 'DEMOS_DIR', tmp_path)
-    for name in ('demo_01', 'demo_02'):
-        np.savez(tmp_path / f'{name}.npz', **make_demos(2, 20))
+    for name, drives in (('demo_01', 2), ('demo_02', 2), ('one_drive', 1)):
+        np.savez(tmp_path / f'{name}.npz', **make_demos(drives, 20))
 
     def run(*arguments):
         monkeypatch.setattr('sys.argv', ['train_imitation.py', *arguments])
@@ -166,7 +166,7 @@ def test_script_trains_on_several_files(run_main, tmp_path, capsys):
 
 
 @pytest.mark.parametrize('arguments, reason', [
-    (('demo_01', 'demo_01'), 'only be used once'),
+    (('demo_01', 'demo_01'), 'only be used once'), (('one_drive',), 'at least two drives'),
     (('demo_01', 'demo_09'), 'no demo file for demo_09'),
     (('demo_01', '--epochs', '0'), 'at least 1'), (('../demo_01',), 'invalid')])
 def test_script_refuses_what_it_cannot_train_on(run_main, capsys, arguments, reason):
