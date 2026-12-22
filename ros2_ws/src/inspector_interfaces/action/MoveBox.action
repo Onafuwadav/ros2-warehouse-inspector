@@ -16,10 +16,10 @@ uint8 RETURNED=3      # the destination was full or out of reach, so the box wen
 uint8 PLACE_FAILED=4  # the box was lost, or could not be put down
 uint8 DOCK_FAILED=5   # a station could not be reached
 uint8 CANCELED=6      # stopped where it was, message says where a box it had picked is
-uint8 ARM_FAILED=7    # the arm did not fold, and the robot does not drive with it stretched out
+uint8 ARM_FAILED=7    # the arm is stretched out, fold_arm has to work before the robot drives
 uint8 outcome
 string message
-string source         # Station the box was picked from, empty if it never was
+string source         # Station the box was picked from, empty if none was for certain
 uint32 pick_attempts  # Grasps tried over the whole mission
 float64 duration_s
 ---

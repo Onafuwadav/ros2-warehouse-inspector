@@ -225,6 +225,16 @@ TEST(DeliveryLogic, CancelWhilePlacingDependsOnWhetherTheBoxWasPutDown)
   EXPECT_EQ(placed.outcome(), DeliveryOutcome::DELIVERED);
 }
 
+TEST(DeliveryLogic, CancelWhilePickingPassesOnWhatTheArmSays)
+{
+  auto logic = onTheWay({"shelf_A1"});
+  logic.onDocked(true);
+  logic.cancel();
+  logic.onPicked(PickEnd::FAILED, 1, "it may hold a box");
+  EXPECT_EQ(logic.outcome(), DeliveryOutcome::CANCELED);
+  EXPECT_NE(logic.message().find("it may hold a box"), std::string::npos);
+}
+
 TEST(DeliveryLogic, NeverDrivesWithTheArmStretchedOut)
 {
   DeliveryLogic folding;

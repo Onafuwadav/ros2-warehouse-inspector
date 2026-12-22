@@ -131,6 +131,10 @@ DeliveryCommand DeliveryLogic::onPicked(PickEnd end, int attempts, const std::st
   if (state_ == DeliveryState::PICKING && end == PickEnd::NOT_FOLDED) {
     return finish(DeliveryOutcome::ARM_FAILED, message);
   }
+  if (state_ == DeliveryState::PICKING && canceled_ && end == PickEnd::FAILED) {
+    // The arm may not know whether it holds a box, and then only its message says so
+    return finish(DeliveryOutcome::CANCELED, "stopped while picking: " + message);
+  }
   if (!expects(DeliveryState::PICKING)) {
     return stop();
   }
@@ -154,7 +158,8 @@ DeliveryCommand DeliveryLogic::onPlaced(PlaceEnd end, const std::string & messag
   if (state_ == DeliveryState::PLACING && canceled_) {
     // Only the arm knows whether it had let go of the box
     return finish(
-      DeliveryOutcome::CANCELED, "the box from " + picked_from_ + " was not placed: " + message);
+      DeliveryOutcome::CANCELED,
+      "stopped while placing the box from " + picked_from_ + ": " + message);
   }
   if (!expects(DeliveryState::PLACING)) {
     return stop();
