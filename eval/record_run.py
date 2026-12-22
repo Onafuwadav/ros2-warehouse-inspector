@@ -42,9 +42,12 @@ def yaw(q):
 
 
 # laser ranges (m), angle of the first and between two (rad) -> room around the robot's body (m)
-# 0 when something touches it, infinite when no beam hits anything
+# 0 when something touches it or is too close to measure, infinite when no beam hits anything
 def room_around(ranges, first: float, step: float) -> float:
     ranges = np.asarray(ranges, dtype=float)
+    # The laser says minus infinite for closer than it can measure, which is inside the body
+    if np.isneginf(ranges).any():
+        return 0.0
     angles = first + step * np.arange(len(ranges))
     hit = np.isfinite(ranges)
     points = ranges[hit, None] * np.stack([np.cos(angles[hit]), np.sin(angles[hit])], axis=1)
@@ -76,6 +79,7 @@ class Recorder(Node):
         writer('detection_frames', ['stamp', 'markers', 'detect_ms', 'pose_ms', 'processing_ms'])
         writer('amcl_pose', ['stamp', 'x', 'y', 'yaw', 'var_x', 'var_y', 'var_yaw'])
         writer('room', ['stamp', 'room_m'])
+        writer('controller', ['stamp', 'controller'])
         for name in ('ekf_odom', 'wheel_odom'):
             writer(name, ['stamp', 'x', 'y', 'yaw'])
 
@@ -95,6 +99,7 @@ class Recorder(Node):
         f.flush()
 
     def _on_result(self, m):
+        self._row('controller', [stamp_s(m.header), self._controller()])
         self._row('inspection_results', [stamp_s(m.header), m.shelf, m.expected_marker_id,
                                          m.observed_marker_id, m.status, m.focus_score,
                                          m.dwell_time_s, m.marker_position_error_m])
@@ -109,6 +114,10 @@ class Recorder(Node):
         for d in m.detections:
             self._row('detections', [stamp_s(m.header), d.marker_id, d.distance_m,
                                      m.processing_time_ms])
+
+    # Only policy_node publishes this topic, so without it Nav2's own controller drives
+    def _controller(self) -> str:
+        return 'policy' if self.count_publishers('/cmd_vel_policy') else 'nav2'
 
     def _on_scan(self, m):
         self._row('room', [stamp_s(m.header),

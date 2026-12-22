@@ -44,9 +44,10 @@ for ((lap = 1; lap <= N; lap++)); do
   for _ in 1 2 3 4 5; do kill -0 "$REC" 2>/dev/null || break; sleep 1; done
   kill -KILL "$REC" 2>/dev/null || true
   wait "$REC" 2>/dev/null || true
+  # From an earlier try at the same lap
+  rm -rf "eval/runs/unfinished_${run_id}"
   if [ "$finished" -eq 0 ]; then
     failed=1
-    rm -rf "eval/runs/unfinished_${run_id}"
     mv "eval/runs/${run_id}" "eval/runs/unfinished_${run_id}"
   fi
 done

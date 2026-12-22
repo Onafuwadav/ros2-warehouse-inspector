@@ -7,6 +7,7 @@ import csv
 import json
 import math
 import os
+import pathlib
 import subprocess
 import sys
 
@@ -27,6 +28,7 @@ import pytest
 import rclpy
 import record_run
 import run_deliveries
+from sensor_msgs.msg import LaserScan
 import update_readme
 
 
@@ -280,6 +282,7 @@ def test_results_scripts_read_what_the_recorder_writes(tmp_path):
         result.header.stamp.sec = 7
         recorder._on_result(result)
         recorder._on_focus(FocusScore(tenengrad=900.0, score_time_ms=2.0))
+        recorder._on_scan(LaserScan(ranges=[1.1325], angle_increment=0.1))
         recorder._on_det(MarkerDetectionArray(
             detections=[MarkerDetection(marker_id=3)], detect_time_ms=5.0, pose_time_ms=1.0))
     finally:
@@ -291,6 +294,8 @@ def test_results_scripts_read_what_the_recorder_writes(tmp_path):
     rows = common.read_csv(runs[0] / 'inspection_results.csv')
     assert detection_rate.summarise(sigma, 1, rows)['mean_position_error_cm'] == 3.0
     assert nav_success.compute({'blur0_01': rows})['total']['mean_dwell_s'] == 0.5
+    _, _, room = compare_controllers.read_lap(runs[0], 'nav2')
+    assert compare_controllers.least_room_cm(room) == 100.0
     stages = perception_latency.compute(runs, 10.0)['stages']
     assert [stage['mean_ms'] for stage in stages] == [5.0, 1.0, 2.0]
 
@@ -311,6 +316,10 @@ def test_room_without_echoes_is_infinite():
     assert record_run.room_around([], 0.0, 1.0) == math.inf
 
 
+def test_echo_too_close_to_measure_is_a_touch():
+    assert record_run.room_around([-math.inf, 3.0], 0.0, 1.0) == 0.0
+
+
 @pytest.mark.parametrize('touches, expected', [
     ([], 0), ([1.0], 1), ([1.0, 1.2, 1.4], 1), ([1.0, 2.9, 4.8], 1), ([1.0, 3.5], 2)])
 def test_touches_close_together_are_one_collision(touches, expected):
@@ -326,36 +335,68 @@ def test_controller_summary():
     laps = [('nav2_01', results((10, 0), (20, 4), (30, 0)),
              [{'stamp': '1', 'room_m': '0.0'}, {'stamp': '2', 'room_m': '0.3'}]),
             ('nav2_02', results((10, 0), (30, 0), (50, 0)), [{'stamp': '1', 'room_m': '0.123'}])]
-    assert compare_controllers.summarise('nav2', laps, 1) == {
+    rows = compare_controllers.lap_rows('nav2', laps)
+    assert compare_controllers.summarise('nav2', laps, rows, 1) == {
         'controller': 'nav2', 'laps': 2, 'unfinished_laps': 1, 'attempted': 6,
         'success_rate': 83.3, 'mean_lap_s': 30.0, 'mean_time_to_goal_s': 15.7,
         'max_time_to_goal_s': 19.0, 'collisions': 1, 'least_room_cm': 0.0}
-    rows = compare_controllers.lap_rows('nav2', laps)
     assert [(r['run'], r['collisions'], r['least_room_cm']) for r in rows] == [
         ('nav2_01', 1, 0.0), ('nav2_02', 0, 12.3)]
-    with pytest.raises(ValueError, match='nav2_03'):
-        compare_controllers.lap_rows('nav2', [('nav2_03', laps[0][1], [])])
+    # Infinity is not valid in a json file
+    assert compare_controllers.least_room_cm([{'room_m': 'inf'}]) is None
 
 
-def test_unfinished_laps_are_reported(tmp_path, monkeypatch):
-    for name in ('nav2_01', 'imitation_01', 'unfinished_imitation_02'):
-        run = tmp_path / 'runs' / name
-        run.mkdir(parents=True)
-        (run / 'inspection_results.csv').write_text('stamp,status,dwell_s\n10,0,1\n30,0,1\n')
-        (run / 'room.csv').write_text('stamp,room_m\n10,0.2\n')
+# function: names of laps -> writes them, and returns how to compare them with the script
+@pytest.fixture
+def compare(tmp_path, monkeypatch):
     monkeypatch.setattr(common, 'RESULTS_DIR', tmp_path)
 
-    def compare(runs):
+    def run(names, runs, controller=None, room='10,0.05\n'):
+        for order, name in enumerate(names):
+            lap = tmp_path / 'runs' / name
+            lap.mkdir(parents=True)
+            drives = controller or ('nav2' if 'nav2' in name else 'policy')
+            (lap / 'controller.csv').write_text(f'stamp,controller\n10,{drives}\n')
+            (lap / 'inspection_results.csv').write_text(
+                'stamp,status,dwell_s\n10,0,1\n30,0,1\n')
+            (lap / 'room.csv').write_text(f'stamp,room_m\n{room}')
+            os.utime(lap / 'room.csv', (order, order))
         monkeypatch.setattr(sys, 'argv', [
             'compare_controllers.py', 'nav2', 'imitation', '--runs', str(runs),
             '--runs-dir', str(tmp_path / 'runs')])
         compare_controllers.main()
-    compare(1)
-    rows = json.loads((tmp_path / 'learning.json').read_text())['metrics']['controllers']
-    assert [(r['controller'], r['laps'], r['unfinished_laps']) for r in rows] == [
-        ('nav2', 1, 0), ('imitation', 1, 1)]
-    with pytest.raises(SystemExit, match='1 finished laps, not 2'):
-        compare(2)
+        return json.loads((tmp_path / 'learning.json').read_text())
+    return run
+
+
+def test_unfinished_laps_count_among_the_newest(compare):
+    result = compare(['unfinished_imitation_01', 'nav2_01', 'nav2_02', 'nav2_03',
+                      'unfinished_imitation_02', 'imitation_03'], 2)
+    assert [(r['controller'], r['laps'], r['unfinished_laps'])
+            for r in result['metrics']['controllers']] == [('nav2', 2, 0), ('imitation', 1, 1)]
+    # A name that the README does not know yet stays as it is
+    result['metrics']['controllers'][0]['controller'] = 'other'
+    text = update_readme.learning_body(result['metrics'])
+    assert '| other | 2 | 0 | 100.0 | 20.0 | 19.0 | 19.0 | 0 | 5.0 |' in text
+    assert '| Imitation | 1 | 1 | 100.0 | 20.0 |' in text
+    assert [pathlib.Path(run).name for run in result['meta']['runs']] == [
+        'nav2_02', 'nav2_03', 'imitation_03', 'unfinished_imitation_02']
+
+
+@pytest.mark.parametrize('names, options, reason', [
+    (['nav2_01'], {}, 'imitation has 0 laps, not 1'),
+    (['nav2_01', 'unfinished_imitation_01'], {}, 'did not finish any of its 1 laps'),
+    (['nav2_01', 'imitation_01'], {'controller': 'nav2'}, 'imitation_01 was driven by nav2'),
+    (['nav2_01', 'imitation_01'], {'room': ''}, 'nav2_01 has no laser scans')])
+def test_laps_that_cannot_be_compared_are_refused(compare, names, options, reason):
+    with pytest.raises(SystemExit, match=reason):
+        compare(names, 1, **options)
+
+
+def test_lap_recorded_without_the_laser_is_refused(tmp_path):
+    (tmp_path / 'nav2_01').mkdir()
+    with pytest.raises(SystemExit, match='nav2_01 has no room.csv'):
+        compare_controllers.newest_laps('nav2', 1, tmp_path)
 
 
 # Ten trials of every seed, with the config files the simulation uses

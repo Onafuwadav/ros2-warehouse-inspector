@@ -127,7 +127,7 @@ def delivery_body(metrics: dict) -> str:
 
 
 def learning_body(metrics: dict) -> str:
-    return table([dict(r, controller=CONTROLLER_NAMES[r['controller']])
+    return table([dict(r, controller=CONTROLLER_NAMES.get(r['controller'], r['controller']))
                   for r in metrics['controllers']], LEARNING_COLS)
 
 
