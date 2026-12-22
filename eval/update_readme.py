@@ -71,6 +71,7 @@ LEARNING_COLS = [
     ('mean_lap_s', 'Mean lap (s)'),
     ('mean_time_to_goal_s', 'Mean time to goal (s)'),
     ('max_time_to_goal_s', 'Worst time to goal (s)'),
+    ('mean_still_s', 'Standing or turning per lap (s)'),
     ('collisions', 'Collisions'),
     ('least_room_cm', 'Least room around the robot (cm)'),
 ]

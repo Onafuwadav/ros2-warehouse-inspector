@@ -23,6 +23,7 @@ import focus_vs_blur
 from inspector_interfaces.action import MoveBox
 from inspector_interfaces.msg import (
     FocusScore, InspectionResult, MarkerDetection, MarkerDetectionArray)
+from nav_msgs.msg import Odometry
 import nav_success
 import numpy as np
 import perception_latency
@@ -291,6 +292,9 @@ def test_results_scripts_read_what_the_recorder_writes(
         result.header.stamp.sec = 7
         recorder._on_result(result)
         recorder._on_focus(FocusScore(tenengrad=900.0, score_time_ms=2.0))
+        odometry = Odometry()
+        odometry.pose.pose.position.x = 1.5
+        recorder._on_odom('wheel_odom', odometry)
         recorder._on_scan(LaserScan(ranges=[1.1325], angle_increment=0.1))
         recorder._on_det(MarkerDetectionArray(
             detections=[MarkerDetection(marker_id=3)], detect_time_ms=5.0, pose_time_ms=1.0))
@@ -303,8 +307,9 @@ def test_results_scripts_read_what_the_recorder_writes(
     rows = common.read_csv(runs[0] / 'inspection_results.csv')
     assert detection_rate.summarise(sigma, 1, rows)['mean_position_error_cm'] == 3.0
     assert nav_success.compute({'blur0_01': rows})['total']['mean_dwell_s'] == 0.5
-    _, _, room = compare_controllers.read_lap(runs[0], controller)
-    assert compare_controllers.least_room_cm(room) == 100.0
+    lap = compare_controllers.read_lap(runs[0], controller)
+    assert compare_controllers.least_room_cm(lap.room) == 100.0
+    assert lap.odometry[0]['x'] == '1.5'
     stages = perception_latency.compute(runs, 10.0)['stages']
     assert [stage['mean_ms'] for stage in stages] == [5.0, 1.0, 2.0]
 
@@ -342,18 +347,28 @@ def test_touches_close_together_are_one_collision(touches, expected):
 def test_controller_summary():
     def results(*rows):
         return [{'stamp': str(s), 'status': str(status), 'dwell_s': '1.0'} for s, status in rows]
-    laps = [('nav2_01', results((10, 0), (20, 4), (30, 0)),
-             [{'stamp': '1', 'room_m': '0.0'}, {'stamp': '2', 'room_m': '0.3'}]),
-            ('nav2_02', results((10, 0), (30, 0), (50, 0)), [{'stamp': '1', 'room_m': '0.123'}])]
+    # Drives 0.2 m/s for 15 s, then stands
+    odometry = [{'stamp': str(s), 'x': str(x), 'y': '0'} for s, x in ((10, 0), (25, 3), (60, 3))]
+    laps = [
+        compare_controllers.Lap(
+            'nav2_01', results((10, 0), (20, 4), (30, 0)),
+            [{'stamp': '1', 'room_m': '0.0'}, {'stamp': '2', 'room_m': '0.3'}], odometry),
+        compare_controllers.Lap('nav2_02', results((10, 0), (30, 0), (50, 0)),
+                                [{'stamp': '1', 'room_m': '0.123'}], odometry)]
     # Cut off before its first waypoint, after touching something
-    cut_off = [('unfinished_nav2_03', [], [{'stamp': '1', 'room_m': '0.0'}])]
+    cut_off = [compare_controllers.Lap(
+        'unfinished_nav2_03', [], [{'stamp': '1', 'room_m': '0.0'}], odometry)]
     rows = compare_controllers.lap_rows('nav2', laps, cut_off)
-    assert compare_controllers.summarise('nav2', laps, cut_off) == {
+    # Of both laps 1 s is left out at each inspection after the first one
+    assert [(r['run'], r['finished'], r['collisions'], r['least_room_cm'],
+             r.get('distance_m'), r.get('still_s')) for r in rows] == [
+        ('nav2_01', 1, 1, 0.0, 2.8, 4.0), ('nav2_02', 1, 0, 12.3, 3.0, 23.0),
+        ('unfinished_nav2_03', 0, 1, 0.0, None, None)]
+    assert compare_controllers.summarise('nav2', laps, cut_off, rows) == {
         'controller': 'nav2', 'laps': 2, 'unfinished_laps': 1, 'attempted': 6,
         'success_rate': 83.3, 'mean_lap_s': 30.0, 'mean_time_to_goal_s': 15.7,
-        'max_time_to_goal_s': 19.0, 'collisions': 2, 'least_room_cm': 0.0}
-    assert [(r['run'], r['finished'], r['collisions'], r['least_room_cm']) for r in rows] == [
-        ('nav2_01', 1, 1, 0.0), ('nav2_02', 1, 0, 12.3), ('unfinished_nav2_03', 0, 1, 0.0)]
+        'max_time_to_goal_s': 19.0, 'mean_distance_m': 2.9, 'mean_still_s': 13.5,
+        'collisions': 2, 'least_room_cm': 0.0}
     # Infinity is not valid in a json file
     assert compare_controllers.least_room_cm([{'room_m': 'inf'}]) is None
 
@@ -364,7 +379,8 @@ def compare(tmp_path, monkeypatch):
     monkeypatch.setattr(common, 'RESULTS_DIR', tmp_path)
     monkeypatch.setattr(compare_controllers, 'load_waypoints', lambda: [{}, {}])
 
-    def run(names, runs, controller=None, room='10,0.05\n', results='10,0,1\n30,0,1\n'):
+    def run(names, runs, controller=None, room='10,0.05\n', results='10,0,1\n30,0,1\n',
+            odometry='10,0,0\n30,4,0\n'):
         for order, name in enumerate(names):
             lap = tmp_path / 'runs' / name
             lap.mkdir(parents=True)
@@ -372,6 +388,7 @@ def compare(tmp_path, monkeypatch):
             (lap / 'controller.csv').write_text(f'stamp,controller\n10,{drives}\n')
             (lap / 'inspection_results.csv').write_text(f'stamp,status,dwell_s\n{results}')
             (lap / 'room.csv').write_text(f'stamp,room_m\n{room}')
+            (lap / 'wheel_odom.csv').write_text(f'stamp,x,y\n{odometry}')
             os.utime(lap / 'room.csv', (order, order))
         monkeypatch.setattr(sys, 'argv', [
             'compare_controllers.py', 'nav2', 'imitation', '--runs', str(runs),
@@ -390,7 +407,7 @@ def test_unfinished_laps_count_among_the_newest(compare):
     # A name that the README does not know yet stays as it is
     result['metrics']['controllers'][0]['controller'] = 'other'
     text = update_readme.learning_body(result['metrics'])
-    assert '| other | 2 | 0 | 100.0 | 20.0 | 19.0 | 19.0 | 0 | 5.0 |' in text
+    assert '| other | 2 | 0 | 100.0 | 20.0 | 19.0 | 19.0 | 0.0 | 0 | 5.0 |' in text
     assert '| Imitation | 1 | 1 | 100.0 | 20.0 |' in text
     assert [pathlib.Path(run).name for run in result['meta']['runs']] == [
         'nav2_02', 'nav2_03', 'imitation_03', 'unfinished_imitation_02']
@@ -402,7 +419,8 @@ def test_unfinished_laps_count_among_the_newest(compare):
     (['nav2_01', 'imitation_01'], {'controller': 'nav2'}, 'imitation_01 was driven by nav2'),
     (['nav2_01', 'unfinished_imitation_01'], {'controller': 'nav2'}, 'imitation_01 was driven by'),
     (['nav2_01', 'imitation_01'], {'results': '10,0,1\n'}, 'nav2_01 has 1 of 2 waypoints'),
-    (['nav2_01', 'imitation_01'], {'room': ''}, 'nav2_01 has no laser scans')])
+    (['nav2_01', 'imitation_01'], {'room': ''}, 'nav2_01 has no laser scans'),
+    (['nav2_01', 'imitation_01'], {'odometry': ''}, 'nav2_01 has no odometry')])
 def test_laps_that_cannot_be_compared_are_refused(compare, names, options, reason):
     with pytest.raises(SystemExit, match=reason):
         compare(names, 1, **options)
