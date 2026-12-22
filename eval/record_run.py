@@ -113,9 +113,11 @@ class Recorder(Node):
             self._row('detections', [stamp_s(m.header), d.marker_id, d.distance_m,
                                      m.processing_time_ms])
 
-    # Nav2's collision monitor only listens to this topic while a network drives
+    # Nav2's collision monitor only listens to this topic while a network drives, others always may
     def _controller(self) -> str:
-        return 'policy' if self.count_subscribers('/cmd_vel_policy') else 'nav2'
+        listeners = self.get_subscriptions_info_by_topic('/cmd_vel_policy')
+        names = {listener.node_name for listener in listeners}
+        return 'policy' if 'collision_monitor' in names else 'nav2'
 
     def _on_scan(self, m):
         self._row('room', [stamp_s(m.header),

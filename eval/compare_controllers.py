@@ -40,7 +40,7 @@ def is_finished(lap: pathlib.Path) -> bool:
 
 
 # lap folder -> its rows as (name, inspection results, room)
-# Raises SystemExit if a finished lap is not whole, another controller drove, or no scan was recorded
+# Raises SystemExit if a finished lap is not whole, another controller drove, or no scan was taken
 def read_lap(lap: pathlib.Path, controller: str) -> tuple:
     results = read_csv(lap / 'inspection_results.csv')
     stops = len(load_waypoints())

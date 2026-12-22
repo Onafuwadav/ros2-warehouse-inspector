@@ -11,6 +11,7 @@ import pathlib
 import subprocess
 import sys
 import time
+import types
 
 import capture_frames
 import common
@@ -275,14 +276,16 @@ def test_sha_is_dirty_for_code_but_not_for_results(tmp_path):
 
 
 # Real messages through the recorder, so a renamed CSV column breaks the scripts that read it
-@pytest.mark.parametrize('listeners, controller', [(0, 'nav2'), (1, 'policy')])
+@pytest.mark.parametrize('listeners, controller', [
+    (['rosbag2'], 'nav2'), (['rosbag2', 'collision_monitor'], 'policy')])
 def test_results_scripts_read_what_the_recorder_writes(
         tmp_path, monkeypatch, listeners, controller):
     monkeypatch.setattr(compare_controllers, 'load_waypoints', lambda: [{}])
     rclpy.init()
     recorder = record_run.Recorder(tmp_path / 'blur0_01')
     # The collision monitor only listens to this topic while a network drives
-    recorder.count_subscribers = {'/cmd_vel_policy': listeners}.get
+    recorder.get_subscriptions_info_by_topic = {'/cmd_vel_policy': [
+        types.SimpleNamespace(node_name=name) for name in listeners]}.get
     try:
         result = InspectionResult(shelf='shelf_A1', dwell_time_s=0.5, marker_position_error_m=0.03)
         result.header.stamp.sec = 7
