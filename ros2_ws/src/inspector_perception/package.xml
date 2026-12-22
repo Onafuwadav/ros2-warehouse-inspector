@@ -1,11 +1,11 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 
-<!-- C++ nodes that turn camera images into marker poses, and blur them on request -->
+<!-- C++ nodes that turn camera images into marker and box positions, and blur them on request -->
 <package format="3">
   <name>inspector_perception</name>
   <version>0.0.0</version>
-  <description>C++ ArUco shelf marker detector with pose estimation, and a blur injector for fault tests</description>
+  <description>C++ ArUco shelf marker detector with pose estimation, a colour and depth box detector, and a blur injector for fault tests</description>
   <maintainer email="Donafuwa@outlook.com">David Onafuwa</maintainer>
   <license>MIT</license>
 
@@ -13,7 +13,10 @@
 
   <depend>rclcpp</depend>
   <depend>rcl_interfaces</depend>
+  <depend>geometry_msgs</depend>
   <depend>sensor_msgs</depend>
+  <depend>tf2</depend>
+  <depend>tf2_ros</depend>
 
   <!-- Converts sensor_msgs/Image to cv::Mat -->
   <depend>cv_bridge</depend>
