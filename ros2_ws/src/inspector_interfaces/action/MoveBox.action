@@ -1,0 +1,27 @@
+# Fetch a box from one station and put it down at another
+
+# Run command (get a box from the shelves):
+#   ros2 action send_goal --feedback /move_box inspector_interfaces/action/MoveBox "{colour: red, destination: loading_bay}"
+
+# --- Goal ---
+string colour
+string[] sources      # Stations to look at, in order (empty = every shelf)
+string destination
+---
+# --- Result ---
+uint8 DELIVERED=0
+uint8 NOT_FOUND=1     # no source had a box of that colour
+uint8 PICK_FAILED=2   # a box was there but could not be grasped
+uint8 RETURNED=3      # the destination was full, so the box went back where it came from
+uint8 PLACE_FAILED=4  # the box was lost, or could not be put down
+uint8 DOCK_FAILED=5   # a station could not be reached
+uint8 CANCELED=6
+uint8 outcome
+string message
+string source         # Station the box was picked from, empty if it never was
+uint32 pick_attempts  # Grasps tried over the whole mission
+float64 duration_s
+---
+# --- Feedback ---
+string state
+string station
