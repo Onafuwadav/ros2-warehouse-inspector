@@ -81,7 +81,8 @@ flowchart LR
 - Robot footprint (0.22 m radius) matches the real TurtleBot3 Waffle
 - The arm is an OpenMANIPULATOR-X on a raised plate, since from its usual place it cannot reach the 0.4 m high cabinet tops
 - Boxes are held by friction between the fingers, not attached to the gripper by the simulator
-- Nav2 drives to 0.7 m before a shelf, then its docking server steers in by the ArUco marker
+- Nav2 drives to about 1 m from a shelf, then its docking server steers in by the ArUco marker
+- With the arm on, drives may end up to 20 cm from their goal instead of 5 cm, since docking corrects the rest
 - A failed grasp is tried again, and a box that does not fit at its destination goes back where it came from
 </details>
 
@@ -210,7 +211,7 @@ The laps and sweeps need the simulation, Nav2 and the inspection nodes running. 
 
 ## Results
 
-All numbers below come from simulation runs of the scripts in `eval/`, then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from
+All numbers below come from simulation runs of the scripts in `eval/`, then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from. The patrol, detection and latency tables were measured without the arm and before the warehouse had its two bays
 
 <details>
   <summary>Navigation over 10 laps</summary>
@@ -304,7 +305,7 @@ _From `eval/perception_latency.py` at commit `e84fc58`_
 <details>
   <summary>Box deliveries with the arm</summary>
 
-This data from `eval/run_deliveries.py` and `eval/delivery_success.py` shows how reliably the robot moves boxes. A delivery only succeeds if the robot reports the right outcome and Gazebo shows the box standing in a slot at the right place. Every trial shuffles all six boxes with a fixed seed, each up to 1 cm and 10 degrees off its slot. Each row is one kind of request, and in the last one the loading bay has no free slot so the box has to go back to its shelf
+This data from `eval/run_deliveries.py` and `eval/delivery_success.py` shows how reliably the robot moves boxes. A delivery only succeeds if the robot reports the right outcome and Gazebo shows the box standing in a slot at the right place. Every trial shuffles all six boxes with a fixed seed, each up to 1 cm off its slot along each axis and turned by up to 10 degrees. Each row is one kind of request, and in the last one the loading bay has no free slot so the box has to go back to its shelf
 
 The simulated depth camera has no noise and the lidar sees past the arm's column, so expect a real robot to do worse
 
