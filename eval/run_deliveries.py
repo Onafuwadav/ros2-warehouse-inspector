@@ -1,8 +1,7 @@
 # Run seeded box deliveries and log each one, with where Gazebo says the box ended up
 # Writes eval/runs/<run-id>/deliveries.csv, a row per trial
 
-# Start from root with the workspace sourced, and with navigation.launch.py arm:=true,
-# inspection.launch.py and manipulation.launch.py running:
+# Start from root with the workspace sourced and the robot with its arm running (see README):
 #   python3 eval/run_deliveries.py --run-id deliveries_01 --trials 10
 
 # Trial n puts the boxes in the same places every time for the same seed
@@ -46,10 +45,12 @@ KNOCKED_M = 0.01
 # Longest delivery before it is cancelled, and longest wait for any other answer (wall time)
 DELIVERY_TIMEOUT_S = 900.0
 REPLY_TIMEOUT_S = 20.0
+# A cancelled pick or place still folds the arm first (wall time)
+CANCEL_TIMEOUT_S = 90.0
 
 FIELDS = ['trial', 'scenario', 'colour', 'source', 'destination', 'expected', 'outcome',
-          'ended_at', 'succeeded', 'slot_error_m', 'knocked', 'pick_attempts', 'duration_s',
-          'message']
+          'ended_at', 'succeeded', 'slot_error_m', 'knocked', 'picked', 'pick_attempts',
+          'duration_s', 'message']
 
 OUTCOMES = {getattr(MoveBox.Result, name): name for name in (
     'DELIVERED', 'NOT_FOUND', 'PICK_FAILED', 'RETURNED', 'PLACE_FAILED', 'DOCK_FAILED',
@@ -171,6 +172,9 @@ def parse_poses(message: str) -> dict:
 def box_poses() -> dict:
     printed = gz('topic', '-e', '-n', '1', '--json-output', '-t',
                  f'/world/{WORLD}/dynamic_pose/info')
+    # gz can end without an error and without a message
+    if not printed.strip():
+        raise RuntimeError('Gazebo did not say where the boxes are')
     return parse_poses(printed.splitlines()[0])
 
 
@@ -198,10 +202,42 @@ class Operator:
         reply = self.wait(future, DELIVERY_TIMEOUT_S)
         if reply is None:
             handle.cancel_goal_async()
-            reply = self.wait(future, REPLY_TIMEOUT_S)
+            reply = self.wait(future, CANCEL_TIMEOUT_S)
         if reply is None:
             raise RuntimeError('the delivery did not end after it was cancelled')
         return reply.result
+
+
+# plan and MoveBox result -> its row, once Gazebo has said where the boxes are
+def result_row(plan: dict, result, slots: dict) -> dict:
+    outcome = OUTCOMES[result.outcome]
+    return {
+        **plan, 'outcome': outcome, 'message': result.message,
+        # The robot only names a source once it has the box
+        'picked': int(bool(result.source)), 'pick_attempts': result.pick_attempts,
+        'duration_s': round(result.duration_s, 1), **judge(plan, outcome, box_poses(), slots)}
+
+
+# Runs the trials with these numbers and writes a row for each to f as it ends
+# Raises RuntimeError if the simulation or the robot stops answering, after a row that says so
+def run_trials(numbers: range, seed: int, f):
+    stock, slots = load_stock(), load_slots()
+    operator = Operator()
+    writer = csv.DictWriter(f, fieldnames=FIELDS, extrasaction='ignore')
+    writer.writeheader()
+    for trial in numbers:
+        plan = plan_trial(trial, seed, stock, slots)
+        try:
+            set_layout(plan['layout'])
+            row = result_row(plan, operator.deliver(plan), slots)
+        except RuntimeError as e:
+            writer.writerow({**plan, 'outcome': 'NO_RESULT', 'succeeded': 0, 'message': e})
+            raise
+        writer.writerow(row)
+        f.flush()
+        print(f"{trial} {plan['scenario']}: {plan['colour']} from {plan['source']} to "
+              f"{plan['destination']}, {row['outcome']}, box at {row['ended_at'] or 'no slot'}, "
+              f"{row['duration_s']} s", flush=True)
 
 
 def main():
@@ -214,35 +250,22 @@ def main():
     if args.trials < 1 or args.first < 1:
         parser.error('--trials and --first must be at least 1')
 
-    stock, slots = load_stock(), load_slots()
-    out = RUNS_DIR / args.run_id / 'deliveries.csv'
-    out.parent.mkdir(parents=True, exist_ok=True)
+    run_dir = RUNS_DIR / args.run_id
+    # delivery_success.py skips folders with this name, so half a run never counts as a whole one
+    unfinished = RUNS_DIR / f'unfinished_{args.run_id}'
+    if run_dir.exists() or unfinished.exists():
+        parser.error(f'there is already a run called {args.run_id}')
+    unfinished.mkdir(parents=True)
     rclpy.init()
     try:
-        operator = Operator()
-        with open(out, 'w', newline='') as f:
-            writer = csv.DictWriter(f, fieldnames=FIELDS, extrasaction='ignore')
-            writer.writeheader()
-            for trial in range(args.first, args.first + args.trials):
-                plan = plan_trial(trial, args.seed, stock, slots)
-                set_layout(plan['layout'])
-                result = operator.deliver(plan)
-                outcome = OUTCOMES[result.outcome]
-                row = {
-                    **plan, 'outcome': outcome, 'message': result.message,
-                    'pick_attempts': result.pick_attempts,
-                    'duration_s': round(result.duration_s, 1),
-                    **judge(plan, outcome, box_poses(), slots)}
-                writer.writerow(row)
-                f.flush()
-                print(f"{trial} {plan['scenario']}: {plan['colour']} from {plan['source']} to "
-                      f"{plan['destination']}, {outcome}, box at {row['ended_at'] or 'no slot'}, "
-                      f"{row['duration_s']} s", flush=True)
+        with open(unfinished / 'deliveries.csv', 'w', newline='') as f:
+            run_trials(range(args.first, args.first + args.trials), args.seed, f)
     except RuntimeError as e:
-        raise SystemExit(str(e)) from e
+        raise SystemExit(f'{e}, see {rel(unfinished)}') from e
     finally:
         rclpy.shutdown()
-    print(f'wrote {rel(out)}')
+    unfinished.rename(run_dir)
+    print(f'wrote {rel(run_dir)}')
 
 
 if __name__ == '__main__':

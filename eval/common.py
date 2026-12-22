@@ -104,11 +104,11 @@ def write_result(name: str, meta: dict, metrics: dict, rows: list | None = None)
     return out
 
 
-# run folders in name order whose table (a record_run.py CSV name) has rows, empty ones reported
+# run folders in name order whose table (a CSV name without its ending) has rows, empty ones reported
 def runs_with(table: str, prefix: str = '', runs_dir: pathlib.Path = RUNS_DIR) -> list:
     runs = []
     for run in sorted(runs_dir.glob(f'{prefix}*')):
-        # Left by run_laps.sh when a lap did not finish
+        # Left by run_laps.sh and run_deliveries.py when a run did not finish
         if run.name.startswith('unfinished_'):
             continue
         path = run / f'{table}.csv'

@@ -8,6 +8,7 @@ import json
 import math
 import os
 import subprocess
+import sys
 
 import capture_frames
 import common
@@ -15,6 +16,7 @@ import cv2
 import delivery_success
 import detection_rate
 import focus_vs_blur
+from inspector_interfaces.action import MoveBox
 from inspector_interfaces.msg import (
     FocusScore, InspectionResult, MarkerDetection, MarkerDetectionArray)
 import nav_success
@@ -377,22 +379,85 @@ def test_box_poses_are_read_from_gazebo_with_zeros_left_out():
     assert len(poses) == 2
 
 
+def test_no_answer_from_gazebo_is_an_error(monkeypatch):
+    monkeypatch.setattr(run_deliveries, 'gz', lambda *_: '\n')
+    with pytest.raises(RuntimeError):
+        run_deliveries.box_poses()
+
+
+# Robot and simulation in one: moves each box where it was asked to, until trial number breaks
+class FakeWarehouse:
+
+    def __init__(self, breaks_at: int = 0):
+        self.breaks_at = breaks_at
+        self.asked = 0
+        self.poses = {}
+
+    def set_layout(self, layout):
+        self.poses = {name: (x, y, z, 0.0) for name, (x, y, z, _) in layout.items()}
+
+    def deliver(self, plan):
+        self.asked += 1
+        if self.asked == self.breaks_at:
+            raise RuntimeError('the order was not accepted')
+        if plan['expected'] == 'DELIVERED':
+            slot = next(slot for slot in common.load_slots()[plan['destination']] if all(
+                math.dist(pose[:3], slot) > 0.05 for pose in self.poses.values()))
+            self.poses[plan['box']] = (*slot, 0.0)
+        return MoveBox.Result(outcome=getattr(MoveBox.Result, plan['expected']), pick_attempts=1,
+                              source=plan['source'], duration_s=60.0)
+
+
+# Runs run_deliveries.py's main against the fake, with its runs in tmp_path
+@pytest.fixture
+def run_main(monkeypatch, tmp_path):
+    def run(warehouse, *args):
+        monkeypatch.setattr(run_deliveries, 'RUNS_DIR', tmp_path)
+        monkeypatch.setattr(run_deliveries, 'Operator', lambda: warehouse)
+        monkeypatch.setattr(run_deliveries, 'set_layout', warehouse.set_layout)
+        monkeypatch.setattr(run_deliveries, 'box_poses', lambda: warehouse.poses)
+        monkeypatch.setattr(sys, 'argv', ['run_deliveries.py', '--run-id', 'run', *args])
+        run_deliveries.main()
+    return run
+
+
+def test_a_finished_run_has_a_row_per_trial(run_main, tmp_path):
+    run_main(FakeWarehouse())
+    rows = common.read_csv(tmp_path / 'run' / 'deliveries.csv')
+    assert [r['scenario'] for r in rows] == run_deliveries.SCENARIOS
+    assert {(r['succeeded'], r['knocked'], r['picked']) for r in rows} == {('1', '0', '1')}
+    # A second run must not replace the first
+    with pytest.raises(SystemExit):
+        run_main(FakeWarehouse())
+    assert common.read_csv(tmp_path / 'run' / 'deliveries.csv') == rows
+
+
+def test_a_run_that_breaks_off_is_kept_apart(run_main, tmp_path):
+    with pytest.raises(SystemExit, match='not accepted'):
+        run_main(FakeWarehouse(breaks_at=3))
+    rows = common.read_csv(tmp_path / 'unfinished_run' / 'deliveries.csv')
+    assert [r['outcome'] for r in rows] == ['DELIVERED', 'DELIVERED', 'NO_RESULT']
+    assert common.runs_with('deliveries', runs_dir=tmp_path) == []
+
+
 # Rows like run_deliveries.py writes: two gets with one box lost, and a stock that never docked
 def delivery_metrics():
-    def row(scenario, succeeded, error, attempts, duration, knocked='0'):
+    def row(scenario, succeeded, error, picked, attempts, duration, knocked='0'):
         return dict.fromkeys(run_deliveries.FIELDS, '') | {
             'scenario': scenario, 'succeeded': succeeded, 'slot_error_m': error,
-            'pick_attempts': attempts, 'duration_s': duration, 'knocked': knocked}
+            'picked': picked, 'pick_attempts': attempts, 'duration_s': duration,
+            'knocked': knocked}
 
     return delivery_success.compute([
-        row('get', '1', '0.02', '1', '90.0'), row('get', '1', '0.01', '2', '110.0', '1'),
-        row('get', '0', '', '1', '70.0'), row('stock', '0', '', '0', '30.0')])
+        row('get', '1', '0.02', '1', '1', '90.0'), row('get', '1', '0.01', '1', '2', '110.0', '1'),
+        # One grasp that ended without the box
+        row('get', '0', '', '0', '1', '70.0'), row('stock', '0', '', '0', '0', '30.0')])
 
 
 def test_delivery_summary_counts_failures_but_times_only_successes():
     get, stock = delivery_metrics()['scenarios']
     assert (get['trials'], get['succeeded'], get['success_rate']) == (3, 2, 66.7)
-    assert (get['first_grasp_pct'], get['mean_duration_s']) == (66.7, 100.0)
+    assert (get['first_grasp_pct'], get['mean_duration_s']) == (33.3, 100.0)
     assert (get['mean_slot_error_cm'], get['worst_slot_error_cm'], get['knocked']) == (1.5, 2.0, 1)
     assert (stock['success_rate'], stock['first_grasp_pct'], stock['mean_duration_s']) == (
         0.0, None, None)
@@ -423,5 +488,5 @@ def test_every_summary_fits_its_readme_table(tmp_path):
     assert 'every 100 ms' in text
 
     text = update_readme.delivery_body(delivery_metrics())
-    assert '| Get from a named shelf | 3 | 66.7 | 66.7 | 100.0 | 1.5 | 2.0 | 1 |' in text
-    assert '| **All** | 4 | 50.0 | 66.7 | 100.0 | 1.5 | 2.0 | 1 |' in text
+    assert '| Get from a named shelf | 3 | 66.7 | 33.3 | 100.0 | 1.5 | 2.0 | 1 |' in text
+    assert '| **All** | 4 | 50.0 | 33.3 | 100.0 | 1.5 | 2.0 | 1 |' in text

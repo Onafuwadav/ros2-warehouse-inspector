@@ -23,7 +23,8 @@ def summarise(name: str, rows: list) -> dict:
         'succeeded': len(done),
         'success_rate': round(100 * len(done) / len(rows), 1),
         'first_grasp_pct': (
-            round(100 * sum(r['pick_attempts'] == '1' for r in grasped) / len(grasped), 1)
+            round(100 * sum(r['picked'] == '1' and r['pick_attempts'] == '1' for r in grasped)
+                  / len(grasped), 1)
             if grasped else None),
         'mean_duration_s': round(mean(float(r['duration_s']) for r in done), 1) if done else None,
         'mean_slot_error_cm': round(mean(errors_cm), 1) if errors_cm else None,
