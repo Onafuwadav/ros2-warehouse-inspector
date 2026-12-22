@@ -1,6 +1,6 @@
 # ArUco marker seen in camera frame
 
-# ArUco id (0-49); warehouse uses 0-15 on shelves, 16 and 17 on the bays
+# ArUco id (0-49); warehouse uses 0-15
 int32 marker_id
 
 # Marker pose in the camera optical frame (z forward, x right, y down)

@@ -225,13 +225,7 @@ private:
       apply(logic_.cancel());
       return;
     }
-    if (logic_.state() == State::NAVIGATING &&
-      (nav_refused_ || !nav_client_->action_server_is_ready()))
-    {
-      giveUpDrive(nav_refused_ ? "Nav2 refused the drive" : "Nav2 stopped during the drive");
-    } else {
-      apply(logic_.onTick(nowSeconds()));
-    }
+    apply(logic_.onTick(nowSeconds()));
     if (!active_goal_) {
       return;
     }
@@ -253,27 +247,15 @@ private:
     publishState();
   }
 
-  // Drive number -> true if the mission still waits for that drive
-  bool isRunning(std::uint64_t drive) const {return active_goal_ && drive == drive_;}
-
-  void giveUpDrive(const std::string & why)
-  {
-    // It may only have been out of sight for a moment, and must not go on beside the next drive
-    if (nav_goal_) {
-      nav_client_->async_cancel_goal(nav_goal_);
-      nav_goal_.reset();
-    }
-    ++drive_;
-    event(RunEvent::WARN, "NAV_FAILED", why);
-    apply(logic_.onNavFailed(nowSeconds()));
-  }
+  // Mission id -> true if that mission has not finished yet
+  bool isRunning(const std::string & run_id) const {return active_goal_ && run_id == run_id_;}
 
   void sendNavGoal(const Waypoint & waypoint)
   {
     // Not waited for, since that would hold up every other callback of this node
     if (!nav_client_->action_server_is_ready()) {
       RCLCPP_ERROR(get_logger(), "navigate_to_pose not available. Check if Nav2 is running");
-      giveUpDrive("Nav2 is not available");
+      apply(logic_.onNavFailed(nowSeconds()));
       return;
     }
 
@@ -286,25 +268,25 @@ private:
     goal.pose.pose.orientation.z = std::sin(waypoint.yaw / 2.0);
     goal.pose.pose.orientation.w = std::cos(waypoint.yaw / 2.0);
 
-    nav_refused_ = false;
     // Replies can arrive after a cancel, when no mission or the next one is running
-    const auto drive = ++drive_;
+    const auto run_id = run_id_;
     rclcpp_action::Client<NavigateToPose>::SendGoalOptions options;
-    options.goal_response_callback = [this, drive](NavGoalHandle::SharedPtr handle) {
-        if (!isRunning(drive)) {
+    options.goal_response_callback = [this, run_id](NavGoalHandle::SharedPtr handle) {
+        if (!isRunning(run_id)) {
           if (handle) {nav_client_->async_cancel_goal(handle);}
           return;
         }
         nav_goal_ = handle;
-        // Left to the timer, since sending the next goal from here locks up the client
-        nav_refused_ = !handle;
+        if (!handle) {
+          apply(logic_.onNavFailed(nowSeconds()));
+        }
       };
     options.feedback_callback =
       [this](NavGoalHandle::SharedPtr, const std::shared_ptr<const NavigateToPose::Feedback> fb) {
         distance_remaining_m_ = fb->distance_remaining;
       };
-    options.result_callback = [this, drive](const NavGoalHandle::WrappedResult & result) {
-        if (!isRunning(drive)) {return;}
+    options.result_callback = [this, run_id](const NavGoalHandle::WrappedResult & result) {
+        if (!isRunning(run_id)) {return;}
         nav_goal_.reset();
         if (result.code == rclcpp_action::ResultCode::SUCCEEDED) {
           event(RunEvent::INFO, "WAYPOINT_REACHED", "Reached waypoint");
@@ -328,9 +310,7 @@ private:
     const inspector_interfaces::msg::MarkerDetection & detection)
   {
     const auto truth = marker_positions_.find(detection.marker_id);
-    // Also false for NaN
-    const bool has_pose = detection.distance_m > 0.0F;
-    if (!has_pose || truth == marker_positions_.end()) {
+    if (detection.distance_m <= 0.0F || truth == marker_positions_.end()) {
       return -1.0;
     }
     geometry_msgs::msg::PointStamped in_camera;
@@ -467,9 +447,6 @@ private:
   std::shared_ptr<InspectGoalHandle> active_goal_;
   std::vector<InspectionResult> published_;
   NavGoalHandle::SharedPtr nav_goal_;
-  bool nav_refused_{false};
-  // Counts the drives, so that a late reply is told apart from one for the running drive
-  std::uint64_t drive_{0};
 
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
   std::shared_ptr<tf2_ros::TransformListener> tf_listener_;

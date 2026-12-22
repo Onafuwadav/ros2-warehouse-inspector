@@ -52,26 +52,6 @@ LATENCY_COLS = [
     ('processed_pct', 'Camera frames processed (%)'),
 ]
 
-DELIVERY_COLS = [
-    ('scenario', 'Scenario'),
-    ('trials', 'Trials'),
-    ('success_rate', 'Success rate (%)'),
-    ('first_grasp_pct', 'Picked at first grasp (%)'),
-    ('mean_duration_s', 'Mean time (s)'),
-    ('mean_slot_error_cm', 'Mean distance from slot (cm)'),
-    ('worst_slot_error_cm', 'Worst distance from slot (cm)'),
-    ('knocked', 'Other boxes knocked'),
-]
-
-# How the README names the scenarios of eval/run_deliveries.py
-SCENARIO_NAMES = {
-    'get': 'Get from a named shelf',
-    'stock': 'Stock a shelf',
-    'search': 'Search every shelf',
-    'full': 'Bay full, take the box back',
-    'total': '**All**',
-}
-
 
 # table cell text, where None means the run could not measure it
 def cell(value) -> str:
@@ -106,18 +86,12 @@ def latency_body(metrics: dict) -> str:
             + f"\nThe camera sends a frame every {metrics['frame_interval_ms']:g} ms\n")
 
 
-def delivery_body(metrics: dict) -> str:
-    rows = metrics['scenarios'] + [metrics['total']]
-    return table([dict(r, scenario=SCENARIO_NAMES[r['scenario']]) for r in rows], DELIVERY_COLS)
-
-
 # README marker name -> results file and the function that turns its metrics into Markdown
 SECTIONS = {
     'nav': ('nav_success', nav_body),
     'detection': ('detection_rate', detection_body),
     'focus': ('focus_vs_blur', focus_body),
     'latency': ('perception_latency', latency_body),
-    'deliveries': ('delivery_success', delivery_body),
 }
 
 

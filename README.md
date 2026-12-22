@@ -45,8 +45,6 @@
 ## About The Project
 Shelf audits done by hand are slow making them rare and causing inventory records to become inaccurate drift between them. This robot audits shelves on patrols and checks their markers and reports to a live web dashboard, with a grounded AI assistant for querying inspection data to speed up fault diagnosis
 
-With its robot arm fitted it also gets boxes from the shelves and stocks new ones
-
 
 <details>
   <summary>System Architecture</summary>
@@ -58,9 +56,8 @@ flowchart LR
   subgraph Robot["Simulated Robot"]
     sim[Warehouse sim] --> nav[SLAM, EKF, AMCL, Nav2]
     sim --> per[ArUco + focus]
-    nav --> mis[Mission nodes]
+    nav --> mis[Mission node]
     per --> mis
-    mis <--> arm[Arm: box detection, MoveIt 2]
     mis --> br[Bridge node]
   end
   br -->|WebSocket + REST API| api[FastAPI]
@@ -79,11 +76,6 @@ flowchart LR
   
 - Parameter speed limits match real TurtleBot3 Waffle specifications (0.26 m/s, 1.82 rad/s)
 - Robot footprint (0.22 m radius) matches the real TurtleBot3 Waffle
-- The arm is an OpenMANIPULATOR-X on a raised plate, since from its usual place it cannot reach the 0.4 m high cabinet tops
-- Boxes are held by friction between the fingers, not attached to the gripper by the simulator
-- Nav2 drives to about 1 m from a shelf, then its docking server steers in by the ArUco marker
-- With the arm on, drives may end up to 20 cm from their goal instead of 5 cm, since docking corrects the rest
-- A failed grasp is tried again, and a box that does not fit at its destination goes back where it came from
 </details>
 
 <details>
@@ -99,7 +91,7 @@ flowchart LR
 ### Tech Stack
 [![C++][cpp-badge]][cpp-url] [![Python][py-badge]][py-url] <!-- M7 [![TypeScript][ts-badge]][ts-url] -->[![CMake][cmake-badge]][cmake-url] 
 
-[![ROS 2][ros-badge]][ros-url] [![Gazebo][gazebo-badge]][gazebo-url] [![Nav2][nav2-badge]][nav2-url] [![MoveIt 2][moveit-badge]][moveit-url] [![OpenCV][opencv-badge]][opencv-url]
+[![ROS 2][ros-badge]][ros-url] [![Gazebo][gazebo-badge]][gazebo-url] [![Nav2][nav2-badge]][nav2-url] [![OpenCV][opencv-badge]][opencv-url]
 
 [![GoogleTest][gtest-badge]][gtest-url] [![pytest][pytest-badge]][pytest-url] <!-- M8: [![Docker][docker-badge]][docker-url] [![GitHub Actions][actions-badge]][actions-url] -->
 
@@ -110,12 +102,11 @@ flowchart LR
  
 ### Prerequisites
 - Ubuntu 24.04 with ROS 2 Jazzy and Gazebo Harmonic
-- Nav2, slam_toolbox, TurtleBot3 sim, MoveIt 2 and robot arm packages:
+- Nav2, slam_toolbox and TurtleBot3 sim packages:
 
   ```bash
   sudo apt install ros-jazzy-navigation2 ros-jazzy-nav2-bringup ros-jazzy-slam-toolbox \
-    ros-jazzy-nav2-minimal-tb3-sim ros-jazzy-moveit ros-jazzy-gz-ros2-control \
-    ros-jazzy-ros2-controllers ros-jazzy-open-manipulator-description
+    ros-jazzy-nav2-minimal-tb3-sim
   ```
   
 <!-- M6 onwards:
@@ -139,8 +130,7 @@ source install/setup.bash
 |---|---|
 | `ros2 launch inspector_bringup navigation.launch.py` | Launches warehouse, AMCL, Nav2 and RViz on the saved map |
 | `ros2 launch inspector_bringup inspection.launch.py` | Starts the ArUco detector, focus scorer, blur injector and mission node |
-| `ros2 launch inspector_manipulation manipulation.launch.py` | Starts MoveIt 2, the box detector, and the nodes that pick, place and deliver boxes |
-| `colcon test && colcon test-result --verbose` | Runs unit tests, the ROS nodes and MoveIt against scripted hardware, and ROS linters |
+| `colcon test && colcon test-result --verbose` | Runs unit tests and ROS linters |
 <!--
 | `docker compose up --build` | Builds images then starts the backend, database and dashboard |
 -->
@@ -165,27 +155,6 @@ ros2 action send_goal --feedback /inspect_shelves \
 ```
 An empty `shelves: []` visits every shelf in the waypoint file order. Listed shelves are visited in the order given, both sides of each shelf
 
-### Move boxes with the arm
-Start both launch files above, the first one with the arm:
-```bash
-ros2 launch inspector_bringup navigation.launch.py arm:=true
-```
-In a third terminal:
-```bash
-ros2 launch inspector_manipulation manipulation.launch.py
-```
-Get a box from the shelves:
-```bash
-ros2 action send_goal --feedback /move_box \
-  inspector_interfaces/action/MoveBox "{colour: red, destination: loading_bay}"
-```
-Stock a shelf from the offloading bay:
-```bash
-ros2 action send_goal --feedback /move_box \
-  inspector_interfaces/action/MoveBox "{colour: green, sources: [offloading_bay], destination: shelf_A2}"
-```
-Stations are `shelf_A1` to `shelf_B4`, `loading_bay` and `offloading_bay`, and boxes are red, yellow, green or purple. Listed `sources` are looked at in the order given, and an empty list searches every shelf
-
 ### Inject camera blur
 ```bash
 ros2 param set /blur_injector sigma_px 4.0
@@ -203,15 +172,13 @@ python3 eval/detection_rate.py
 python3 eval/perception_latency.py --runs 10 --prefix blur0_
 python3 eval/capture_frames.py
 python3 eval/focus_vs_blur.py
-python3 eval/run_deliveries.py --run-id deliveries_01 --trials 30
-python3 eval/delivery_success.py
 python3 eval/update_readme.py
 ```
-The laps and sweeps need the simulation, Nav2 and the inspection nodes running. `capture_frames.py` moves the robot itself, so stop everything and start only `warehouse.launch.py` for it. The deliveries need the robot started with its arm, as in [Move boxes with the arm](#move-boxes-with-the-arm)
+The laps and sweeps need the simulation, Nav2 and the inspection nodes running. `capture_frames.py` moves the robot itself, so stop everything and start only `warehouse.launch.py` for it
 
 ## Results
 
-All numbers below come from simulation runs of the scripts in `eval/`, then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from. The patrol, detection and latency tables were measured without the arm and before the warehouse had its two bays
+All numbers below come from simulation runs of the scripts in `eval/`, then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from
 
 <details>
   <summary>Navigation over 10 laps</summary>
@@ -302,27 +269,6 @@ _From `eval/perception_latency.py` at commit `e84fc58`_
 
 </details>
 
-<details>
-  <summary>Box deliveries with the arm</summary>
-
-This data from `eval/run_deliveries.py` and `eval/delivery_success.py` shows how reliably the robot moves boxes. A delivery only succeeds if the robot reports the right outcome and Gazebo shows the box standing in a slot at the right place. Every trial shuffles all six boxes with a fixed seed, each up to 1 cm off its slot along each axis and turned by up to 10 degrees. Each row is one kind of request. In "Bay full, take the box back" the loading bay has no free slot, so the box has to go back to its shelf
-
-The simulated depth camera has no noise and the lidar sees past the arm's column, so expect a real robot to do worse
-
-<!-- results:deliveries:start -->
-| Scenario | Trials | Success rate (%) | Picked at first grasp (%) | Mean time (s) | Mean distance from slot (cm) | Worst distance from slot (cm) | Other boxes knocked |
-|---|---|---|---|---|---|---|---|
-| Get from a named shelf | 12 | 100.0 | 100.0 | 121.3 | 0.7 | 1.5 | 0 |
-| Stock a shelf | 12 | 100.0 | 100.0 | 114.2 | 1.1 | 2.3 | 0 |
-| Search every shelf | 3 | 100.0 | 100.0 | 244.3 | 1.4 | 1.6 | 0 |
-| Bay full, take the box back | 3 | 100.0 | 100.0 | 151.7 | 1.2 | 1.5 | 0 |
-| **All** | 30 | 100.0 | 100.0 | 133.8 | 1.0 | 2.3 | 0 |
-
-_From `eval/delivery_success.py` at commit `ea04951`_
-<!-- results:deliveries:end -->
-
-</details>
-
 <!-- M5
 <details>
   <summary>Localisation error vs ground truth</summary>
@@ -371,7 +317,6 @@ This data is from `eval/assistant_eval.py` and shows that the assistant's answer
 - [x] Warehouse, SLAM map, localisation and teleoperation
 - [x] Autonomous patrol with a unit tested mission state machine
 - [x] Shelf perception: camera, ArUco detection and pose, focus check and blur fault injection
-- [x] Robot arm that gets boxes from shelves and stocks them, with depth detection, MoveIt 2 and retries
 - [ ] AI policy: Imitation & reinforcement learning benchmarked against Nav2
 - [ ] Inspection reporting: discrepancies published live as the robot patrols
 - [ ] FastAPI/PostgreSQL backend API and live React dashboard
@@ -388,7 +333,6 @@ David Onafuwa: [LinkedIn](https://www.linkedin.com/in/david-onafuwa) · [Donafuw
 ## Acknowledgments
 - [TurtleBot3](https://github.com/ROBOTIS-GIT/turtlebot3) robot model
 - [Nav2 minimal TurtleBot3 simulation](https://github.com/ros-navigation/nav2_minimal_turtlebot_simulation) robot model, changed here to add the inspection camera ([Apache-2.0](LICENSES/Apache-2.0.txt))
-- [OpenMANIPULATOR-X](https://github.com/ROBOTIS-GIT/open_manipulator) arm model and [MoveIt 2](https://moveit.ai/) motion planning
 - [Nav2](https://github.com/ros-navigation/navigation2/blob/jazzy/nav2_bringup/params/nav2_params.yaml) default bringup parameters
 - [Steve Macenski's](https://github.com/SteveMacenski/slam_toolbox/blob/jazzy/config/mapper_params_online_async.yaml) slam_toolbox config
 - Badges from [shields.io](https://shields.io/)
@@ -420,8 +364,6 @@ Part F
 [gazebo-url]: https://gazebosim.org/
 [nav2-badge]: https://img.shields.io/badge/Nav2-2E3440?style=for-the-badge
 [nav2-url]: https://docs.nav2.org/
-[moveit-badge]: https://img.shields.io/badge/MoveIt_2-1F4E79?style=for-the-badge
-[moveit-url]: https://moveit.ai/
 [cpp-badge]: https://img.shields.io/badge/C%2B%2B17-00599C?style=for-the-badge&logo=cplusplus&logoColor=white
 [cpp-url]: https://isocpp.org/
 [py-badge]: https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white

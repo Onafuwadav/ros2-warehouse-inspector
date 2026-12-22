@@ -1,9 +1,0 @@
-# Look for coloured boxes with the wrist camera, using a frame taken after the call
----
-# false if no usable frame arrived in time, then boxes says nothing about the shelf
-bool success
-string message
-
-# Frame the box positions are in, and when the image was taken
-std_msgs/Header header
-BoxDetection[] boxes

@@ -73,11 +73,3 @@ markers:
     shelf: shelf_B4
     side: wall
     pose: {x: 3.600, y: -1.501, z: 0.220, yaw: -1.5708}
-  - id: 16
-    shelf: loading_bay
-    side: bay
-    pose: {x: -6.399, y: 1.900, z: 0.220, yaw: 0.0000}
-  - id: 17
-    shelf: offloading_bay
-    side: bay
-    pose: {x: -6.399, y: -1.900, z: 0.220, yaw: 0.0000}

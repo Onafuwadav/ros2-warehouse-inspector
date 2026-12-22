@@ -15,8 +15,6 @@ CONFIG_DIR = REPO_ROOT / 'ros2_ws' / 'src' / 'inspector_bringup' / 'config'
 MARKERS = CONFIG_DIR / 'warehouse_markers.yaml'
 WAYPOINTS = CONFIG_DIR / 'inspection_waypoints.yaml'
 CAMERA = CONFIG_DIR / 'inspection_camera.yaml'
-STOCK = CONFIG_DIR / 'stock.yaml'
-BOX_SLOTS = CONFIG_DIR / 'box_slots.yaml'
 
 
 # return current commit so result can be traced back, with -dirty if any code differs from it
@@ -67,19 +65,7 @@ def load_waypoints(path: pathlib.Path = WAYPOINTS) -> list:
         return yaml.safe_load(f)['waypoints']
 
 
-# boxes in the simulation: size_m, colours and where each box starts
-def load_stock(path: pathlib.Path = STOCK) -> dict:
-    with open(path) as f:
-        return yaml.safe_load(f)
-
-
-# station -> box centres [x, y, z] of its slots in the world frame (m)
-def load_slots(path: pathlib.Path = BOX_SLOTS) -> dict:
-    with open(path) as f:
-        return yaml.safe_load(f)
-
-
-# reads a CSV from a run folder as list of dicts
+# reads record_run.py's CSV as list of dicts
 def read_csv(path: pathlib.Path) -> list:
     with open(path, newline='') as f:
         return list(csv.DictReader(f))
@@ -104,11 +90,11 @@ def write_result(name: str, meta: dict, metrics: dict, rows: list | None = None)
     return out
 
 
-# run folders in name order whose <table>.csv has rows, empty ones reported
+# run folders in name order whose table (a record_run.py CSV name) has rows, empty ones reported
 def runs_with(table: str, prefix: str = '', runs_dir: pathlib.Path = RUNS_DIR) -> list:
     runs = []
     for run in sorted(runs_dir.glob(f'{prefix}*')):
-        # Left by run_laps.sh and run_deliveries.py when a run did not finish
+        # Left by run_laps.sh when a lap did not finish
         if run.name.startswith('unfinished_'):
             continue
         path = run / f'{table}.csv'

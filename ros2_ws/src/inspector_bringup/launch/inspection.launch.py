@@ -9,7 +9,6 @@
 #     inspector_interfaces/action/InspectShelves "{shelves: [], laps: 1}"
 
 import os
-from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -22,11 +21,16 @@ import yaml
 PROCESSED_IMAGE = '/inspection_camera/image_processed'
 
 
+def load_yaml(path):
+    with open(path) as f:
+        return yaml.safe_load(f)
+
+
 def generate_launch_description():
     config_dir = os.path.join(get_package_share_directory('inspector_bringup'), 'config')
     markers_file = os.path.join(config_dir, 'warehouse_markers.yaml')
-    markers = yaml.safe_load(Path(markers_file).read_text())
-    camera = yaml.safe_load(Path(config_dir, 'inspection_camera.yaml').read_text())
+    markers = load_yaml(markers_file)
+    camera = load_yaml(os.path.join(config_dir, 'inspection_camera.yaml'))
     sim_time = {'use_sim_time': True}
 
     args = [
