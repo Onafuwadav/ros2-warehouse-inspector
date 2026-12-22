@@ -270,7 +270,12 @@ bool MoveItArm::moveStraight(const GripperPose & pose, bool even_canceled)
 
 bool MoveItArm::openGripper()
 {
-  return moveGripper(config_.open_position_m);
+  if (!moveGripper(config_.open_position_m)) {
+    return false;
+  }
+  // Fingers that jam also end the movement as a success
+  const auto fingers = fingerPosition();
+  return fingers && *fingers > config_.open_position_m - config_.open_tolerance_m;
 }
 
 bool MoveItArm::closeGripper()

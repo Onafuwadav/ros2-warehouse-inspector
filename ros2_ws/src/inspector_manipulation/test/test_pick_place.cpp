@@ -63,6 +63,7 @@ public:
   int slip_at_move = 0;
   int cancel_at_move = 0;
   int cancel_after_move = 0;
+  int gripper_dies_at_move = 0;
   int refuse_scene = 0;
   int throw_at_move = 0;
   // Openings of the gripper still to fail
@@ -147,6 +148,7 @@ private:
     moves.push_back(pose);
     const int count = static_cast<int>(moves.size());
     if (count == throw_at_move) {throw std::runtime_error("lost the controller");}
+    if (count == gripper_dies_at_move) {gripper_works = false;}
     if (count == slip_at_move) {held.reset();}
     if (count == cancel_at_move) {
       canceled_ = true;
@@ -408,6 +410,36 @@ TEST(Fold, FoldsFromAnywhere)
   EXPECT_FALSE(robot.fold());
 }
 
+TEST(Fold, RemembersTheWayOutUntilTheArmMovesAgain)
+{
+  FakeArm arm;
+  arm.shelf = {red(), green()};
+  // Stops on the way to the box, and answers again only after the pick and the first fold
+  arm.dead_from_move = 3;
+  PickPlace robot(config(), kinematics(), arm);
+  EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::NOT_FOLDED);
+  EXPECT_FALSE(robot.fold());
+  const GripperPose out{0.29, 0.0, kGraspZ, 0.0};
+  // Nothing else is tried as long as the gripper is between boxes the planner does not know
+  expectAt(arm.moves.back(), out);
+  arm.dead_from_move = 0;
+  arm.moves.clear();
+  EXPECT_TRUE(robot.fold());
+  ASSERT_EQ(arm.moves.size(), 2U);
+  expectAt(arm.moves[0], out);
+  expectAt(arm.moves[1], config().tuck);
+}
+
+TEST(Fold, TellsThePlannerAboutABoxFromAnEarlierRun)
+{
+  FakeArm arm;
+  arm.open = false;
+  arm.held = red();
+  PickPlace robot(config(), kinematics(), arm);
+  EXPECT_TRUE(robot.fold());
+  EXPECT_TRUE(arm.carrying);
+}
+
 TEST(Fold, BacksOutFirstAfterAPickThatBrokeOff)
 {
   FakeArm arm;
@@ -654,6 +686,15 @@ TEST_F(Place, KeepsTheBoxInAGripperThatDoesNotOpen)
   expectAt(arm.moves[3], {0.35, 0.0, 0.499, 0.0});
   expectAt(arm.moves[4], config().tuck);
   EXPECT_EQ(robot.place(kQuiet).outcome, PlaceOutcome::PLACED);
+}
+
+TEST_F(Place, CancelIsHonestAboutAGripperThatDoesNotAnswer)
+{
+  arm.cancel_after_move = 2;
+  arm.gripper_dies_at_move = 2;
+  const auto report = robot.place(kQuiet);
+  EXPECT_EQ(report.outcome, PlaceOutcome::CANCELED);
+  EXPECT_NE(report.message.find("may still"), std::string::npos);
 }
 
 TEST_F(Place, CancelSaysWhatBecameOfTheBox)

@@ -36,6 +36,7 @@ public:
   virtual bool moveTo(const GripperPose & pose, bool even_canceled) = 0;
   // Along a straight line without looking for obstacles, for the last few centimetres to a box
   virtual bool moveStraight(const GripperPose & pose, bool even_canceled) = 0;
+  // Returns false if the fingers did not get all the way, for example because they jam
   virtual bool openGripper() = 0;
   // Closes until the fingers meet or a box stops them
   virtual bool closeGripper() = 0;
@@ -129,7 +130,8 @@ public:
   // Throws std::invalid_argument if there are no attempts or slots, or a set pose is out of reach
   PickPlace(PickPlaceConfig config, const ArmKinematics & kinematics, Arm & arm);
 
-  // Folds the arm for driving, from wherever it is; false if it did not get there
+  // Folds the arm for driving from wherever an earlier pick or place left it
+  // Returns false if it did not get there
   bool fold();
   // Both start with the arm folded, and leave it so unless the outcome is NOT_FOLDED
   PickReport pick(const std::string & colour, const Progress & progress);
@@ -142,13 +144,15 @@ private:
   // Moves that a cancel ends, and that do not start after one
   bool moveTo(const GripperPose & pose);
   bool moveStraight(const GripperPose & pose);
+  // False if the gripper did not open, and may still hold a box
   bool open();
   // Whether something is between the closed fingers, empty if the gripper does not answer
   std::optional<bool> holding();
   // Folds the arm even after a cancel, since the robot must not drive with it stretched out
   bool tuck();
   // Moves the gripper straight out from between the boxes if it is there, even after a cancel
-  void backOut();
+  // Returns false if it is still there
+  bool backOut();
 
   GripperPose graspPose(double x, double y) const;
   // Gripper pose to let go of a box in the slot at that sideways offset
@@ -168,8 +172,8 @@ private:
   // Open fingers are also apart, so their position alone does not say whether they hold a box
   // Starts as true, because an earlier run may have left a box in the gripper
   bool closed_ = true;
-  // Way straight out from between the boxes, set while the gripper is among them
-  // Outlives a pick or place that ended in an exception, so that the next one starts with it
+  // Way straight out from between the boxes, kept until the gripper has got out
+  // Whatever moves the arm next, maybe in another pick or place, starts with it
   std::optional<GripperPose> way_out_;
 };
 

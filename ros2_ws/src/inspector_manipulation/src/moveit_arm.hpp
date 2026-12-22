@@ -33,6 +33,8 @@ struct MoveItArmConfig
   std::string base_frame = "base_footprint";
   double open_position_m = 0.019;
   double closed_position_m = -0.01;
+  // Fingers this much short of open_position_m still count as open
+  double open_tolerance_m = 0.003;
   // How much further than where a box stopped the fingers to hold them
   double squeeze_m = 0.001;
   // Share of the joint speed and acceleration limits to use
@@ -67,7 +69,7 @@ class MoveItArm : public Arm
 {
 public:
   // Waits for move_group as long as it takes, while node has to be spinning elsewhere
-  // Throws std::runtime_error if the robot model lacks a joint, or box_size_m a value
+  // Throws std::runtime_error if the robot model is missing or lacks a joint, or box_size_m a value
   MoveItArm(const rclcpp::Node::SharedPtr & node, MoveItArmConfig config);
 
   const ArmKinematics & kinematics() const {return *kinematics_;}

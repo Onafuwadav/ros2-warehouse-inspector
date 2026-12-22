@@ -88,6 +88,7 @@ class Robot:
         # How each closing of the open gripper ends, True = on a box
         self.grasps = []
         self.detector_works = True
+        self.jammed = False
         self.stuck = False
         self.moving = False
         # Movements that a cancel ended
@@ -157,7 +158,7 @@ class Robot:
             caught = self.grasps.pop(0)
             self.finger_m = ON_BOX_M if caught else SHUT_M
             self.boxes = [GREEN] if caught else [RED, GREEN]
-        elif goal_m > ON_BOX_M:
+        elif goal_m > ON_BOX_M and not self.jammed:
             self.finger_m = goal_m
             self.boxes = [RED, GREEN]
         # The joint states have to show it before the goal ends, like behind a real gripper
@@ -267,6 +268,18 @@ def test_a_missed_grasp_is_tried_again(robot):
     robot.grasps = [False, True]
     reply = robot.run(robot.pick, PickBox.Goal(colour='red'))
     assert (reply.result.outcome, reply.result.attempts) == (PickBox.Result.PICKED, 2)
+    assert robot.run(robot.place, PlaceBox.Goal()).result.outcome == PlaceBox.Result.PLACED
+
+
+def test_a_gripper_that_jams_keeps_the_box(robot):
+    robot.grasps = [True]
+    assert robot.run(robot.pick, PickBox.Goal(colour='red')).result.outcome == (
+        PickBox.Result.PICKED)
+    robot.jammed = True
+    reply = robot.run(robot.place, PlaceBox.Goal())
+    assert reply.result.outcome == PlaceBox.Result.ARM_FAILED
+    assert 'did not open' in reply.result.message
+    robot.jammed = False
     assert robot.run(robot.place, PlaceBox.Goal()).result.outcome == PlaceBox.Result.PLACED
 
 
