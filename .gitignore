@@ -6,7 +6,7 @@ build/
 install/
 log/
 
-# Raw logs 
+# Raw logs
 eval/runs/
 
 # Machine specific
@@ -15,6 +15,7 @@ eval/runs/
 
 # Python
 __pycache__/
+.pytest_cache/
 
 # Secrets
 .env
