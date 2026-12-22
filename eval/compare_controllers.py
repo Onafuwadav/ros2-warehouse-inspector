@@ -58,13 +58,10 @@ def read_lap(lap: pathlib.Path, controller: str) -> Lap:
     stops = len(load_waypoints())
     if is_finished(lap) and len(results) != stops:
         raise SystemExit(f'{lap.name} has {len(results)} of {stops} waypoints')
-    drivers = {row['controller'] for row in read_csv(lap / 'controller.csv')}
-    # Every trained network drives through policy_node
-    expected = 'nav2' if controller.startswith('nav2') else 'policy'
     # A lap that failed before its first waypoint does not say who drove
-    if drivers - {expected}:
-        raise SystemExit(f"{lap.name} was driven by {' and '.join(sorted(drivers))}, "
-                         f'not by {expected}')
+    drivers = {row['controller'] for row in read_csv(lap / 'controller.csv')}
+    if not all(controller.startswith(driver) for driver in drivers):
+        raise SystemExit(f"{lap.name} was driven by {' and '.join(sorted(drivers))}")
     room, odometry = (read_csv(lap / f'{table}.csv') for table in ('room', 'wheel_odom'))
     if not (room and odometry):
         raise SystemExit(f"{lap.name} has no {'odometry' if room else 'laser scans'}")
@@ -129,8 +126,8 @@ def summarise(controller: str, finished: list, unfinished: list, rows: list) -> 
 def main():
     parser = argparse.ArgumentParser(description='Compare controllers over the same laps')
     parser.add_argument('controllers', nargs='+',
-                        help='prefixes of the laps without the last _, those that start with nav2 '
-                             'are driven by Nav2 and all others by a network')
+                        help='prefixes of the laps without the last _, which start with nav2 or '
+                             'with the file name of the network that drove')
     parser.add_argument('--runs', type=int, default=10)
     parser.add_argument('--runs-dir', type=pathlib.Path, default=RUNS_DIR)
     args = parser.parse_args()

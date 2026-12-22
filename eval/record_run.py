@@ -29,6 +29,7 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
+from rclpy.parameter_client import AsyncParameterClient
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import LaserScan
@@ -89,6 +90,9 @@ class Recorder(Node):
         self.create_subscription(Odometry, '/odometry/filtered',
                                  lambda m: self._on_odom('ekf_odom', m), 50)
         self.create_subscription(Odometry, '/odom', lambda m: self._on_odom('wheel_odom', m), 50)
+        self._network = 'unknown network'
+        self._policy = AsyncParameterClient(self, 'policy_node')
+        self._ask = self.create_timer(0.5, self._ask_for_network)
         self.get_logger().info(f'Recording to {rel(out_dir)}')
 
     def _row(self, name, row):
@@ -117,7 +121,16 @@ class Recorder(Node):
     def _controller(self) -> str:
         listeners = self.get_subscriptions_info_by_topic('/cmd_vel_policy')
         names = {listener.node_name for listener in listeners}
-        return 'policy' if 'collision_monitor' in names else 'nav2'
+        return self._network if 'collision_monitor' in names else 'nav2'
+
+    # Asks until policy_node is there, and never gets an answer when Nav2 drives itself
+    def _ask_for_network(self):
+        if self._policy.services_are_ready():
+            self._ask.cancel()
+            self._policy.get_parameters(['model'], self._on_network)
+
+    def _on_network(self, reply):
+        self._network = pathlib.Path(reply.result().values[0].string_value).stem
 
     def _on_scan(self, m):
         self._row('room', [stamp_s(m.header),

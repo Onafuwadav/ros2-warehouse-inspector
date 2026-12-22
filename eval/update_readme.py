@@ -77,7 +77,8 @@ LEARNING_COLS = [
 ]
 
 # How the README names the controllers of eval/compare_controllers.py
-CONTROLLER_NAMES = {'nav2': 'Nav2', 'imitation': 'Imitation'}
+CONTROLLER_NAMES = {
+    'nav2': 'Nav2', 'imitation': 'Imitation', 'reinforcement': 'Reinforcement learning'}
 
 # How the README names the scenarios of eval/run_deliveries.py
 SCENARIO_NAMES = {
