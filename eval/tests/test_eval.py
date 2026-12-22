@@ -4,14 +4,19 @@
 #   python3 -m pytest eval/tests
 
 import csv
+import json
+import math
 import os
 import subprocess
+import sys
 
 import capture_frames
 import common
 import cv2
+import delivery_success
 import detection_rate
 import focus_vs_blur
+from inspector_interfaces.action import MoveBox
 from inspector_interfaces.msg import (
     FocusScore, InspectionResult, MarkerDetection, MarkerDetectionArray)
 import nav_success
@@ -20,6 +25,7 @@ import perception_latency
 import pytest
 import rclpy
 import record_run
+import run_deliveries
 import update_readme
 
 
@@ -288,6 +294,291 @@ def test_results_scripts_read_what_the_recorder_writes(tmp_path):
     assert [stage['mean_ms'] for stage in stages] == [5.0, 1.0, 2.0]
 
 
+# Ten trials of every seed, with the config files the simulation uses
+@pytest.fixture(params=[1, 2, 3])
+def plans(request):
+    stock, slots = common.load_stock(), common.load_slots()
+    return [run_deliveries.plan_trial(n, request.param, stock, slots) for n in range(1, 11)]
+
+
+# box name -> station it stands at in this plan
+def stations_of(plan):
+    slots = common.load_slots()
+    return {name: run_deliveries.standing_at((x, y, z, 0.0), slots)[0]
+            for name, (x, y, z, _) in plan['layout'].items()}
+
+
+def test_planned_deliveries_can_be_done(plans):
+    for plan in plans:
+        stations = stations_of(plan)
+        assert len(stations) == len(common.load_stock()['boxes'])
+        assert stations[plan['box']] == plan['source'] != plan['destination']
+        same_colour = [s for name, s in stations.items() if name.endswith(plan['colour'])]
+        assert same_colour.count(plan['source']) == 1
+        if plan['scenario'] == 'search':
+            assert (plan['sources'], len(same_colour)) == ([], 1)
+        taken = list(stations.values()).count(plan['destination'])
+        assert (taken == 3) if plan['scenario'] == 'full' else (taken < 3)
+
+
+def test_no_two_boxes_are_planned_into_one_slot(plans):
+    for plan in plans:
+        spots = [place[:2] for place in plan['layout'].values()]
+        gaps = [math.dist(a, b) for i, a in enumerate(spots) for b in spots[:i]]
+        # Slots are 0.12 m apart and each box may be 0.01 m off along both axes
+        assert min(gaps) > 0.09
+
+
+def test_plans_repeat_for_a_seed_and_differ_between_seeds():
+    stock, slots = common.load_stock(), common.load_slots()
+    plan = run_deliveries.plan_trial(11, 1, stock, slots)
+    assert plan == run_deliveries.plan_trial(11, 1, stock, slots)
+    assert plan['layout'] != run_deliveries.plan_trial(1, 11, stock, slots)['layout']
+
+
+SLOTS = {'shelf_A1': [[0.0, 1.0, 0.4], [0.1, 1.0, 0.4]], 'loading_bay': [[5.0, 0.0, 0.4]]}
+
+
+@pytest.mark.parametrize('pose, station', [
+    ((0.13, 0.96, 0.41, 0.1), 'shelf_A1'),
+    # Too far from any slot, on the floor, and lying down
+    ((0.17, 1.0, 0.4, 0.0), ''), ((0.0, 1.0, 0.03, 0.0), ''), ((0.0, 1.0, 0.4, 1.5), '')])
+def test_a_box_only_counts_when_it_stands_in_a_slot(pose, station):
+    found, error = run_deliveries.standing_at(pose, SLOTS)
+    assert found == station
+    assert error == (pytest.approx(0.05) if station else None)
+
+
+# What the robot says, where the box is, and whether that is a success
+@pytest.mark.parametrize('expected, outcome, x, succeeded', [
+    ('DELIVERED', 'DELIVERED', 5.0, 1), ('DELIVERED', 'DELIVERED', 0.0, 0),
+    ('DELIVERED', 'PLACE_FAILED', 5.0, 0), ('RETURNED', 'RETURNED', 0.0, 1),
+    ('RETURNED', 'DELIVERED', 5.0, 0)])
+def test_success_needs_the_right_report_and_the_box_in_place(expected, outcome, x, succeeded):
+    plan = {'box': 'box_0_red', 'expected': expected, 'source': 'shelf_A1',
+            'destination': 'loading_bay',
+            'layout': {'box_0_red': (0.0, 1.0, 0.4, 0.0), 'box_1_green': (0.1, 1.0, 0.4, 0.0),
+                       'box_2_red': (9.0, 9.0, 0.4, 0.0), 'box_3_red': (9.0, 8.0, 0.4, 0.0)}}
+    poses = {'box_0_red': (x, 1.0 if x == 0 else 0.0, 0.4, 0.0),
+             # Still in place, pushed 2 cm, and tipped over
+             'box_1_green': (0.105, 1.0, 0.4, 0.0), 'box_2_red': (9.02, 9.0, 0.4, 0.0),
+             'box_3_red': (9.0, 8.0, 0.4, 1.5)}
+    verdict = run_deliveries.judge(plan, outcome, poses, SLOTS)
+    assert (verdict['succeeded'], verdict['knocked']) == (succeeded, 2)
+
+
+def test_box_poses_are_read_from_gazebo_with_zeros_left_out():
+    half = math.sqrt(0.5)
+    message = json.dumps({'pose': [
+        {'name': 'turtlebot3_waffle', 'position': {'x': 1}, 'orientation': {'w': 1}},
+        {'name': 'box_0_red', 'position': {'x': 2.0, 'z': 0.4}, 'orientation': {'w': 1}},
+        {'name': 'box_1_green', 'position': {'y': 3.0}, 'orientation': {'x': half, 'w': half}}]})
+    poses = run_deliveries.parse_poses(message)
+    assert poses['box_0_red'] == (2.0, 0, 0.4, 0.0)
+    assert poses['box_1_green'] == pytest.approx((0, 3.0, 0, math.pi / 2))
+    assert len(poses) == 2
+
+
+def test_no_answer_from_gazebo_is_an_error(monkeypatch):
+    monkeypatch.setattr(run_deliveries, 'gz', lambda *_: '\n')
+    with pytest.raises(RuntimeError):
+        run_deliveries.box_poses()
+
+
+# Robot and simulation in one: moves each box where it was asked to, until trial number breaks
+class FakeWarehouse:
+
+    def __init__(self, breaks_at: int = 0):
+        self.breaks_at = breaks_at
+        self.asked = 0
+        self.poses = {}
+
+    def set_layout(self, layout):
+        self.poses = {name: (x, y, z, 0.0) for name, (x, y, z, _) in layout.items()}
+
+    def deliver(self, plan):
+        self.asked += 1
+        if self.asked == self.breaks_at:
+            raise RuntimeError('the order was not accepted')
+        if plan['expected'] == 'DELIVERED':
+            slot = next(slot for slot in common.load_slots()[plan['destination']] if all(
+                math.dist(pose[:3], slot) > 0.05 for pose in self.poses.values()))
+            self.poses[plan['box']] = (*slot, 0.0)
+        return MoveBox.Result(outcome=getattr(MoveBox.Result, plan['expected']), pick_attempts=1,
+                              source=plan['source'], duration_s=60.0)
+
+
+# Runs run_deliveries.py's main against the fake, with its runs in tmp_path
+@pytest.fixture
+def run_main(monkeypatch, tmp_path):
+    def run(warehouse, *args):
+        monkeypatch.setattr(run_deliveries, 'RUNS_DIR', tmp_path)
+        monkeypatch.setattr(run_deliveries, 'Operator', lambda: warehouse)
+        monkeypatch.setattr(run_deliveries, 'set_layout', warehouse.set_layout)
+        monkeypatch.setattr(run_deliveries, 'box_poses', lambda: warehouse.poses)
+        monkeypatch.setattr(sys, 'argv', ['run_deliveries.py', '--run-id', 'run', *args])
+        run_deliveries.main()
+    return run
+
+
+def test_a_finished_run_has_a_row_per_trial(run_main, tmp_path):
+    run_main(FakeWarehouse())
+    rows = common.read_csv(tmp_path / 'run' / 'deliveries.csv')
+    assert [r['scenario'] for r in rows] == run_deliveries.SCENARIOS
+    assert {(r['succeeded'], r['knocked'], r['picked']) for r in rows} == {('1', '0', '1')}
+    # A second run must not replace the first
+    with pytest.raises(SystemExit):
+        run_main(FakeWarehouse())
+    assert common.read_csv(tmp_path / 'run' / 'deliveries.csv') == rows
+
+
+def test_a_run_that_breaks_off_is_kept_apart(run_main, tmp_path):
+    with pytest.raises(SystemExit, match='not accepted'):
+        run_main(FakeWarehouse(breaks_at=3))
+    rows = common.read_csv(tmp_path / 'unfinished_run' / 'deliveries.csv')
+    assert [r['outcome'] for r in rows] == ['DELIVERED', 'DELIVERED', 'NO_RESULT']
+    assert common.runs_with('deliveries', runs_dir=tmp_path) == []
+
+
+def test_a_stopped_run_is_kept_apart(run_main, tmp_path):
+    warehouse = FakeWarehouse()
+
+    def stop(_):
+        raise KeyboardInterrupt
+
+    warehouse.deliver = stop
+    with pytest.raises(SystemExit, match='stopped'):
+        run_main(warehouse)
+    assert (tmp_path / 'unfinished_run').exists()
+
+
+@pytest.mark.parametrize('name', ['', '.', '..', '../run', 'a/b', '/run', '.hidden', 'a b'])
+def test_run_names_cannot_lead_out_of_the_runs_folder(run_main, capsys, name):
+    with pytest.raises(SystemExit):
+        run_main(FakeWarehouse(), '--run-id', name)
+    assert 'invalid run_name value' in capsys.readouterr().err
+
+
+# move_box server as an action client sees it; script holds how each wait for it ends:
+# a value it answers, None for no answer in time, or an exception
+class FakeRobot:
+
+    accepted = True
+
+    def __init__(self, script: list):
+        self.script = script
+        self.cancels = 0
+        # Clock of its own, so that waiting for nothing takes no time
+        self.now_s = 0.0
+
+    def send_goal_async(self, _):
+        return rclpy.task.Future()
+
+    def get_result_async(self):
+        return rclpy.task.Future()
+
+    def cancel_goal_async(self):
+        self.cancels += 1
+
+    def wait(self, _, future, timeout_sec):
+        # Longer, and Ctrl+C goes unnoticed for that long
+        assert 0 < timeout_sec <= 1
+        end = self.script.pop(0)
+        if isinstance(end, BaseException):
+            raise end
+        if end is None:
+            self.now_s += 1e6
+        else:
+            future.set_result(self if end in ('accepts', 'refuses') else end)
+
+
+@pytest.fixture
+def order(monkeypatch):
+    def deliver(robot):
+        monkeypatch.setattr(run_deliveries.rclpy, 'create_node', lambda _: None)
+        monkeypatch.setattr(run_deliveries.rclpy, 'spin_until_future_complete', robot.wait)
+        monkeypatch.setattr(run_deliveries.time, 'monotonic', lambda: robot.now_s)
+        monkeypatch.setattr(run_deliveries, 'ActionClient', lambda *_: robot)
+        robot.wait_for_server = lambda _: True
+        return run_deliveries.Operator().deliver(
+            {'colour': 'red', 'sources': [], 'destination': 'loading_bay'})
+    return deliver
+
+
+DELIVERED = MoveBox.Impl.GetResultService.Response(result=MoveBox.Result(message='done'))
+
+
+@pytest.mark.parametrize('script, cancels', [
+    (['accepts', DELIVERED], 0),
+    # Too slow, or accepted when nobody expected it any more
+    (['accepts', None, DELIVERED], 1), ([None, 'accepts', DELIVERED], 1)])
+def test_an_order_that_takes_too_long_is_cancelled(order, script, cancels):
+    robot = FakeRobot(script)
+    assert order(robot).message == 'done'
+    assert robot.cancels == cancels
+    assert robot.script == []
+
+
+@pytest.mark.parametrize('script, cancels', [
+    ([None, None], 0), (['accepts', None, None], 1)])
+def test_a_robot_that_stops_answering_is_an_error(order, script, cancels):
+    robot = FakeRobot(script)
+    with pytest.raises(RuntimeError):
+        order(robot)
+    assert robot.cancels == cancels
+
+
+@pytest.mark.parametrize('script, warns', [
+    (['accepts', KeyboardInterrupt(), DELIVERED], False),
+    # Before the robot has accepted the order
+    ([KeyboardInterrupt(), 'accepts', DELIVERED], False),
+    (['accepts', KeyboardInterrupt(), None], True)])
+def test_ctrl_c_cancels_the_delivery_and_waits_for_its_end(order, capsys, script, warns):
+    robot = FakeRobot(script)
+    with pytest.raises(KeyboardInterrupt):
+        order(robot)
+    assert robot.cancels == 1
+    assert robot.script == []
+    assert ('may still be moving' in capsys.readouterr().out) == warns
+
+
+def test_ctrl_c_before_the_order_is_refused_leaves_nothing_to_cancel(order, capsys):
+    robot = FakeRobot([KeyboardInterrupt(), 'refuses'])
+    robot.accepted = False
+    with pytest.raises(KeyboardInterrupt):
+        order(robot)
+    assert robot.cancels == 0
+    assert 'may still be moving' not in capsys.readouterr().out
+
+
+# Rows like run_deliveries.py writes: two gets with one box lost, and a stock that never docked
+def delivery_metrics():
+    def row(scenario, succeeded, error, picked, attempts, duration, knocked='0'):
+        return dict.fromkeys(run_deliveries.FIELDS, '') | {
+            'scenario': scenario, 'succeeded': succeeded, 'slot_error_m': error,
+            'picked': picked, 'pick_attempts': attempts, 'duration_s': duration,
+            'knocked': knocked}
+
+    return delivery_success.compute([
+        row('get', '1', '0.02', '1', '1', '90.0'), row('get', '1', '0.01', '1', '2', '110.0', '1'),
+        # One grasp that ended without the box
+        row('get', '0', '', '0', '1', '70.0'), row('stock', '0', '', '0', '0', '30.0')])
+
+
+def test_delivery_summary_counts_failures_but_times_only_successes():
+    get, stock = delivery_metrics()['scenarios']
+    assert (get['trials'], get['succeeded'], get['success_rate']) == (3, 2, 66.7)
+    assert (get['first_grasp_pct'], get['mean_duration_s']) == (33.3, 100.0)
+    assert (get['mean_slot_error_cm'], get['worst_slot_error_cm'], get['knocked']) == (1.5, 2.0, 1)
+    assert (stock['success_rate'], stock['first_grasp_pct'], stock['mean_duration_s']) == (
+        0.0, None, None)
+    assert delivery_metrics()['total']['success_rate'] == 50.0
+
+
+def test_every_scenario_has_a_name_in_the_readme():
+    assert set(update_readme.SCENARIO_NAMES) == {*run_deliveries.SCENARIOS, 'total'}
+
+
 # Each summary goes through its own table, so a renamed key fails here and not when results are due
 def test_every_summary_fits_its_readme_table(tmp_path):
     text = update_readme.nav_body(nav_metrics())
@@ -306,3 +597,7 @@ def test_every_summary_fits_its_readme_table(tmp_path):
     text = update_readme.latency_body(latency_metrics(tmp_path))
     assert '| ArUco marker detection | 8 | 4.0 | 4.0 | 4.0 | 4.0 | 66.7 |' in text
     assert 'every 100 ms' in text
+
+    text = update_readme.delivery_body(delivery_metrics())
+    assert '| Get from a named shelf | 3 | 66.7 | 33.3 | 100.0 | 1.5 | 2.0 | 1 |' in text
+    assert '| **All** | 4 | 50.0 | 33.3 | 100.0 | 1.5 | 2.0 | 1 |' in text

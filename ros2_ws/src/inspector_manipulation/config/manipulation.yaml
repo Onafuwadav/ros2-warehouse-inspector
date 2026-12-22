@@ -1,0 +1,28 @@
+# Settings of pick_place_node
+# Cabinet, box and colour values come from inspector_bringup's config through manipulation.launch.py
+
+pick_place_node:
+  ros__parameters:
+    # Gripper poses relative to base_footprint: x, y, z (m), pitch (rad, positive looks down)
+    # From the look pose the wrist camera sees the whole width the arm can reach
+    look_pose: [0.22, 0.0, 0.52, 0.6]
+    # Folded within Nav2's 0.22 m robot radius
+    tuck_pose: [0.20, 0.0, 0.50, 0.0]
+
+    max_attempts: 3
+    # Fingertips above the cabinet top, a little above the middle of a box
+    grasp_height_m: 0.045
+    approach_m: 0.08
+    # Lifting draws the box back as well, because the arm reaches less far higher up
+    lift_m: 0.05
+    lift_back_m: 0.02
+    release_gap_m: 0.004
+
+    # Finger positions (m): the 4 cm boxes stop them near -0.001, and at -0.010 they are shut
+    open_position_m: 0.019
+    closed_position_m: -0.010
+    empty_finger_position_m: -0.006
+
+    # Share of the limits in joint_limits.yaml
+    free_speed: 0.5
+    straight_speed: 0.15
