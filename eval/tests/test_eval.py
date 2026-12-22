@@ -461,7 +461,6 @@ def test_run_names_cannot_lead_out_of_the_runs_folder(run_main, capsys, name):
 
 # move_box server as an action client sees it; script holds how each wait for it ends:
 # a value it answers, None for no answer in time, or an exception
-# Brings its own clock, so that waiting for nothing takes no time
 class FakeRobot:
 
     accepted = True
@@ -469,6 +468,7 @@ class FakeRobot:
     def __init__(self, script: list):
         self.script = script
         self.cancels = 0
+        # Clock of its own, so that waiting for nothing takes no time
         self.now_s = 0.0
 
     def send_goal_async(self, _):
@@ -489,7 +489,7 @@ class FakeRobot:
         if end is None:
             self.now_s += 1e6
         else:
-            future.set_result(self if end == 'accepts' else end)
+            future.set_result(self if end in ('accepts', 'refuses') else end)
 
 
 @pytest.fixture
@@ -540,6 +540,15 @@ def test_ctrl_c_cancels_the_delivery_and_waits_for_its_end(order, capsys, script
     assert robot.cancels == 1
     assert robot.script == []
     assert ('may still be moving' in capsys.readouterr().out) == warns
+
+
+def test_ctrl_c_before_the_order_is_refused_leaves_nothing_to_cancel(order, capsys):
+    robot = FakeRobot([KeyboardInterrupt(), 'refuses'])
+    robot.accepted = False
+    with pytest.raises(KeyboardInterrupt):
+        order(robot)
+    assert robot.cancels == 0
+    assert 'may still be moving' not in capsys.readouterr().out
 
 
 # Rows like run_deliveries.py writes: two gets with one box lost, and a stock that never docked

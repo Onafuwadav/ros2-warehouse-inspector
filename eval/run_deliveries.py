@@ -206,7 +206,9 @@ class Operator:
             reply = handle and self.wait(handle.get_result_async(), DELIVERY_TIMEOUT_S)
         except KeyboardInterrupt:
             print('cancelling the delivery', flush=True)
-            if self.call_off(sent) is None:
+            ended = self.call_off(sent) is not None
+            refused = sent.done() and not sent.result().accepted
+            if not (ended or refused):
                 print('the robot did not confirm it, so it may still be moving', flush=True)
             raise
         reply = reply or self.call_off(sent)
