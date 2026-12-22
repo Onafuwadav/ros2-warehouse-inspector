@@ -310,6 +310,15 @@ This data from `eval/run_deliveries.py` and `eval/delivery_success.py` shows how
 The simulated depth camera has no noise and the lidar sees past the arm's column, so expect a real robot to do worse
 
 <!-- results:deliveries:start -->
+| Scenario | Trials | Success rate (%) | Picked at first grasp (%) | Mean time (s) | Mean distance from slot (cm) | Worst distance from slot (cm) | Other boxes knocked |
+|---|---|---|---|---|---|---|---|
+| Get from a named shelf | 12 | 100.0 | 100.0 | 121.3 | 0.7 | 1.5 | 0 |
+| Stock a shelf | 12 | 100.0 | 100.0 | 114.2 | 1.1 | 2.3 | 0 |
+| Search every shelf | 3 | 100.0 | 100.0 | 244.3 | 1.4 | 1.6 | 0 |
+| Bay full, take the box back | 3 | 100.0 | 100.0 | 151.7 | 1.2 | 1.5 | 0 |
+| **All** | 30 | 100.0 | 100.0 | 133.8 | 1.0 | 2.3 | 0 |
+
+_From `eval/delivery_success.py` at commit `ea04951`_
 <!-- results:deliveries:end -->
 
 </details>
