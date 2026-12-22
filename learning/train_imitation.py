@@ -225,17 +225,18 @@ def main():
     # The same drives twice would end up in the training and in the test
     if len(set(args.demos)) < len(args.demos):
         parser.error('each demo file can only be used once')
-    # Checked now, because the network would be lost if it could not be saved after the training
-    try:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        parser.error(f'cannot make the folder of --output: {e.strerror}')
-    if args.output.is_dir() or not os.access(args.output.parent, os.W_OK):
-        parser.error('--output must be a file in a folder that can be written to')
     files = [DEMOS_DIR / f'{run_id}.npz' for run_id in args.demos]
     missing = [file.stem for file in files if not file.exists()]
     if missing:
         parser.error(f"no demo file for {', '.join(missing)}")
+    # Checked now, because the network would be lost if it could not be saved after the training
+    try:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        usable = not args.output.is_dir() and os.access(args.output.parent, os.W_OK | os.X_OK)
+    except OSError as e:
+        parser.error(f'cannot save to --output: {e.strerror}')
+    if not usable:
+        parser.error('--output must be a file in a folder that can be written to')
 
     demos = load_demos(files)
     print(f"{len(demos['drive'])} samples, "
@@ -257,7 +258,8 @@ def main():
     try:
         export(network, args.output)
     except (RuntimeError, OSError) as e:
-        raise SystemExit(f"the network was not saved: {getattr(e, 'strerror', e)}") from None
+        reason = getattr(e, 'strerror', None) or e
+        raise SystemExit(f'the network was not saved: {reason}') from None
     print(f'wrote {args.output.name}')
 
 

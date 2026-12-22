@@ -175,16 +175,24 @@ def test_script_refuses_what_it_cannot_train_on(run_main, capsys, arguments, rea
     assert reason in capsys.readouterr().err
 
 
-def test_script_reports_a_model_that_cannot_be_saved(run_main, tmp_path, monkeypatch, capsys):
+def test_script_refuses_an_output_it_cannot_write(run_main, tmp_path, monkeypatch, capsys):
+    # A test cannot take away its own rights when it runs as root, so the last folder only says so
+    monkeypatch.setattr(ti.os, 'access', lambda path, mode: path != tmp_path / 'locked')
     for output, reason in ((tmp_path, 'must be a file'),
-                           (tmp_path / 'demo_01.npz' / 'model.onnx', 'cannot make the folder')):
+                           (tmp_path / 'demo_01.npz' / 'model.onnx', 'cannot save to --output'),
+                           (tmp_path / ('n' * 300), 'cannot save to --output'),
+                           (tmp_path / 'locked' / 'model.onnx', 'that can be written to')):
         with pytest.raises(SystemExit):
             run_main('demo_01', '--output', str(output))
         printed = capsys.readouterr().err
         assert reason in printed
         assert str(tmp_path) not in printed
+
+
+def test_script_reports_a_model_that_cannot_be_saved(run_main, tmp_path, monkeypatch):
     for error, reason in ((RuntimeError('OpenCV cannot read it'), 'OpenCV cannot read it'),
-                          (OSError(28, 'No space left', str(tmp_path)), 'No space left')):
+                          (OSError(28, 'No space left', str(tmp_path)), 'No space left'),
+                          (OSError('no reason known'), 'no reason known')):
         def refuse(network, path, error=error):
             raise error
         monkeypatch.setattr(ti, 'export', refuse)
