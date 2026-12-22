@@ -1,0 +1,7 @@
+# Joint speeds (rad/s) and accelerations (rad/s2) MoveIt may use
+# Well below the 4.8 rad/s of the arm model, so a box held only by friction stays in the gripper
+joint_limits:
+  joint1: {has_velocity_limits: true, max_velocity: 2.0, has_acceleration_limits: true, max_acceleration: 4.0}
+  joint2: {has_velocity_limits: true, max_velocity: 2.0, has_acceleration_limits: true, max_acceleration: 4.0}
+  joint3: {has_velocity_limits: true, max_velocity: 2.0, has_acceleration_limits: true, max_acceleration: 4.0}
+  joint4: {has_velocity_limits: true, max_velocity: 2.0, has_acceleration_limits: true, max_acceleration: 4.0}

@@ -1,8 +1,22 @@
 <?xml version="1.0"?>
-<!-- TurtleBot3 Waffle description for robot_state_publisher, with the inspection camera added -->
+<!-- TurtleBot3 Waffle description for robot_state_publisher, with the inspection camera and, for arm:=true, the arm added -->
 <robot name="turtlebot3_waffle" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="arm" default="false"/>
+
   <xacro:include filename="$(find nav2_minimal_tb3_sim)/urdf/turtlebot3_waffle.urdf"/>
   <xacro:include filename="$(find inspector_bringup)/urdf/camera_mount.urdf.xacro"/>
 
   <xacro:inspector_camera_mount parent="base_link"/>
+
+  <xacro:if value="$(arg arm)">
+    <xacro:include filename="$(find inspector_bringup)/urdf/arm.urdf.xacro"/>
+    <xacro:property name="arm_config" value="$(find inspector_bringup)/config/arm.yaml"/>
+    <xacro:property name="arm_mount" value="${xacro.load_yaml(arm_config)['mount']}"/>
+    <xacro:inspector_arm config="${arm_config}"/>
+    <joint name="arm_mount_joint" type="fixed">
+      <origin xyz="${arm_mount['x']} ${arm_mount['y']} ${arm_mount['z']}"/>
+      <parent link="base_link"/>
+      <child link="arm_mount_link"/>
+    </joint>
+  </xacro:if>
 </robot>

@@ -17,6 +17,16 @@
 namespace inspector_perception
 {
 
+namespace
+{
+
+// Four corners around less than this are a line (px^2)
+constexpr double kMinAreaPx2 = 1.0;
+// Corners found a pixel off fit within about 5 px, four points that are no square miss by far more
+constexpr double kMaxErrorPx = 10.0;
+
+}  // namespace
+
 CameraModel makeCameraModel(
   const std::array<double, 9> & k, const std::vector<double> & distortion,
   const std::string & distortion_model)
@@ -114,24 +124,37 @@ bool ArucoDetector::estimatePose(Detection & detection, const CameraModel & came
   const cv::Mat d(camera.distortion);
   const std::vector<cv::Point2f> image_points(detection.corners.begin(), detection.corners.end());
 
+  // The solver fits a pose to any four points, so corners on one line have to be sorted out here
+  if (!(cv::contourArea(image_points) >= kMinAreaPx2)) {
+    return false;
+  }
+
+  cv::Vec3d rvec;
+  cv::Vec3d tvec;
   std::vector<cv::Point2f> projected;
   try {
-    // IPPE_SQUARE is the solver made for one flat square of known size
+    // Not IPPE_SQUARE, which can call NaN or a pose several pixels off a success
+    // when it sees the marker head-on
     if (!cv::solvePnP(
-        marker_corners_m_, image_points, k, d, detection.rvec, detection.tvec, false,
-        cv::SOLVEPNP_IPPE_SQUARE))
+        marker_corners_m_, image_points, k, d, rvec, tvec, false, cv::SOLVEPNP_ITERATIVE))
     {
       return false;
     }
-    cv::projectPoints(marker_corners_m_, detection.rvec, detection.tvec, k, d, projected);
+    cv::projectPoints(marker_corners_m_, rvec, tvec, k, d, projected);
   } catch (const cv::Exception &) {
     return false;
   }
   double error_px = 0.0;
   for (std::size_t i = 0; i < projected.size(); ++i) {
-    error_px += cv::norm(projected[i] - image_points[i]);
+    error_px += cv::norm(projected[i] - image_points[i]) / static_cast<double>(projected.size());
   }
-  detection.reprojection_error_px = error_px / static_cast<double>(projected.size());
+  // NaN anywhere in the pose ends up in the error, and fails this check too
+  if (!(error_px <= kMaxErrorPx) || tvec[2] <= 0.0) {
+    return false;
+  }
+  detection.rvec = rvec;
+  detection.tvec = tvec;
+  detection.reprojection_error_px = error_px;
   detection.has_pose = true;
   return true;
 }

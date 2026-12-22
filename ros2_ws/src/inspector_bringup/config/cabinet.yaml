@@ -1,0 +1,14 @@
+# Sizes of the shelf cabinets and bays the arm works at (m)
+# Read by tools/generate_warehouse.py, which has to run again after a change, and by the arm nodes
+
+height_m: 0.4
+# Shelf board above the cabinet top
+board_height_m: 0.8
+
+# From base_footprint to the cabinet front when docked, which leaves the marker fully in view
+# nav2_params.yaml has the same distance as external_detection_translation_x
+dock_distance_m: 0.32
+
+# Slots where boxes stand: cabinet front to box centre, and sideways from the marker
+slot_depth_m: 0.05
+slot_offsets_m: [-0.12, 0.0, 0.12]
