@@ -76,7 +76,6 @@ flowchart LR
   
 - Parameter speed limits match real TurtleBot3 Waffle specifications (0.26 m/s, 1.82 rad/s)
 - Robot footprint (0.22 m radius) matches the real TurtleBot3 Waffle
-- 
 </details>
 
 <details>
@@ -92,9 +91,9 @@ flowchart LR
 ### Tech Stack
 [![C++][cpp-badge]][cpp-url] [![Python][py-badge]][py-url] <!-- M7 [![TypeScript][ts-badge]][ts-url] -->[![CMake][cmake-badge]][cmake-url] 
 
-[![ROS 2][ros-badge]][ros-url] [![Gazebo][gazebo-badge]][gazebo-url] [![Nav2][nav2-badge]][nav2-url] <!-- M4: [![OpenCV][opencv-badge]][opencv-url] -->
+[![ROS 2][ros-badge]][ros-url] [![Gazebo][gazebo-badge]][gazebo-url] [![Nav2][nav2-badge]][nav2-url] [![OpenCV][opencv-badge]][opencv-url]
 
-[![GoogleTest][gtest-badge]][gtest-url] <!-- M6 [![pytest][pytest-badge]][pytest-url] M8: [![Docker][docker-badge]][docker-url] [![GitHub Actions][actions-badge]][actions-url] -->
+[![GoogleTest][gtest-badge]][gtest-url] [![pytest][pytest-badge]][pytest-url] <!-- M8: [![Docker][docker-badge]][docker-url] [![GitHub Actions][actions-badge]][actions-url] -->
 
 <!-- M6: [![FastAPI][fastapi-badge]][fastapi-url] [![PostgreSQL][postgres-badge]][postgres-url] [![SQLAlchemy][sqlalchemy-badge]][sqlalchemy-url]  --> <!-- M7: [![React][react-badge]][react-url] -->
 
@@ -130,7 +129,7 @@ source install/setup.bash
 | Command | What it does |
 |---|---|
 | `ros2 launch inspector_bringup navigation.launch.py` | Launches warehouse, AMCL, Nav2 and RViz on the saved map |
-| `ros2 launch inspector_bringup inspection.launch.py` | Starts all the inspection nodes and backend bridge |
+| `ros2 launch inspector_bringup inspection.launch.py` | Starts the ArUco detector, focus scorer, blur injector and mission node |
 | `colcon test && colcon test-result --verbose` | Runs unit tests and ROS linters |
 <!--
 | `docker compose up --build` | Builds images then starts the backend, database and dashboard |
@@ -140,9 +139,13 @@ source install/setup.bash
 ## Usage
 
 ### Start simulation
+In one terminal:
 ```bash
-ros2 launch inspector_bringup navigation.launch.py  
-ros2 launch inspector_bringup inspection.launch.py  
+ros2 launch inspector_bringup navigation.launch.py
+```
+In a second terminal:
+```bash
+ros2 launch inspector_bringup inspection.launch.py
 ```
 
 ### Run patrol
@@ -152,16 +155,30 @@ ros2 action send_goal --feedback /inspect_shelves \
 ```
 An empty `shelves: []` visits every shelf in the waypoint file order. Listed shelves are visited in the order given, both sides of each shelf
 
+### Inject camera blur
+```bash
+ros2 param set /blur_injector sigma_px 4.0
+```
+Blurs every camera frame before the detector and focus node so shelves report BLURRY. Set it back to `0.0` to turn it off
+
 ### Reproduce results
+From the repo root, with the workspace sourced:
 ```bash
 bash eval/run_laps.sh 10
-python3 eval/nav_success.py --runs 10
+python3 eval/nav_success.py --runs 10 --prefix lap
+bash eval/run_blur_sweep.sh 10 0
+bash eval/run_blur_sweep.sh 2 2 4 6 8
+python3 eval/detection_rate.py
+python3 eval/perception_latency.py --runs 10 --prefix blur0_
+python3 eval/capture_frames.py
+python3 eval/focus_vs_blur.py
 python3 eval/update_readme.py
 ```
+The laps and sweeps need the simulation, Nav2 and the inspection nodes running. `capture_frames.py` moves the robot itself, so stop everything and start only `warehouse.launch.py` for it
 
 ## Results
 
-All numbers below come from scripts in `eval/` which are re-run by `eval/run_all.sh` and then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from
+All numbers below come from simulation runs of the scripts in `eval/`, then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from
 
 <details>
   <summary>Navigation over 10 laps</summary>
@@ -169,7 +186,7 @@ All numbers below come from scripts in `eval/` which are re-run by `eval/run_all
 This data from `eval/nav_success.py` shows how reliable the robot is and how quickly it gets around. Each row shows data for a full patrol of all 16 waypoints then the last row is combined data
 
 <!-- results:nav:start -->
-| Lap | Waypoints attempted | Success rate (%) | Lap time (s) | Mean time to goal (s) | Max time to goal (s) | Mean dwell time per shelf (s) |
+| Lap | Waypoints attempted | Success rate (%) | First to last shelf (s) | Mean time to goal (s) | Max time to goal (s) | Mean dwell time per shelf (s) |
 |---|---|---|---|---|---|---|
 | tuned01 | 16 | 93.8 | 358.6 | 19.8 | 34.2 | 5.1 |
 | tuned02 | 16 | 93.8 | 408.5 | 22.2 | 52.3 | 5.1 |
@@ -188,47 +205,35 @@ _From `eval/nav_success.py` at commit `69b8ee9`_
 
 </details>
 
-<!-- M4
 <details>
   <summary>Marker detection against camera blur</summary>
 
-This data from `eval/detection_rate.py` shows at what point the robot stops reading the marker and that it reports BLURRY and not a false OK. Each row shows readings at each strength level of the blur injector
--->
+This data from `eval/detection_rate.py` shows at what point the robot stops reading the marker and that it reports BLURRY and not a false OK. Each row shows readings at each strength level of the blur injector. Marker position error is how far the robot placed each marker from its true position, so it includes both camera and AMCL error
 
 <!-- results:detection:start -->
 <!-- results:detection:end -->
 
-<!-- M4
 </details>
--->
 
-<!-- M4
 <details>
   <summary>Focus score and blur threshold</summary>
 
-This data from `eval/focus_vs_blur.py` is evidence for the chosen focus threshold. Each row shows the images sharpness score data at each blur strength
--->
+This data from `eval/focus_vs_blur.py` is evidence for the chosen focus threshold. Each row shows the image sharpness scores at one blur strength. The camera frames are taken at the 16 inspection poses and at random offsets of up to 0.1 m along each axis and 14 degrees around them
 
 <!-- results:focus:start -->
 <!-- results:focus:end -->
 
-<!-- M4
 </details>
--->
 
-<!-- M4
 <details>
   <summary>Perception latency</summary>
 
-This data is from the timing logs in the detector and focus nodes over one patrol showing how long it takes to process each camera frame and checking the robot keeps up with the camera. This is checking if the processing time is longer than the time between each new frame the camera sends since if it is then the robot will fall behind, frames will queue up or get dropped, and the robot will react late. Each row shows readings at each processing stage: ArUco marker detection, Marker pose estimation, Image sharpness scoring
--->
+This data is from the timing logs in the detector and focus nodes over 10 patrols showing how long it takes to process each camera frame and checking the robot keeps up with the camera. If processing took longer than the time between frames the robot would fall behind, frames would queue up or get dropped, and it would react late. The last column checks this by counting how many of the frames sent were processed. Each row shows one processing stage
 
 <!-- results:latency:start -->
 <!-- results:latency:end -->
 
-<!-- M4
 </details>
--->
 
 <!-- M5
 <details>
@@ -277,7 +282,7 @@ This data is from `eval/assistant_eval.py` and shows that the assistant's answer
  
 - [x] Warehouse, SLAM map, localisation and teleoperation
 - [x] Autonomous patrol with a unit tested mission state machine
-- [ ] Shelf perception: Camera, ArUco detection
+- [x] Shelf perception: camera, ArUco detection and pose, focus check and blur fault injection
 - [ ] AI policy: Imitation & reinforcement learning benchmarked against Nav2
 - [ ] Inspection reporting: discrepancies published live as the robot patrols
 - [ ] FastAPI/PostgreSQL backend API and live React dashboard
@@ -293,14 +298,13 @@ David Onafuwa: [LinkedIn](https://www.linkedin.com/in/david-onafuwa) · [Donafuw
 
 ## Acknowledgments
 - [TurtleBot3](https://github.com/ROBOTIS-GIT/turtlebot3) robot model
-- [Nav2 minimal TurtleBot3 simulation](https://github.com/ros-navigation/nav2_minimal_turtlebot_simulation)
+- [Nav2 minimal TurtleBot3 simulation](https://github.com/ros-navigation/nav2_minimal_turtlebot_simulation) robot model, changed here to add the inspection camera ([Apache-2.0](LICENSES/Apache-2.0.txt))
 - [Nav2](https://github.com/ros-navigation/navigation2/blob/jazzy/nav2_bringup/params/nav2_params.yaml) default bringup parameters
 - [Steve Macenski's](https://github.com/SteveMacenski/slam_toolbox/blob/jazzy/config/mapper_params_online_async.yaml) slam_toolbox config
 - Badges from [shields.io](https://shields.io/)
+- ArUco detection and pose estimation: [OpenCV aruco module](https://docs.opencv.org/4.x/d5/dae/tutorial_aruco_detection.html)
+- Tenengrad focus metric: E. Krotkov, *Focusing*, IJCV 1987, from my [autofocus](https://github.com/Onafuwadav/autofocus) project
 <!-- 
-M4
-- ArUco detection and pose estimation: [OpenCV aruco module](https://docs.opencv.org/4.x/d5/dae/tutorial_aruco_detection.html).
-- Tenengrad focus metric: E. Krotkov, *Focusing*, IJCV 1987; ported from my [autofocus](https://github.com/Onafuwadav/autofocus) project.
 
 M5 
 - EKF: [robot_localization](https://github.com/cra-ros-pkg/robot_localization) by Tom Moore and contributors.
