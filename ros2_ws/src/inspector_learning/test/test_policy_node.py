@@ -19,7 +19,7 @@ from rclpy.parameter import Parameter
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
 
-MODEL = str(pathlib.Path(__file__).resolve().parents[1] / 'models' / 'imitation.onnx')
+MODEL = str(pathlib.Path(__file__).resolve().parents[1] / 'models' / 'reinforcement.onnx')
 
 
 # Node with a network that always wants half speed ahead, and a list of what it publishes
