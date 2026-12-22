@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+
+<!-- C++ nodes that turn camera images into marker poses, and blur them on request -->
+<package format="3">
+  <name>inspector_perception</name>
+  <version>0.0.0</version>
+  <description>C++ ArUco shelf marker detector with pose estimation, and a blur injector for fault tests</description>
+  <maintainer email="Donafuwa@outlook.com">David Onafuwa</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>rcl_interfaces</depend>
+  <depend>sensor_msgs</depend>
+
+  <!-- Converts sensor_msgs/Image to cv::Mat -->
+  <depend>cv_bridge</depend>
+  <depend>inspector_interfaces</depend>
+
+  <!-- OpenCV 4.6 on Ubuntu 24.04, aruco module included -->
+  <depend>libopencv-dev</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
