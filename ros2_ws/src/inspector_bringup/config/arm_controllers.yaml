@@ -1,0 +1,39 @@
+# ros2_control controllers run by the gz_ros2_control plugin in urdf/inspector_waffle.sdf.xacro
+# Wheels are not listed because Gazebo's diff drive plugin moves them
+
+controller_manager:
+  ros__parameters:
+    # Divides evenly into the 3 ms physics step, so every update covers the same time
+    update_rate: 111
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    arm_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+    gripper_controller:
+      type: position_controllers/GripperActionController
+
+arm_controller:
+  ros__parameters:
+    joints: [joint1, joint2, joint3, joint4]
+    command_interfaces: [position]
+    state_interfaces: [position, velocity]
+    allow_partial_joints_goal: false
+    constraints:
+      stopped_velocity_tolerance: 0.05
+      goal_time: 2.0
+      # rad
+      joint1: {goal: 0.02}
+      joint2: {goal: 0.02}
+      joint3: {goal: 0.02}
+      joint4: {goal: 0.02}
+
+gripper_controller:
+  ros__parameters:
+    joint: gripper_left_joint
+    # m
+    goal_tolerance: 0.001
+    # Closing on a box stops the fingers early, which is the wanted end of a grasp
+    allow_stalling: true
+    stall_timeout: 0.5
+    stall_velocity_threshold: 0.001

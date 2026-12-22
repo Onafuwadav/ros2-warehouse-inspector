@@ -1,0 +1,38 @@
+# Arm mount and wrist camera, shared by the arm xacro, the bridge and inspector_manipulation
+
+# Arm base pose relative to base_link (m)
+# The stock TurtleBot3 mount at z = 0.091 cannot reach the shelf cabinet tops 0.4 m above the floor
+mount:
+  x: 0.06
+  y: 0.0
+  z: 0.29
+
+# Plate under the arm and the column holding it up, behind the lidar (m)
+plate:
+  length: 0.27
+  width: 0.10
+  thickness: 0.008
+column:
+  x: -0.17
+  width: 0.03
+  bottom_z: 0.095
+  # Mostly the arm battery at the foot of the column, it keeps the robot from tipping forward (kg)
+  mass: 1.0
+
+# Force each finger can press with (N)
+# At 10 N the box turned and slipped out when the arm swung round, at 30 N and above it stayed put
+gripper:
+  max_force: 40.0
+
+# Depth camera on top of the wrist, relative to link5 (m, rad)
+wrist_camera:
+  x: 0.02
+  y: 0.0
+  z: 0.055
+  pitch: 0.0
+  width: 320
+  height: 240
+  hfov_rad: 1.2
+  rate_hz: 3
+  near_m: 0.05
+  far_m: 2.0

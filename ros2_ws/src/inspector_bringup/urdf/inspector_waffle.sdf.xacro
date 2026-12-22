@@ -1,9 +1,26 @@
 <?xml version="1.0"?>
-<!-- TurtleBot3 Waffle that Gazebo spawns, plus the inspection camera mount -->
+<!-- TurtleBot3 Waffle that Gazebo spawns, plus the inspection camera and, for arm:=true, the arm -->
 <!-- Changed copy of gz_waffle.sdf.xacro from nav2_minimal_tb3_sim, Copyright (C) Open Source Robotics Foundation and Open Navigation LLC, licensed under LICENSES/Apache-2.0.txt -->
-<sdf version="1.6" xmlns:xacro="http://www.ros.org/wiki/xacro">
+<sdf version="1.9" xmlns:xacro="http://www.ros.org/wiki/xacro" xmlns:experimental="http://sdformat.org/schemas/experimental">
     <xacro:include filename="$(find inspector_bringup)/urdf/camera_mount.sdf.xacro"/>
     <xacro:arg name="namespace" default=""/>
+    <xacro:arg name="arm" default="false"/>
+
+    <!-- Finger changes to the arm model, inward is the y direction the finger closes in -->
+    <xacro:macro name="finger" params="side inward">
+      <!-- The model allows 1000 N, which pushes the fingers straight through a box -->
+      <joint element_id="gripper_${side}_joint" action="modify">
+        <axis><limit><effort>${arm['gripper']['max_force']}</effort></limit></axis>
+      </joint>
+      <!-- A box sinks into the hollow finger mesh, so the inside of the finger becomes a flat pad -->
+      <link element_id="gripper_${side}_link">
+        <collision element_id="gripper_${side}_link_collision" action="replace" name="gripper_${side}_link_collision">
+          <pose>0.040 ${-inward * 0.004} 0 0 0 0</pose>
+          <geometry><box><size>0.050 0.008 0.024</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+        </collision>
+      </link>
+    </xacro:macro>
 
     <model name="turtlebot3_waffle">
       <pose>0.0 0.0 0.0 0.0 0.0 0.0</pose>
@@ -153,7 +170,8 @@
               </horizontal>
             </scan>
             <range>
-              <min>0.00001</min>
+              <!-- Same as the real LDS-01, so it does not report the arm's column as an obstacle (m) -->
+              <min>0.12</min>
               <max>20.0</max>
               <resolution>0.015000</resolution>
             </range>
@@ -466,6 +484,28 @@
 
 
       <xacro:inspector_camera_mount_sdf/>
+
+      <xacro:if value="$(arg arm)">
+        <xacro:property name="arm" value="${xacro.load_yaml('$(find inspector_bringup)/config/arm.yaml')}"/>
+        <include merge="true">
+          <uri>$(find inspector_bringup)/urdf/inspector_arm.urdf</uri>
+          <!-- Relative to base_footprint, so add base_link's 0.010 m -->
+          <pose>${arm['mount']['x']} ${arm['mount']['y']} ${arm['mount']['z'] + 0.010} 0 0 0</pose>
+          <experimental:params>
+            <xacro:finger side="left" inward="-1"/>
+            <xacro:finger side="right" inward="1"/>
+          </experimental:params>
+        </include>
+        <joint name="arm_mount_joint" type="fixed">
+          <parent>base_link</parent>
+          <child>arm_mount_link</child>
+        </joint>
+        <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+          <parameters>$(find inspector_bringup)/config/arm_controllers.yaml</parameters>
+          <!-- Three times the default, so the joints trail their command by about 30 ms -->
+          <position_proportional_gain>0.3</position_proportional_gain>
+        </plugin>
+      </xacro:if>
 
       <plugin
         filename="gz-sim-diff-drive-system"

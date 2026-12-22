@@ -24,6 +24,33 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from launch_ros.substitutions import FindPackageShare
+import yaml
+
+
+def load_yaml(path):
+    with open(path) as f:
+        return yaml.safe_load(f)
+
+
+# inspector_bringup share folder and a launch condition -> one spawner per box in config/stock.yaml
+def box_spawners(bringup_dir, condition):
+    slots = load_yaml(os.path.join(bringup_dir, 'config', 'box_slots.yaml'))
+    stock = load_yaml(os.path.join(bringup_dir, 'config', 'stock.yaml'))
+    model = os.path.join(bringup_dir, 'urdf', 'box.sdf.xacro')
+    spawners = []
+    for index, box in enumerate(stock['boxes']):
+        x, y, z = slots[box['station']][box['slot']]
+        spawners.append(Node(
+            package='ros_gz_sim',
+            executable='create',
+            output='screen',
+            arguments=['-name', f"box_{index}_{box['colour']}",
+                       '-string', Command(['xacro ', model, ' colour:=', box['colour']]),
+                       '-x', str(x), '-y', str(y), '-z', str(z)],
+            condition=condition,
+        ))
+    return spawners
 
 
 def generate_launch_description():
@@ -34,6 +61,7 @@ def generate_launch_description():
     world = LaunchConfiguration('world')
     headless = LaunchConfiguration('headless')
     rviz = LaunchConfiguration('rviz')
+    arm = LaunchConfiguration('arm')
 
     # Launch arguments
     args = [
@@ -48,6 +76,8 @@ def generate_launch_description():
             description='true = simulation run on server only (no 3D window)',
         ),
         DeclareLaunchArgument('rviz', default_value='false', description='Open RViz'),
+        DeclareLaunchArgument('arm', default_value='false',
+                              description='true = robot carries the arm, and shelves hold boxes'),
 
         # Spawn pose
         DeclareLaunchArgument('x_pose', default_value='-6.0'),
@@ -63,6 +93,12 @@ def generate_launch_description():
     # Gazebo looks for nav2_minimal_tb3_sim folder on the same path
     set_tb3_mesh_path = AppendEnvironmentVariable(
         'GZ_SIM_RESOURCE_PATH', os.path.dirname(tb3_sim_dir)
+    )
+
+    # Same for the arm meshes in open_manipulator_description
+    set_arm_mesh_path = AppendEnvironmentVariable(
+        'GZ_SIM_RESOURCE_PATH', [FindPackageShare('open_manipulator_description'), '/..'],
+        condition=IfCondition(arm)
     )
 
     #   -r                    start the simulation running (not paused)
@@ -84,7 +120,8 @@ def generate_launch_description():
 
     # URDF describes robot Gazebo spawns but in format ROS tools understand, camera included
     robot_description = ParameterValue(
-        Command(['xacro ', os.path.join(bringup_dir, 'urdf', 'inspector_waffle.urdf.xacro')]),
+        Command(['xacro ', os.path.join(bringup_dir, 'urdf', 'inspector_waffle.urdf.xacro'),
+                 ' arm:=', arm]),
         value_type=str)
     robot_state_publisher = Node(
         package='robot_state_publisher',
@@ -103,7 +140,9 @@ def generate_launch_description():
             'y_pose': LaunchConfiguration('y_pose'),
             'z_pose': '0.01',
             'yaw': LaunchConfiguration('yaw'),
-            'robot_sdf': os.path.join(bringup_dir, 'urdf', 'inspector_waffle.sdf.xacro'),
+            # spawn_tb3 puts this at the end of its xacro command, so arguments can follow the path
+            'robot_sdf': [os.path.join(bringup_dir, 'urdf', 'inspector_waffle.sdf.xacro'),
+                          ' arm:=', arm],
         }.items(),
     )
 
@@ -117,6 +156,30 @@ def generate_launch_description():
             'config_file': os.path.join(bringup_dir, 'config', 'camera_bridge.yaml'),
             'use_sim_time': True,
         }],
+    )
+
+    # Lazy: Gazebo only renders the wrist camera while something subscribes
+    wrist_camera_bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        name='wrist_camera_bridge',
+        output='screen',
+        parameters=[{
+            'config_file': os.path.join(bringup_dir, 'config', 'wrist_camera_bridge.yaml'),
+            'use_sim_time': True,
+        }],
+        condition=IfCondition(arm),
+    )
+
+    # Waits for the controller manager that the Gazebo plugin starts, then loads each controller
+    arm_controllers = Node(
+        package='controller_manager',
+        executable='spawner',
+        output='screen',
+        arguments=['joint_state_broadcaster', 'arm_controller', 'gripper_controller',
+                   '--controller-manager-timeout', '120'],
+        parameters=[{'use_sim_time': True}],
+        condition=IfCondition(arm),
     )
 
     rviz_node = Node(
@@ -133,10 +196,14 @@ def generate_launch_description():
         + [
             set_model_path,
             set_tb3_mesh_path,
+            set_arm_mesh_path,
             gazebo,
             robot_state_publisher,
             spawn_tb3,
             camera_bridge,
+            wrist_camera_bridge,
+            arm_controllers,
             rviz_node,
         ]
+        + box_spawners(bringup_dir, IfCondition(arm))
     )
