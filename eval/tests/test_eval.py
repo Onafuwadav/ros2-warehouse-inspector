@@ -10,7 +10,6 @@ import os
 import pathlib
 import subprocess
 import sys
-import time
 import types
 
 import capture_frames
@@ -450,41 +449,68 @@ def is_running(pid: int) -> bool:
         return False
 
 
-# Stand-ins for the recorder, and for the robot that ends the lap or the script
-@pytest.mark.parametrize('recorder, robot, left', [
-    ('records', 'echo "Goal finished with status: SUCCEEDED"', ['new nav2_01']),
-    ('records', 'echo "Goal finished with status: ABORTED"', ['new unfinished_nav2_01']),
-    ('records', 'kill -TERM "$(cat script)"', ['new unfinished_nav2_01']),
-    # An earlier lap is worth more than one that cannot be recorded
-    ('fails', 'exit 1', ['old nav2_01'])])
-def test_only_whole_laps_get_their_final_name(tmp_path, recorder, robot, left):
-    record, wait = {
-        'records': ('mkdir -p "eval/runs/$3"; echo new > "eval/runs/$3/age"; echo $$ > recorder; '
-                    'exec /usr/bin/sleep 30', '[ ! -s recorder ]'),
-        'fails': ('echo $$ > recorder', '[ ! -s recorder ] || kill -0 "$(cat recorder)"'),
-    }[recorder]
-    for name, text in (
-            ('python3', record), ('ros2', robot),
-            # Instead of 3 s for a real recorder, as long as the stand-in needs
-            ('sleep', f'while {wait}; do /usr/bin/sleep 0.01; done')):
-        stand_in = tmp_path / name
+ACCEPTED = 'echo "Goal accepted with ID: 1"; '
+
+
+# Runs run_laps.sh for lap nav2_01, which is there already, without a robot
+# recorder, client: shell commands, and wait: condition to wait for in place of every sleep
+def drive_lap(folder: pathlib.Path, recorder: str, client: str, wait: str) -> int:
+    for name, text in (('python3', recorder), ('ros2', client),
+                       ('sleep', f'while {wait}; do /usr/bin/sleep 0.01; done')):
+        stand_in = folder / name
         stand_in.write_text(f'#!/bin/bash\n{text}\n')
         stand_in.chmod(0o755)
-    runs = tmp_path / 'eval' / 'runs'
-    for name in ('nav2_01', 'unfinished_nav2_01') if recorder == 'records' else ('nav2_01',):
+    runs = folder / 'eval' / 'runs'
+    for name in ('nav2_01', 'unfinished_nav2_01'):
         (runs / name).mkdir(parents=True)
-        (runs / name / 'age').write_text('old\n')
+        (runs / name / 'age').write_text('old')
     script = common.REPO_ROOT / 'eval' / 'run_laps.sh'
-    subprocess.run(
-        ['bash', '-c', 'echo $$ > script; exec bash "$0" 1 nav2_', str(script)], cwd=tmp_path,
-        env={**os.environ, 'PATH': f"{tmp_path}:{os.environ['PATH']}"}, timeout=30, check=False)
-    assert [f"{(run / 'age').read_text().strip()} {run.name}" for run in runs.iterdir()] == left
-    # The recorder ends with the script, whichever way that ends
-    pid = int((tmp_path / 'recorder').read_text())
-    deadline = time.monotonic() + 10.0
-    while is_running(pid) and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert not is_running(pid)
+    return subprocess.run(
+        ['bash', '-c', 'echo $$ > script; exec bash "$0" 1 nav2_', str(script)], cwd=folder,
+        env={**os.environ, 'PATH': f"{folder}:{os.environ['PATH']}"}, timeout=30,
+        check=False).returncode
+
+
+# Lap folders -> name and age of each
+def ages(folder: pathlib.Path) -> dict:
+    return {run.name: (run / 'age').read_text() for run in (folder / 'eval' / 'runs').iterdir()}
+
+
+RECORDER = ('mkdir -p "eval/runs/$3"; echo -n new > "eval/runs/$3/age"; echo $$ > recorder; '
+            'exec /usr/bin/sleep 30')
+
+
+@pytest.mark.parametrize('client, code, left', [
+    (ACCEPTED + 'echo "Goal finished with status: SUCCEEDED"', 0, {'nav2_01': 'new'}),
+    (ACCEPTED + 'echo "Goal finished with status: ABORTED"', 1, {'unfinished_nav2_01': 'new'}),
+    # An earlier lap is worth more than one that never started
+    ('echo "Goal was rejected."', 1, {'nav2_01': 'old'}),
+    ('exit 1', 1, {'nav2_01': 'old'})])
+def test_only_whole_laps_get_their_final_name(tmp_path, client, code, left):
+    assert drive_lap(tmp_path, RECORDER, client, '[ ! -s recorder ]') == code
+    assert ages(tmp_path) == left
+    assert not is_running(int((tmp_path / 'recorder').read_text()))
+
+
+def test_old_lap_stays_when_the_recorder_does_not_start(tmp_path):
+    wait = '[ ! -s recorder ] || kill -0 "$(cat recorder)"'
+    assert drive_lap(tmp_path, 'echo $$ > recorder', 'touch driven', wait) == 1
+    assert ages(tmp_path) == {'nav2_01': 'old'}
+    assert not (tmp_path / 'driven').exists()
+
+
+# The client cancels the patrol when it gets the signal of Ctrl+C
+@pytest.mark.parametrize('ask, code', [('INT', 130), ('TERM', 143), ('HUP', 143)])
+def test_ending_the_script_cancels_the_patrol(tmp_path, ask, code):
+    client = ACCEPTED + (f"""trap 'touch cancelled; exit' INT
+        touch asked; kill -{ask} "$(cat script)"
+        while :; do /usr/bin/sleep 0.01; done""")
+    # Once the script has been told to end, it waits for the client
+    wait = '[ ! -s recorder ] || { [ -e asked ] && [ ! -e cancelled ]; }'
+    assert drive_lap(tmp_path, RECORDER, client, wait) == code
+    assert (tmp_path / 'cancelled').exists()
+    assert not is_running(int((tmp_path / 'recorder').read_text()))
+    assert ages(tmp_path) == {'nav2_01': 'old', 'unfinished_nav2_01': 'new'}
 
 
 # Ten trials of every seed, with the config files the simulation uses

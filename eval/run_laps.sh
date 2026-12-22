@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Record N patrol laps as eval/runs/<prefix>01..<prefix>NN, exits 1 if any lap did not finish
+# Record N patrol laps as eval/runs/<prefix>01..<prefix>NN, exits 1 if any did not start or finish
 # An unfinished lap is kept as eval/runs/unfinished_<name>, only compare_controllers.py counts it
 # Needs sim, Nav2 and inspection nodes already running
 
@@ -15,6 +15,29 @@ if ! [[ "$N" =~ ^[1-9][0-9]*$ ]]; then
   exit 1
 fi
 
+# Processes of the current lap, and what its client printed
+REC=''
+CLIENT=''
+REPLY_FILE=$(mktemp)
+
+# process id -> asks it to end like Ctrl+C does, and ends it by force after 5 s
+stop() {
+  kill -INT "$1" 2>/dev/null || true
+  for _ in 1 2 3 4 5; do kill -0 "$1" 2>/dev/null || break; sleep 1; done
+  kill -KILL "$1" 2>/dev/null || true
+  wait "$1" 2>/dev/null || true
+}
+
+# The client goes first, because it cancels the patrol and the robot would drive on without that
+clean_up() {
+  if [ -n "$CLIENT" ]; then stop "$CLIENT"; fi
+  if [ -n "$REC" ]; then stop "$REC"; fi
+  rm -f "$REPLY_FILE"
+}
+trap clean_up EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
 failed=0
 for ((lap = 1; lap <= N; lap++)); do
   run_id=$(printf '%s%02d' "$PREFIX" "$lap")
@@ -23,33 +46,41 @@ for ((lap = 1; lap <= N; lap++)); do
   # Under this name until the end, so a lap that is cut off never counts as finished
   python3 eval/record_run.py --run-id "unfinished_${run_id}" &
   REC=$!
-  # A recorder left behind would go on writing if the script is ended halfway
-  trap 'kill "$REC" 2>/dev/null || true' EXIT
   # Give the recorder time to subscribe before the first result
   sleep 3
   if ! kill -0 "$REC" 2>/dev/null; then
     echo "${run_id}: recorder did not start, is the workspace sourced?" >&2
     exit 1
   fi
-  rm -rf "eval/runs/${run_id}"
-  finished=1
-  # send_goal exits 0 even when the goal is rejected or aborted, so check what it prints as well
   # The time limit (s) ends the wait if mission_node is gone
-  reply=$(timeout -s INT 1800 ros2 action send_goal /inspect_shelves inspector_interfaces/action/InspectShelves \
-    "{shelves: [], laps: 1}" 2>&1) || true
-  if [[ "$reply" != *"Goal finished with status: SUCCEEDED"* ]]; then
-    echo "${run_id}: lap did not finish: ${reply}" >&2
-    finished=0
-  fi
+  # Job control lets the client be cancelled, the shell's other background jobs ignore Ctrl+C
+  set -m
+  timeout --foreground -s INT 1800 ros2 action send_goal /inspect_shelves \
+    inspector_interfaces/action/InspectShelves "{shelves: [], laps: 1}" > "$REPLY_FILE" 2>&1 &
+  CLIENT=$!
+  set +m
+  wait "$CLIENT" || true
+  CLIENT=''
+  reply=$(< "$REPLY_FILE")
+  finished=1
   if ! kill -0 "$REC" 2>/dev/null; then
     echo "${run_id}: recorder stopped during the lap" >&2
     finished=0
   fi
-  kill -INT "$REC" 2>/dev/null || true
-  for _ in 1 2 3 4 5; do kill -0 "$REC" 2>/dev/null || break; sleep 1; done
-  kill -KILL "$REC" 2>/dev/null || true
-  wait "$REC" 2>/dev/null || true
-  trap - EXIT
+  stop "$REC"
+  REC=''
+  if [[ "$reply" != *"Goal accepted"* ]]; then
+    # Nothing was driven, so an earlier lap with this name stays
+    rm -rf "eval/runs/unfinished_${run_id}"
+    echo "${run_id}: the patrol did not start: ${reply}" >&2
+    exit 1
+  fi
+  rm -rf "eval/runs/${run_id}"
+  # send_goal exits 0 even when the patrol is aborted, so check what it prints
+  if [[ "$reply" != *"Goal finished with status: SUCCEEDED"* ]]; then
+    echo "${run_id}: lap did not finish: ${reply}" >&2
+    finished=0
+  fi
   if [ "$finished" -eq 1 ]; then
     mv "eval/runs/unfinished_${run_id}" "eval/runs/${run_id}"
   else
