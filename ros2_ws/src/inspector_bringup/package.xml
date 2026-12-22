@@ -55,6 +55,7 @@
   <exec_depend>inspector_mission</exec_depend>
   <exec_depend>inspector_perception</exec_depend>
   <exec_depend>inspector_focus</exec_depend>
+  <exec_depend>inspector_learning</exec_depend>
 
   <test_depend>ament_cmake_pytest</test_depend>
   <test_depend>python3-numpy</test_depend>

@@ -1,0 +1,9 @@
+# Settings of policy_node
+
+policy_node:
+  ros__parameters:
+    rate_hz: 20.0
+    # Largest change per second, forward (m/s^2) and turning (rad/s^2), like Nav2's velocity smoother
+    max_accel: [2.5, 3.2]
+    # Without newer sensor data than this the robot stops (s)
+    max_input_age_s: 0.5
