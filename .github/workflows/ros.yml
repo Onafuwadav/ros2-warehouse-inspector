@@ -78,4 +78,4 @@ jobs:
       - name: Test
         env:
           PYTHONPATH: ros2_ws/src/inspector_learning
-        run: python3 -m pytest learning/tests/test_train_imitation.py
+        run: python3 -m pytest learning/tests --ignore=learning/tests/test_record_demos.py

@@ -7,20 +7,17 @@
 #   python3 learning/train_imitation.py demo_01 dagger_01
 
 import argparse
-import os
 import pathlib
 
 from demo_files import DEMOS_DIR, load_demos, MODELS_DIR, run_name
 from inspector_learning.observation import (
-    MAX_SPEED, mirrored, NEAR_GOAL_M, OBSERVATION_SIZE, observe, path_ahead, SCAN_BINS)
-from inspector_learning.policy import Policy
+    MAX_SPEED, mirrored, NEAR_GOAL_M, observe, path_ahead, SCAN_BINS)
+from network import check_output, Network, save
 import numpy as np
 import torch
 from torch import nn
+from warehouse_sim import LASER_AHEAD_M, ROBOT_RADIUS_M
 
-HIDDEN = 128
-# Networks that are trained side by side, and whose answers are averaged
-MEMBERS = 5
 # Closer to the goal than this Nav2 often stalls, so approach() is the teacher there (m)
 # The same as where the network starts to see the goal's heading, because approach() needs that
 LAST_STRETCH_M = NEAR_GOAL_M
@@ -34,37 +31,11 @@ HEADWAY = (0.03, 0.1)
 FOLLOW_SPEED = 0.15
 # Made-up goals per sample of the last stretch
 GOAL_COPIES = 8
-# Radius of the robot, and how far ahead of its middle the laser is (m)
-ROBOT_RADIUS_M = 0.22
-LASER_AHEAD_M = -0.064
 # Share of the drives held back to measure the error on
 HELD_BACK = 0.15
 BATCH = 512
 LEARNING_RATE = 1e-3
 WEIGHT_DECAY = 1e-4
-
-
-# Several small networks that answer with their average, which is steadier than one alone
-class Network(nn.Module):
-
-    # mean, spread: of each number in the training observations, so the network sees them level
-    def __init__(self, mean: np.ndarray, spread: np.ndarray):
-        super().__init__()
-        self.register_buffer('mean', torch.tensor(mean, dtype=torch.float32))
-        self.register_buffer('scale', torch.tensor(1.0 / spread, dtype=torch.float32))
-        self.members = nn.ModuleList(nn.Sequential(
-            nn.Linear(OBSERVATION_SIZE, HIDDEN), nn.Tanh(),
-            nn.Linear(HIDDEN, HIDDEN), nn.Tanh(),
-            nn.Linear(HIDDEN, 2)) for _ in range(MEMBERS))
-
-    # observations (n x OBSERVATION_SIZE) -> list with the answer of every member
-    def answers(self, observations: torch.Tensor) -> list:
-        level = (observations - self.mean) * self.scale
-        return [member(level) for member in self.members]
-
-    # observations (n x OBSERVATION_SIZE) -> forward and turning speed as a share of MAX_SPEED
-    def forward(self, observations: torch.Tensor) -> torch.Tensor:
-        return sum(self.answers(observations)) / MEMBERS
 
 
 # places (n x 2) and the scan at each row, as the robot sees them -> True where the robot fits
@@ -194,25 +165,6 @@ def mean_error(network: Network, observations: np.ndarray, commands: np.ndarray)
     return np.abs(np.clip(answer, -1.0, 1.0) - commands).mean(axis=0) * MAX_SPEED
 
 
-# Writes the network as an ONNX file, raises RuntimeError if the robot could not read it
-def export(network: Network, path: pathlib.Path):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Replaced in one go, so an export that fails never leaves a broken model
-    unfinished = path.with_suffix('.tmp.onnx')
-    try:
-        # The older exporter writes operators that OpenCV 4.6 on the robot can read
-        torch.onnx.export(network, (torch.zeros(1, OBSERVATION_SIZE),), str(unfinished),
-                          dynamo=False, opset_version=11, input_names=['observation'],
-                          output_names=['speed'])
-        try:
-            Policy(unfinished)
-        except RuntimeError:
-            raise RuntimeError('OpenCV cannot read it') from None
-        unfinished.replace(path)
-    finally:
-        unfinished.unlink(missing_ok=True)
-
-
 def main():
     parser = argparse.ArgumentParser(description='Train the network that copies Nav2')
     parser.add_argument('demos', nargs='+', type=run_name, help='run ids of the demo files')
@@ -230,13 +182,7 @@ def main():
     if missing:
         parser.error(f"no demo file for {', '.join(missing)}")
     # Checked now, because the network would be lost if it could not be saved after the training
-    try:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        usable = not args.output.is_dir() and os.access(args.output.parent, os.W_OK | os.X_OK)
-    except OSError as e:
-        parser.error(f'cannot save to --output: {e.strerror}')
-    if not usable:
-        parser.error('--output must be a file in a folder that can be written to')
+    check_output(parser, args.output)
 
     demos = load_demos(files)
     print(f"{len(demos['drive'])} samples, "
@@ -255,11 +201,7 @@ def main():
         forward, turning = mean_error(network, *training_pairs(part))
         print(f"{name}: {len(part['goal'])} samples, "
               f'mean error {forward:.4f} m/s {turning:.3f} rad/s')
-    try:
-        export(network, args.output)
-    except (RuntimeError, OSError) as e:
-        reason = getattr(e, 'strerror', None) or e
-        raise SystemExit(f'the network was not saved: {reason}') from None
+    save(network, args.output)
     print(f'wrote {args.output.name}')
 
 

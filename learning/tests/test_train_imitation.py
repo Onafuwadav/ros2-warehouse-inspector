@@ -6,11 +6,10 @@
 import math
 
 import demo_files
-from inspector_learning.observation import goal_ahead, MAX_SPEED, OBSERVATION_SIZE
+from inspector_learning.observation import goal_ahead, OBSERVATION_SIZE
 from inspector_learning.policy import Policy
 import numpy as np
 import pytest
-import torch
 import train_imitation as ti
 import yaml
 
@@ -175,44 +174,12 @@ def test_script_refuses_what_it_cannot_train_on(run_main, capsys, arguments, rea
     assert reason in capsys.readouterr().err
 
 
+# Before the training, which would be lost otherwise
 def test_script_refuses_an_output_it_cannot_write(run_main, tmp_path, monkeypatch, capsys):
-    # A test cannot take away its own rights when it runs as root, so the last folder only says so
-    monkeypatch.setattr(ti.os, 'access', lambda path, mode: path != tmp_path / 'locked')
-    for output, reason in ((tmp_path, 'must be a file'),
-                           (tmp_path / 'demo_01.npz' / 'model.onnx', 'cannot save to --output'),
-                           (tmp_path / ('n' * 300), 'cannot save to --output'),
-                           (tmp_path / 'locked' / 'model.onnx', 'that can be written to')):
-        with pytest.raises(SystemExit):
-            run_main('demo_01', '--output', str(output))
-        printed = capsys.readouterr().err
-        assert reason in printed
-        assert str(tmp_path) not in printed
-
-
-def test_script_reports_a_model_that_cannot_be_saved(run_main, tmp_path, monkeypatch):
-    for error, reason in ((RuntimeError('OpenCV cannot read it'), 'OpenCV cannot read it'),
-                          (OSError(28, 'No space left', str(tmp_path)), 'No space left'),
-                          (OSError('no reason known'), 'no reason known')):
-        def refuse(network, path, error=error):
-            raise error
-        monkeypatch.setattr(ti, 'export', refuse)
-        with pytest.raises(SystemExit) as ended:
-            run_main('demo_01', '--epochs', '1', '--output', str(tmp_path / 'model.onnx'))
-        assert str(ended.value) == f'the network was not saved: {reason}'
-
-
-def test_failed_export_keeps_the_old_model(tmp_path, monkeypatch):
-    path = tmp_path / 'model.onnx'
-    path.write_text('the old one')
-
-    def refuse(file):
-        raise RuntimeError('cannot be read')
-    monkeypatch.setattr(ti, 'Policy', refuse)
-    observations, commands = ti.training_pairs(make_demos(1, 4))
-    with pytest.raises(RuntimeError, match='OpenCV cannot read it'):
-        ti.export(ti.train(observations, commands, 1, 1), path)
-    assert path.read_text() == 'the old one'
-    assert list(tmp_path.iterdir()) == [path]
+    monkeypatch.setattr(ti, 'train', None)
+    with pytest.raises(SystemExit):
+        run_main('demo_01', '--output', str(tmp_path))
+    assert 'must be a file' in capsys.readouterr().err
 
 
 def test_whole_drives_are_held_back():
@@ -233,7 +200,7 @@ def test_mirror_turns_the_other_way():
     assert answers[4:] == pytest.approx(commands * [1.0, -1.0])
 
 
-def test_network_learns_the_driver_and_runs_the_same_on_the_robot(tmp_path):
+def test_network_learns_the_driver():
     observations, commands = ti.training_pairs(make_demos(10))
     test = ti.held_back(make_demos(10)['drive'], 1)
     network = ti.train(observations[~test], commands[~test], 40, 1)
@@ -241,14 +208,6 @@ def test_network_learns_the_driver_and_runs_the_same_on_the_robot(tmp_path):
     # The driver's turns are 0.5 rad/s on average
     assert forward < 0.01
     assert turning < 0.05
-
-    path = tmp_path / 'models' / 'trained.onnx'
-    ti.export(network, path)
-    with torch.no_grad():
-        expected = np.clip(network(torch.from_numpy(observations[:20])).numpy(), -1, 1) * MAX_SPEED
-    policy = Policy(path)
-    assert np.array([policy.act(o) for o in observations[:20]]) == pytest.approx(
-        expected, abs=1e-4)
 
 
 def test_training_repeats_with_the_seed():
