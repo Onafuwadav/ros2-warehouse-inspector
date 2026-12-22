@@ -8,6 +8,8 @@ log/
 
 # Raw logs
 eval/runs/
+learning/demos/
+learning/models/
 
 # Machine specific
 **/.vscode/*
@@ -16,6 +18,7 @@ eval/runs/
 # Python
 __pycache__/
 .pytest_cache/
+.venv/
 
 # Secrets
 .env

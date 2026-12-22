@@ -50,6 +50,7 @@
   <exec_depend>nav2_bringup</exec_depend>
   <exec_depend>nav2_common</exec_depend>
   <exec_depend>nav2_map_server</exec_depend>
+  <exec_depend>inspector_learning</exec_depend>
 
   <!-- Inspection nodes -->
   <exec_depend>inspector_mission</exec_depend>
@@ -57,6 +58,9 @@
   <exec_depend>inspector_focus</exec_depend>
 
   <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>inspector_learning</test_depend>
+  <test_depend>launch</test_depend>
+  <test_depend>launch_ros</test_depend>
   <test_depend>python3-numpy</test_depend>
   <test_depend>python3-opencv</test_depend>
   <test_depend>python3-yaml</test_depend>

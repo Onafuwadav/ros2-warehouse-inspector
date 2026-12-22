@@ -24,15 +24,33 @@ from common import rel, RUNS_DIR, stamp_s
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from inspector_interfaces.msg import FocusScore, InspectionResult, MarkerDetectionArray
 from nav_msgs.msg import Odometry
+import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
+from sensor_msgs.msg import LaserScan
+
+# Half the length and width of the robot with its wheels, around the laser at its centre (m)
+HALF_BODY_M = (0.1325, 0.153)
 
 
 def yaw(q):
     return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
+# laser ranges (m), angle of the first and between two (rad) -> room around the robot's body (m)
+# 0 when something touches it, infinite when no beam hits anything
+def room_around(ranges, first: float, step: float) -> float:
+    ranges = np.asarray(ranges, dtype=float)
+    angles = first + step * np.arange(len(ranges))
+    # Minus infinite is closer than the laser can measure, which is only the robot's own arm column
+    hit = np.isfinite(ranges)
+    points = ranges[hit, None] * np.stack([np.cos(angles[hit]), np.sin(angles[hit])], axis=1)
+    outside = np.maximum(np.abs(points) - HALF_BODY_M, 0.0)
+    return float(np.hypot(*outside.T).min(initial=math.inf))
 
 
 class Recorder(Node):
@@ -58,12 +76,15 @@ class Recorder(Node):
         writer('detections', ['stamp', 'marker_id', 'distance_m', 'processing_ms'])
         writer('detection_frames', ['stamp', 'markers', 'detect_ms', 'pose_ms', 'processing_ms'])
         writer('amcl_pose', ['stamp', 'x', 'y', 'yaw', 'var_x', 'var_y', 'var_yaw'])
+        writer('room', ['stamp', 'room_m'])
+        writer('controller', ['stamp', 'controller'])
         for name in ('ekf_odom', 'wheel_odom'):
             writer(name, ['stamp', 'x', 'y', 'yaw'])
 
         self.create_subscription(InspectionResult, '/inspection_results', self._on_result, 50)
         self.create_subscription(FocusScore, '/focus_score', self._on_focus, 50)
         self.create_subscription(MarkerDetectionArray, '/detections', self._on_det, 50)
+        self.create_subscription(LaserScan, '/scan', self._on_scan, qos_profile_sensor_data)
         self.create_subscription(PoseWithCovarianceStamped, '/amcl_pose', self._on_amcl, 50)
         self.create_subscription(Odometry, '/odometry/filtered',
                                  lambda m: self._on_odom('ekf_odom', m), 50)
@@ -76,6 +97,7 @@ class Recorder(Node):
         f.flush()
 
     def _on_result(self, m):
+        self._row('controller', [stamp_s(m.header), self._controller()])
         self._row('inspection_results', [stamp_s(m.header), m.shelf, m.expected_marker_id,
                                          m.observed_marker_id, m.status, m.focus_score,
                                          m.dwell_time_s, m.marker_position_error_m])
@@ -90,6 +112,16 @@ class Recorder(Node):
         for d in m.detections:
             self._row('detections', [stamp_s(m.header), d.marker_id, d.distance_m,
                                      m.processing_time_ms])
+
+    # Nav2's collision monitor only listens to this topic while a network drives, others always may
+    def _controller(self) -> str:
+        listeners = self.get_subscriptions_info_by_topic('/cmd_vel_policy')
+        names = {listener.node_name for listener in listeners}
+        return 'policy' if 'collision_monitor' in names else 'nav2'
+
+    def _on_scan(self, m):
+        self._row('room', [stamp_s(m.header),
+                           room_around(m.ranges, m.angle_min, m.angle_increment)])
 
     def _on_amcl(self, m):
         p, c = m.pose.pose, m.pose.covariance

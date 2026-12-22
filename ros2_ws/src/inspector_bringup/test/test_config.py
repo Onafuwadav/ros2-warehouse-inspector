@@ -1,4 +1,4 @@
-# Checks that the config files the arm, the docking server and the simulation share agree
+# Checks that the config files agree with each other, and that Nav2 starts with the right ones
 
 import importlib.util
 import math
@@ -6,6 +6,12 @@ import pathlib
 import subprocess
 import xml.etree.ElementTree as ElementTree
 
+from inspector_learning.observation import MAX_SPEED
+from launch import LaunchContext
+from launch.actions import IncludeLaunchDescription
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.utilities import perform_substitutions
+from launch_ros.actions import Node
 import pytest
 import yaml
 
@@ -105,3 +111,44 @@ def test_boxes_start_in_different_slots_and_known_colours():
     assert len(set(starts)) == len(starts)
     assert all(0 <= slot < len(slots[station]) for station, slot in starts)
     assert {box['colour'] for box in stock['boxes']} <= set(stock['colours'])
+
+
+# launch arguments -> Nav2's parameters from navigation.launch.py, and if policy_node starts
+def navigation(**arguments) -> tuple:
+    source = PythonLaunchDescriptionSource(str(PKG / 'launch' / 'navigation.launch.py'))
+    context = LaunchContext()
+    entities = source.get_launch_description(context).entities
+    for entity in entities:
+        if hasattr(entity, 'default_value'):
+            context.launch_configurations[entity.name] = arguments.get(
+                entity.name, perform_substitutions(context, entity.default_value))
+    # The simulation is wrapped in a group, so Nav2 is the only launch file at the top
+    nav2, = (e for e in entities if isinstance(e, IncludeLaunchDescription))
+    params_file = perform_substitutions(
+        context, [dict(nav2.launch_arguments)['params_file']])
+    policy, = (e for e in entities
+               if isinstance(e, Node) and e.node_executable == 'policy_node')
+    params = yaml.safe_load(pathlib.Path(params_file).read_text())
+    return params, policy.condition.evaluate(context)
+
+
+@pytest.mark.parametrize('arguments, topic, policy_runs', [
+    ({}, 'cmd_vel_smoothed', False), ({'controller': 'policy'}, 'cmd_vel_policy', True),
+    ({'controller': 'policy', 'arm': 'true'}, 'cmd_vel_policy', True)])
+def test_robot_listens_to_the_chosen_controller(arguments, topic, policy_runs):
+    params, runs = navigation(**arguments)
+    assert params['collision_monitor']['ros__parameters']['cmd_vel_in_topic'] == topic
+    assert runs == policy_runs
+    # The arm's looser goal tolerance survives the change
+    checker = params['controller_server']['ros__parameters']['general_goal_checker']
+    assert checker['xy_goal_tolerance'] == (0.2 if 'arm' in arguments else 0.05)
+
+
+def test_policy_drives_within_nav2s_limits():
+    smoother = load('nav2_params.yaml')['velocity_smoother']['ros__parameters']
+    policy = yaml.safe_load(
+        (PKG.parent / 'inspector_learning' / 'config' / 'policy.yaml').read_text())
+    # Nav2 also lists sideways motion, which this robot does not have
+    assert list(MAX_SPEED) == [smoother['max_velocity'][0], smoother['max_velocity'][2]]
+    assert policy['policy_node']['ros__parameters']['max_accel'] == [
+        smoother['max_accel'][0], smoother['max_accel'][2]]
