@@ -8,8 +8,9 @@
 import argparse
 import math
 import pathlib
+import re
 
-from common import metadata, read_csv, rel, RUNS_DIR, write_result
+from common import load_waypoints, metadata, read_csv, rel, RUNS_DIR, write_result
 import nav_success
 
 # Less room than this counts as touching, since the laser is only right to about 1 cm (m)
@@ -19,32 +20,43 @@ SAME_COLLISION_S = 2.0
 
 
 # controller, number of laps -> folders of its newest laps in name order, unfinished ones as well
-# Raises SystemExit if there are fewer laps, or if one was recorded without the laser
+# Raises SystemExit if there are fewer laps, or if one was recorded without what is compared
 def newest_laps(controller: str, count: int, runs_dir: pathlib.Path) -> list:
-    laps = [lap for prefix in ('', 'unfinished_')
-            for lap in runs_dir.glob(f'{prefix}{controller}_*')]
+    # Numbers only, so that laps of nav2_slow are not taken for laps of nav2
+    name = re.compile(rf'(unfinished_)?{re.escape(controller)}_\d+')
+    laps = [lap for lap in runs_dir.glob('*') if name.fullmatch(lap.name)]
     if len(laps) < count:
         raise SystemExit(f'{controller} has {len(laps)} laps, not {count}')
     for lap in laps:
-        if not (lap / 'room.csv').exists():
-            raise SystemExit(f'{lap.name} has no room.csv, so record it again')
+        for table in ('room.csv', 'controller.csv'):
+            if not (lap / table).exists():
+                raise SystemExit(f'{lap.name} has no {table}, so record it again')
     newest = sorted(laps, key=lambda lap: (lap / 'room.csv').stat().st_mtime_ns)[-count:]
     return sorted(newest)
 
 
+def is_finished(lap: pathlib.Path) -> bool:
+    return not lap.name.startswith('unfinished_')
+
+
 # lap folder -> its rows as (name, inspection results, room)
-# Raises SystemExit if the lap has no data, or if another controller drove
+# Raises SystemExit if a finished lap is not a whole one, or if another controller drove
 def read_lap(lap: pathlib.Path, controller: str) -> tuple:
+    results = read_csv(lap / 'inspection_results.csv')
+    stops = len(load_waypoints())
+    if is_finished(lap) and len(results) != stops:
+        raise SystemExit(f'{lap.name} has {len(results)} of {stops} waypoints')
     drivers = {row['controller'] for row in read_csv(lap / 'controller.csv')}
     # Every trained network drives through policy_node
-    expected = 'nav2' if controller == 'nav2' else 'policy'
-    if drivers != {expected}:
-        raise SystemExit(f"{lap.name} was driven by {' and '.join(sorted(drivers)) or 'nobody'}, "
+    expected = 'nav2' if controller.startswith('nav2') else 'policy'
+    # A lap that failed before its first waypoint does not say who drove
+    if drivers - {expected}:
+        raise SystemExit(f"{lap.name} was driven by {' and '.join(sorted(drivers))}, "
                          f'not by {expected}')
     room = read_csv(lap / 'room.csv')
     if not room:
         raise SystemExit(f'{lap.name} has no laser scans')
-    return lap.name, read_csv(lap / 'inspection_results.csv'), room
+    return lap.name, results, room
 
 
 # rows of room.csv in time order -> how many times the robot touched something
@@ -68,38 +80,42 @@ def lap_rows(controller: str, laps: list) -> list:
         for name, results, room in laps]
 
 
-# the same laps, their rows, and how many more did not finish -> one row for the controller
-def summarise(controller: str, laps: list, rows: list, unfinished: int) -> dict:
-    total = nav_success.compute({name: results for name, results, _ in laps})['total']
+# controller name, its finished and its unfinished laps -> one row for the controller
+# An unfinished lap has no time to compare, but its collisions count as well
+def summarise(controller: str, finished: list, unfinished: list) -> dict:
+    total = nav_success.compute({name: results for name, results, _ in finished})['total']
+    rooms = [room for _, _, room in finished + unfinished]
     return {
-        'controller': controller, 'laps': len(laps), 'unfinished_laps': unfinished,
+        'controller': controller, 'laps': len(finished), 'unfinished_laps': len(unfinished),
         **{key: total[key] for key in ('attempted', 'success_rate', 'mean_lap_s',
                                        'mean_time_to_goal_s', 'max_time_to_goal_s')},
-        'collisions': sum(r['collisions'] for r in rows),
-        'least_room_cm': least_room_cm([row for _, _, room in laps for row in room])}
+        'collisions': sum(count_collisions(room) for room in rooms),
+        'least_room_cm': least_room_cm([row for room in rooms for row in room])}
 
 
 def main():
     parser = argparse.ArgumentParser(description='Compare controllers over the same laps')
-    parser.add_argument('controllers', nargs='+', help='prefixes of the laps, such as nav2')
+    parser.add_argument('controllers', nargs='+',
+                        help='prefixes of the laps without the last _, those that start with nav2 '
+                             'are driven by Nav2 and all others by a network')
     parser.add_argument('--runs', type=int, default=10)
     parser.add_argument('--runs-dir', type=pathlib.Path, default=RUNS_DIR)
     args = parser.parse_args()
     if args.runs < 1:
         parser.error('--runs must be at least 1')
+    if len(set(args.controllers)) < len(args.controllers):
+        parser.error('each controller can only be named once')
 
     all_runs, summaries, table = [], [], []
     for controller in args.controllers:
         runs = newest_laps(controller, args.runs, args.runs_dir)
-        # An unfinished lap has no lap time to compare, so it is counted instead of left out
-        finished = [run for run in runs if not run.name.startswith('unfinished_')]
+        finished = [read_lap(run, controller) for run in runs if is_finished(run)]
+        unfinished = [read_lap(run, controller) for run in runs if not is_finished(run)]
         if not finished:
             raise SystemExit(f'{controller} did not finish any of its {len(runs)} laps')
-        laps = [read_lap(run, controller) for run in finished]
-        rows = lap_rows(controller, laps)
         all_runs += runs
-        summaries.append(summarise(controller, laps, rows, len(runs) - len(finished)))
-        table += rows
+        summaries.append(summarise(controller, finished, unfinished))
+        table += lap_rows(controller, finished)
 
     out = write_result('learning', metadata(__file__, all_runs), {'controllers': summaries}, table)
     print(f'wrote {rel(out)}')

@@ -42,13 +42,11 @@ def yaw(q):
 
 
 # laser ranges (m), angle of the first and between two (rad) -> room around the robot's body (m)
-# 0 when something touches it or is too close to measure, infinite when no beam hits anything
+# 0 when something touches it, infinite when no beam hits anything
 def room_around(ranges, first: float, step: float) -> float:
     ranges = np.asarray(ranges, dtype=float)
-    # The laser says minus infinite for closer than it can measure, which is inside the body
-    if np.isneginf(ranges).any():
-        return 0.0
     angles = first + step * np.arange(len(ranges))
+    # Minus infinite is closer than the laser can measure, which is only the robot's own arm column
     hit = np.isfinite(ranges)
     points = ranges[hit, None] * np.stack([np.cos(angles[hit]), np.sin(angles[hit])], axis=1)
     outside = np.maximum(np.abs(points) - HALF_BODY_M, 0.0)
@@ -115,9 +113,9 @@ class Recorder(Node):
             self._row('detections', [stamp_s(m.header), d.marker_id, d.distance_m,
                                      m.processing_time_ms])
 
-    # Only policy_node publishes this topic, so without it Nav2's own controller drives
+    # Nav2's collision monitor, the last step before the wheels, listens to one of the two
     def _controller(self) -> str:
-        return 'policy' if self.count_publishers('/cmd_vel_policy') else 'nav2'
+        return 'policy' if self.count_subscribers('/cmd_vel_policy') else 'nav2'
 
     def _on_scan(self, m):
         self._row('room', [stamp_s(m.header),

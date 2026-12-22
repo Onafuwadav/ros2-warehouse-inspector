@@ -274,9 +274,14 @@ def test_sha_is_dirty_for_code_but_not_for_results(tmp_path):
 
 
 # Real messages through the recorder, so a renamed CSV column breaks the scripts that read it
-def test_results_scripts_read_what_the_recorder_writes(tmp_path):
+@pytest.mark.parametrize('listeners, controller', [(0, 'nav2'), (1, 'policy')])
+def test_results_scripts_read_what_the_recorder_writes(
+        tmp_path, monkeypatch, listeners, controller):
+    monkeypatch.setattr(compare_controllers, 'load_waypoints', lambda: [{}])
     rclpy.init()
     recorder = record_run.Recorder(tmp_path / 'blur0_01')
+    # The collision monitor only listens to this topic while a network drives
+    recorder.count_subscribers = {'/cmd_vel_policy': listeners}.get
     try:
         result = InspectionResult(shelf='shelf_A1', dwell_time_s=0.5, marker_position_error_m=0.03)
         result.header.stamp.sec = 7
@@ -294,7 +299,7 @@ def test_results_scripts_read_what_the_recorder_writes(tmp_path):
     rows = common.read_csv(runs[0] / 'inspection_results.csv')
     assert detection_rate.summarise(sigma, 1, rows)['mean_position_error_cm'] == 3.0
     assert nav_success.compute({'blur0_01': rows})['total']['mean_dwell_s'] == 0.5
-    _, _, room = compare_controllers.read_lap(runs[0], 'nav2')
+    _, _, room = compare_controllers.read_lap(runs[0], controller)
     assert compare_controllers.least_room_cm(room) == 100.0
     stages = perception_latency.compute(runs, 10.0)['stages']
     assert [stage['mean_ms'] for stage in stages] == [5.0, 1.0, 2.0]
@@ -316,8 +321,9 @@ def test_room_without_echoes_is_infinite():
     assert record_run.room_around([], 0.0, 1.0) == math.inf
 
 
-def test_echo_too_close_to_measure_is_a_touch():
-    assert record_run.room_around([-math.inf, 3.0], 0.0, 1.0) == 0.0
+# Its own arm column stands closer to the laser than it can measure
+def test_the_robot_does_not_touch_itself():
+    assert record_run.room_around([-math.inf, 1.1325], -0.1, 0.1) == pytest.approx(1.0)
 
 
 @pytest.mark.parametrize('touches, expected', [
@@ -336,10 +342,12 @@ def test_controller_summary():
              [{'stamp': '1', 'room_m': '0.0'}, {'stamp': '2', 'room_m': '0.3'}]),
             ('nav2_02', results((10, 0), (30, 0), (50, 0)), [{'stamp': '1', 'room_m': '0.123'}])]
     rows = compare_controllers.lap_rows('nav2', laps)
-    assert compare_controllers.summarise('nav2', laps, rows, 1) == {
+    # Cut off before its first waypoint, after touching something
+    cut_off = [('unfinished_nav2_03', [], [{'stamp': '1', 'room_m': '0.0'}])]
+    assert compare_controllers.summarise('nav2', laps, cut_off) == {
         'controller': 'nav2', 'laps': 2, 'unfinished_laps': 1, 'attempted': 6,
         'success_rate': 83.3, 'mean_lap_s': 30.0, 'mean_time_to_goal_s': 15.7,
-        'max_time_to_goal_s': 19.0, 'collisions': 1, 'least_room_cm': 0.0}
+        'max_time_to_goal_s': 19.0, 'collisions': 2, 'least_room_cm': 0.0}
     assert [(r['run'], r['collisions'], r['least_room_cm']) for r in rows] == [
         ('nav2_01', 1, 0.0), ('nav2_02', 0, 12.3)]
     # Infinity is not valid in a json file
@@ -350,15 +358,15 @@ def test_controller_summary():
 @pytest.fixture
 def compare(tmp_path, monkeypatch):
     monkeypatch.setattr(common, 'RESULTS_DIR', tmp_path)
+    monkeypatch.setattr(compare_controllers, 'load_waypoints', lambda: [{}, {}])
 
-    def run(names, runs, controller=None, room='10,0.05\n'):
+    def run(names, runs, controller=None, room='10,0.05\n', results='10,0,1\n30,0,1\n'):
         for order, name in enumerate(names):
             lap = tmp_path / 'runs' / name
             lap.mkdir(parents=True)
             drives = controller or ('nav2' if 'nav2' in name else 'policy')
             (lap / 'controller.csv').write_text(f'stamp,controller\n10,{drives}\n')
-            (lap / 'inspection_results.csv').write_text(
-                'stamp,status,dwell_s\n10,0,1\n30,0,1\n')
+            (lap / 'inspection_results.csv').write_text(f'stamp,status,dwell_s\n{results}')
             (lap / 'room.csv').write_text(f'stamp,room_m\n{room}')
             os.utime(lap / 'room.csv', (order, order))
         monkeypatch.setattr(sys, 'argv', [
@@ -370,8 +378,9 @@ def compare(tmp_path, monkeypatch):
 
 
 def test_unfinished_laps_count_among_the_newest(compare):
+    # The newest laps by far belong to another controller with a longer name
     result = compare(['unfinished_imitation_01', 'nav2_01', 'nav2_02', 'nav2_03',
-                      'unfinished_imitation_02', 'imitation_03'], 2)
+                      'unfinished_imitation_02', 'imitation_03', 'imitation_v2_01'], 2)
     assert [(r['controller'], r['laps'], r['unfinished_laps'])
             for r in result['metrics']['controllers']] == [('nav2', 2, 0), ('imitation', 1, 1)]
     # A name that the README does not know yet stays as it is
@@ -387,16 +396,49 @@ def test_unfinished_laps_count_among_the_newest(compare):
     (['nav2_01'], {}, 'imitation has 0 laps, not 1'),
     (['nav2_01', 'unfinished_imitation_01'], {}, 'did not finish any of its 1 laps'),
     (['nav2_01', 'imitation_01'], {'controller': 'nav2'}, 'imitation_01 was driven by nav2'),
+    (['nav2_01', 'unfinished_imitation_01'], {'controller': 'nav2'}, 'imitation_01 was driven by'),
+    (['nav2_01', 'imitation_01'], {'results': '10,0,1\n'}, 'nav2_01 has 1 of 2 waypoints'),
     (['nav2_01', 'imitation_01'], {'room': ''}, 'nav2_01 has no laser scans')])
 def test_laps_that_cannot_be_compared_are_refused(compare, names, options, reason):
     with pytest.raises(SystemExit, match=reason):
         compare(names, 1, **options)
 
 
-def test_lap_recorded_without_the_laser_is_refused(tmp_path):
+@pytest.mark.parametrize('tables, missing', [([], 'room.csv'), (['room.csv'], 'controller.csv')])
+def test_lap_of_an_older_recorder_is_refused(tmp_path, tables, missing):
     (tmp_path / 'nav2_01').mkdir()
-    with pytest.raises(SystemExit, match='nav2_01 has no room.csv'):
+    for table in tables:
+        (tmp_path / 'nav2_01' / table).touch()
+    with pytest.raises(SystemExit, match=f'nav2_01 has no {missing}'):
         compare_controllers.newest_laps('nav2', 1, tmp_path)
+
+
+def test_controller_named_twice_is_refused(monkeypatch, capsys):
+    monkeypatch.setattr(sys, 'argv', ['compare_controllers.py', 'nav2', 'nav2'])
+    with pytest.raises(SystemExit):
+        compare_controllers.main()
+    assert 'only be named once' in capsys.readouterr().err
+
+
+# Stand-ins for the recorder and for the robot, which finishes the lap or ends the script instead
+@pytest.mark.parametrize('robot, left', [
+    ('echo "Goal finished with status: SUCCEEDED"', 'nav2_01'),
+    ('echo "Goal finished with status: ABORTED"', 'unfinished_nav2_01'),
+    ('kill -TERM "$(cat script)"', 'unfinished_nav2_01')])
+def test_only_whole_laps_get_their_final_name(tmp_path, robot, left):
+    for name, text in (
+            ('python3', 'mkdir -p "eval/runs/$3" && exec /usr/bin/sleep 10'), ('ros2', robot),
+            ('sleep', 'exec /usr/bin/sleep "0.$1"')):
+        stand_in = tmp_path / name
+        stand_in.write_text(f'#!/bin/bash\n{text}\n')
+        stand_in.chmod(0o755)
+    # Left by an earlier try at the same lap
+    (tmp_path / 'eval' / 'runs' / 'unfinished_nav2_01').mkdir(parents=True)
+    script = common.REPO_ROOT / 'eval' / 'run_laps.sh'
+    subprocess.run(
+        ['bash', '-c', 'echo $$ > script; exec bash "$0" 1 nav2_', str(script)], cwd=tmp_path,
+        env={**os.environ, 'PATH': f"{tmp_path}:{os.environ['PATH']}"}, timeout=30, check=False)
+    assert [run.name for run in (tmp_path / 'eval' / 'runs').iterdir()] == [left]
 
 
 # Ten trials of every seed, with the config files the simulation uses

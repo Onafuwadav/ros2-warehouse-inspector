@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Record N patrol laps as eval/runs/<prefix>01..<prefix>NN, exits 1 if any lap did not finish
-# An unfinished lap is kept as eval/runs/unfinished_<name>, where no results script counts it
+# An unfinished lap is kept as eval/runs/unfinished_<name>, only compare_controllers.py counts it
 # Needs sim, Nav2 and inspection nodes already running
 
 # Usage from the repo root:
@@ -19,7 +19,9 @@ failed=0
 for ((lap = 1; lap <= N; lap++)); do
   run_id=$(printf '%s%02d' "$PREFIX" "$lap")
   echo "=== ${run_id} ==="
-  python3 eval/record_run.py --run-id "$run_id" &
+  rm -rf "eval/runs/${run_id}" "eval/runs/unfinished_${run_id}"
+  # Under this name until the end, so a lap that is cut off never counts as finished
+  python3 eval/record_run.py --run-id "unfinished_${run_id}" &
   REC=$!
   # Give the recorder time to subscribe before the first result
   sleep 3
@@ -44,11 +46,10 @@ for ((lap = 1; lap <= N; lap++)); do
   for _ in 1 2 3 4 5; do kill -0 "$REC" 2>/dev/null || break; sleep 1; done
   kill -KILL "$REC" 2>/dev/null || true
   wait "$REC" 2>/dev/null || true
-  # From an earlier try at the same lap
-  rm -rf "eval/runs/unfinished_${run_id}"
-  if [ "$finished" -eq 0 ]; then
+  if [ "$finished" -eq 1 ]; then
+    mv "eval/runs/unfinished_${run_id}" "eval/runs/${run_id}"
+  else
     failed=1
-    mv "eval/runs/${run_id}" "eval/runs/unfinished_${run_id}"
   fi
 done
 exit "$failed"
