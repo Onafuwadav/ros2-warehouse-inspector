@@ -1,6 +1,6 @@
 # Collects what Nav2 and the robot publish into the inputs of the policy
 
-# Subscribes: scan, plan, follow_path/_action/status, and TF from map to base_footprint
+# Subscribes: scan, plan, follow_path/_action/status, and TF from the plan to the robot
 
 import math
 from typing import NamedTuple
@@ -31,7 +31,7 @@ def yaw_of(q) -> float:
 
 class NavInputs:
 
-    # A laser scan older than max_age_s (s) counts as missing
+    # A laser scan or robot position older than max_age_s (s) counts as missing
     def __init__(self, node: Node, max_age_s: float):
         self._node = node
         self._max_age_s = max_age_s
@@ -39,10 +39,10 @@ class NavInputs:
         self._following = False
         self._tf = Buffer()
         self._tf_listener = TransformListener(self._tf, node)
-        node.create_subscription(LaserScan, '/scan', self._on_scan, qos_profile_sensor_data)
-        node.create_subscription(Path, '/plan', self._on_plan, 10)
+        node.create_subscription(LaserScan, 'scan', self._on_scan, qos_profile_sensor_data)
+        node.create_subscription(Path, 'plan', self._on_plan, 10)
         node.create_subscription(
-            GoalStatusArray, '/follow_path/_action/status', self._on_status,
+            GoalStatusArray, 'follow_path/_action/status', self._on_status,
             qos_profile_action_status_default)
 
     # True while Nav2 has its controller follow a path, so not while it recovers or stands
@@ -65,6 +65,7 @@ class NavInputs:
         return (self._node.get_clock().now() - Time.from_msg(stamp)).nanoseconds * 1e-9
 
     # -> Inputs, or the reason why there are none right now
+    # Raises ValueError if the laser scan has too few ranges
     def read(self) -> Inputs | str:
         if self._scan is None or self._age(self._scan.header.stamp) > self._max_age_s:
             return 'no recent laser scan'
@@ -72,10 +73,14 @@ class NavInputs:
             return 'no path yet'
         try:
             tf = self._tf.lookup_transform(
-                self._plan.header.frame_id, 'base_footprint', Time()).transform
+                self._plan.header.frame_id, 'base_footprint', Time())
         except TransformException as e:
             return f'no robot position: {e}'
-        pose = (tf.translation.x, tf.translation.y, yaw_of(tf.rotation))
+        # The newest position known can still be an old one
+        if self._age(tf.header.stamp) > self._max_age_s:
+            return 'no recent robot position'
+        position = tf.transform.translation
+        pose = (position.x, position.y, yaw_of(tf.transform.rotation))
         end = self._plan.poses[-1].pose
         return Inputs(
             scan=bin_scan(self._scan.ranges),

@@ -5,5 +5,7 @@ policy_node:
     rate_hz: 20.0
     # Largest change per second, forward (m/s^2) and turning (rad/s^2), like Nav2's velocity smoother
     max_accel: [2.5, 3.2]
-    # Without newer sensor data than this the robot stops (s)
+    # Without a newer laser scan and robot position than this the robot stops (s)
     max_input_age_s: 0.5
+    # It also stops if Nav2's controller is silent for this long, like Nav2's velocity smoother (s)
+    max_nav2_silence_s: 1.0

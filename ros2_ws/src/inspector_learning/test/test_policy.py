@@ -1,7 +1,9 @@
 # Unit tests for running the network and keeping its commands within the robot's limits
 
 import pathlib
+import types
 
+import cv2
 from inspector_learning.observation import MAX_SPEED, OBSERVATION_SIZE
 from inspector_learning.policy import limit_change, Policy
 import numpy as np
@@ -24,8 +26,29 @@ def test_missing_and_broken_models_are_refused(tmp_path):
     broken = tmp_path / 'broken.onnx'
     broken.write_bytes(b'not a network')
     for path in (tmp_path / 'missing.onnx', broken):
-        with pytest.raises(RuntimeError, match=path.name):
+        with pytest.raises(RuntimeError, match=path.name) as refused:
             Policy(path)
+        # Messages end up in logs, which show no folders of the machine
+        assert str(tmp_path) not in str(refused.value)
+
+
+# A network that fails like OpenCV does when the number of inputs is wrong, or gives three numbers
+@pytest.mark.parametrize('answer', [None, np.zeros((1, 3))])
+def test_models_for_something_else_are_refused(monkeypatch, answer):
+    def forward():
+        if answer is None:
+            raise cv2.error('wrong size')
+        return answer
+    monkeypatch.setattr(cv2.dnn, 'readNetFromONNX', lambda file: types.SimpleNamespace(
+        setInput=lambda blob: None, forward=forward))
+    with pytest.raises(RuntimeError, match='other.onnx' if answer is None else r'\(3,\)'):
+        Policy(pathlib.Path('other.onnx'))
+
+
+def test_network_that_fails_while_driving_is_reported():
+    policy = Policy(MODEL)
+    with pytest.raises(ValueError, match='network failed'):
+        policy.act(np.zeros(OBSERVATION_SIZE + 2, dtype=np.float32))
 
 
 @pytest.mark.parametrize('answer, expected', [

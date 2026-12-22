@@ -2,9 +2,11 @@
 
 import math
 import pathlib
+import types
 
 from action_msgs.msg import GoalStatus, GoalStatusArray
 from geometry_msgs.msg import PoseStamped, TransformStamped, Twist
+from inspector_learning import policy_node
 from inspector_learning.nav_inputs import yaw_of
 from inspector_learning.policy_node import PolicyNode
 from nav_msgs.msg import Path
@@ -12,16 +14,23 @@ import numpy as np
 import pytest
 import rclpy
 from rclpy.parameter import Parameter
+from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
 
 MODEL = str(pathlib.Path(__file__).resolve().parents[1] / 'models' / 'imitation.onnx')
 
 
 # Node with a network that always wants half speed ahead, and a list of what it publishes
+# Its clock stands still until a test moves time_s
 @pytest.fixture
 def node():
     rclpy.init()
     node = PolicyNode(parameter_overrides=[Parameter('model', value=MODEL)])
+    node.time_s = 100.0
+    node.get_clock = lambda: types.SimpleNamespace(now=lambda: Time(
+        nanoseconds=round(node.time_s * 1e9), clock_type=rclpy.clock.ClockType.ROS_TIME))
+    node._last_time = node._nav2_time = Time(
+        nanoseconds=0, clock_type=rclpy.clock.ClockType.ROS_TIME)
     node.sent = []
     node._pub.publish = lambda msg: node.sent.append((msg.linear.x, msg.angular.z))
     node.asked = []
@@ -42,11 +51,13 @@ def set_following(node, *statuses):
         status_list=[GoalStatus(status=status) for status in statuses]))
 
 
-# Hands the node everything it needs, with a laser scan age_s old
-def feed(node, age_s=0.0):
-    stamp = (node.get_clock().now() - rclpy.duration.Duration(seconds=age_s)).to_msg()
+# Hands the node everything it needs, with a laser scan and robot position this old (s)
+def feed(node, scan_age_s=0.0, position_age_s=0.0):
+    def stamp(age_s):
+        return (node.get_clock().now() - rclpy.duration.Duration(seconds=age_s)).to_msg()
+    node._nav2_time = node.get_clock().now()
     scan = LaserScan(ranges=[1.0] * 360)
-    scan.header.stamp = stamp
+    scan.header.stamp = stamp(scan_age_s)
     path = Path()
     path.header.frame_id = 'map'
     for i in range(41):
@@ -54,7 +65,8 @@ def feed(node, age_s=0.0):
         pose.pose.position.x = 0.05 * i
         path.poses.append(pose)
     tf = TransformStamped()
-    tf.header.stamp, tf.header.frame_id, tf.child_frame_id = stamp, 'map', 'base_footprint'
+    tf.header.stamp, tf.header.frame_id, tf.child_frame_id = (
+        stamp(position_age_s), 'map', 'base_footprint')
     tf.transform.rotation.w = 1.0
     node._inputs._on_scan(scan)
     node._inputs._on_plan(path)
@@ -94,15 +106,59 @@ def test_nav2_drives_during_recoveries(node, statuses):
 def test_old_or_missing_inputs_stop_the_robot(node):
     set_following(node, GoalStatus.STATUS_EXECUTING)
     node._drive()
-    feed(node, age_s=5.0)
+    feed(node, position_age_s=5.0)
     node._drive()
-    assert node.sent == [(0.0, 0.0)] * 2
+    feed(node, scan_age_s=5.0)
+    node._drive()
+    assert node.sent == [(0.0, 0.0)] * 3
     assert node.asked == []
+    node.time_s += 0.05
     feed(node)
     # An empty path keeps the last one, since Nav2 is about to give up by itself
     node._inputs._on_plan(Path())
     node._drive()
     assert node.sent[-1] == pytest.approx((0.13, 0.0))
+
+
+# A laser scan that does not fit must not end the node, because the robot would drive on
+def test_short_scan_stops_the_robot(node):
+    set_following(node, GoalStatus.STATUS_EXECUTING)
+    feed(node)
+    node._inputs._scan.ranges = [1.0] * 10
+    node._drive()
+    assert node.sent == [(0.0, 0.0)]
+
+
+def test_robot_stops_when_nav2s_controller_goes_silent(node):
+    set_following(node, GoalStatus.STATUS_EXECUTING)
+    for silence_s, driving in ((0.9, True), (1.1, False)):
+        feed(node)
+        node._nav2_time -= rclpy.duration.Duration(seconds=silence_s)
+        node._drive()
+        assert (node.sent[-1] != (0.0, 0.0)) == driving
+
+
+def test_silence_before_a_path_does_not_count(node):
+    set_following(node)
+    node._drive()
+    set_following(node, GoalStatus.STATUS_ACCEPTED)
+    nav2_time = node._nav2_time
+    feed(node)
+    node._nav2_time = nav2_time
+    node._drive()
+    assert node.sent == [pytest.approx((0.13, 0.0))]
+
+
+def test_command_that_is_not_finite_stops_the_robot(node):
+    set_following(node)
+    node._on_nav2_command(twist(math.nan))
+    assert node.sent == [(0.0, 0.0)]
+    # And the next good one is not spoilt by it
+    node._on_nav2_command(twist(-0.05))
+    assert node.sent[-1] == (0.0, 0.0)
+    node.time_s += 0.05
+    node._on_nav2_command(twist(-0.05))
+    assert node.sent[-1] == (-0.05, 0.0)
 
 
 def test_refused_observation_stops_the_robot(node):
@@ -119,14 +175,40 @@ def test_speed_builds_up_within_the_limit(node):
     node._max_accel = np.array([1.0, 1.0])
     set_following(node, GoalStatus.STATUS_EXECUTING)
     feed(node)
-    node._last_time = node.get_clock().now() - rclpy.duration.Duration(seconds=0.05)
+    # After standing for a while the first step is the one of two periods, 0.1 s
     node._drive()
-    # At least the 0.05 m/s of 0.05 s, and less than the 0.13 m/s the network wants
-    assert 0.05 <= node.sent[0][0] < 0.13
+    node.time_s += 0.02
+    node._drive()
+    node.time_s += 0.05
+    node._drive()
+    assert [speed for speed, _ in node.sent] == pytest.approx([0.1, 0.12, 0.13])
+    # Nav2 takes over with the opposite in mind
+    set_following(node, GoalStatus.STATUS_ABORTED)
+    node.time_s += 0.05
+    node._on_nav2_command(twist(-0.26))
+    assert node.sent[-1][0] == pytest.approx(0.08)
+
+
+@pytest.mark.parametrize('end', [KeyboardInterrupt, RuntimeError])
+def test_robot_is_stopped_when_the_node_ends(monkeypatch, end):
+    sent = []
+
+    def spin(node):
+        node._send = lambda speed: sent.append(tuple(speed))
+        raise end
+    monkeypatch.setattr(policy_node.rclpy, 'spin', spin)
+    arguments = ['--ros-args', '-p', f'model:={MODEL}']
+    if end is KeyboardInterrupt:
+        policy_node.main(arguments)
+    else:
+        with pytest.raises(end):
+            policy_node.main(arguments)
+    assert sent == [(0.0, 0.0)]
 
 
 @pytest.mark.parametrize('params', [
-    {'rate_hz': 0.0}, {'max_input_age_s': 0.0}, {'max_accel': [1.0]}, {'max_accel': [1.0, -1.0]}])
+    {'rate_hz': 0.0}, {'max_input_age_s': 0.0}, {'max_nav2_silence_s': 0.0},
+    {'max_accel': [1.0]}, {'max_accel': [1.0, -1.0]}])
 def test_bad_settings_stop_the_node(params):
     rclpy.init()
     try:

@@ -1,4 +1,4 @@
-# Checks that the config files the arm, the docking server and the simulation share agree
+# Checks that the config files agree with each other, and that Nav2 starts with the right ones
 
 import importlib.util
 import math

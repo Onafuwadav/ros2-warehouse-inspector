@@ -60,7 +60,6 @@ def goal_ahead(goal, pose) -> np.ndarray:
 
 
 # sectors from bin_scan, points from path_ahead, goal from goal_ahead -> OBSERVATION_SIZE numbers
-# Laser ranges go in as nearness, so that a centimetre counts for more beside a shelf than far away
 # The robot's own speed is left out, because a network that sees it just learns to repeat it
 def observe(scan, path, goal) -> np.ndarray:
     distance = math.hypot(goal[0], goal[1])
@@ -69,6 +68,7 @@ def observe(scan, path, goal) -> np.ndarray:
     nearness = max(0.0, 1.0 - distance / NEAR_GOAL_M)
     heading = nearness * np.array([math.sin(goal[2]), math.cos(goal[2])])
     return np.concatenate([
+        # As nearness, a centimetre counts for more beside a shelf than far away
         CLOSE_M / np.maximum(scan, CLOSE_M / 2),
         np.asarray(path)[list(SEEN_POINTS)].ravel() / PATH_LENGTH_M,
         offset, heading,
