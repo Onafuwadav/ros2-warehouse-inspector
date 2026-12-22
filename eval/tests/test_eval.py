@@ -453,13 +453,15 @@ def test_a_stopped_run_is_kept_apart(run_main, tmp_path):
 
 
 @pytest.mark.parametrize('name', ['', '.', '..', '../run', 'a/b', '/run', '.hidden', 'a b'])
-def test_run_names_cannot_lead_out_of_the_runs_folder(run_main, name):
+def test_run_names_cannot_lead_out_of_the_runs_folder(run_main, capsys, name):
     with pytest.raises(SystemExit):
         run_main(FakeWarehouse(), '--run-id', name)
+    assert 'invalid run_name value' in capsys.readouterr().err
 
 
 # move_box server as an action client sees it; script holds how each wait for it ends:
 # a value it answers, None for no answer in time, or an exception
+# Brings its own clock, so that waiting for nothing takes no time
 class FakeRobot:
 
     accepted = True
@@ -467,6 +469,7 @@ class FakeRobot:
     def __init__(self, script: list):
         self.script = script
         self.cancels = 0
+        self.now_s = 0.0
 
     def send_goal_async(self, _):
         return rclpy.task.Future()
@@ -478,14 +481,14 @@ class FakeRobot:
         self.cancels += 1
 
     def wait(self, _, future, timeout_sec):
-        assert timeout_sec > 0
-        # A real one returns at once for an answer it already has
-        if future.done():
-            return
+        # Longer, and Ctrl+C goes unnoticed for that long
+        assert 0 < timeout_sec <= 1
         end = self.script.pop(0)
         if isinstance(end, BaseException):
             raise end
-        if end is not None:
+        if end is None:
+            self.now_s += 1e6
+        else:
             future.set_result(self if end == 'accepts' else end)
 
 
@@ -494,6 +497,7 @@ def order(monkeypatch):
     def deliver(robot):
         monkeypatch.setattr(run_deliveries.rclpy, 'create_node', lambda _: None)
         monkeypatch.setattr(run_deliveries.rclpy, 'spin_until_future_complete', robot.wait)
+        monkeypatch.setattr(run_deliveries.time, 'monotonic', lambda: robot.now_s)
         monkeypatch.setattr(run_deliveries, 'ActionClient', lambda *_: robot)
         robot.wait_for_server = lambda _: True
         return run_deliveries.Operator().deliver(
@@ -524,12 +528,18 @@ def test_a_robot_that_stops_answering_is_an_error(order, script, cancels):
     assert robot.cancels == cancels
 
 
-def test_ctrl_c_cancels_the_delivery_and_waits_for_its_end(order):
-    robot = FakeRobot(['accepts', KeyboardInterrupt(), DELIVERED])
+@pytest.mark.parametrize('script, warns', [
+    (['accepts', KeyboardInterrupt(), DELIVERED], False),
+    # Before the robot has accepted the order
+    ([KeyboardInterrupt(), 'accepts', DELIVERED], False),
+    (['accepts', KeyboardInterrupt(), None], True)])
+def test_ctrl_c_cancels_the_delivery_and_waits_for_its_end(order, capsys, script, warns):
+    robot = FakeRobot(script)
     with pytest.raises(KeyboardInterrupt):
         order(robot)
     assert robot.cancels == 1
     assert robot.script == []
+    assert ('may still be moving' in capsys.readouterr().out) == warns
 
 
 # Rows like run_deliveries.py writes: two gets with one box lost, and a stock that never docked

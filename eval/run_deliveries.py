@@ -14,6 +14,7 @@ import math
 import random
 import re
 import subprocess
+import time
 
 from common import load_slots, load_stock, rel, RUNS_DIR
 from inspector_interfaces.action import MoveBox
@@ -46,6 +47,7 @@ DELIVERY_TIMEOUT_S = 900.0
 REPLY_TIMEOUT_S = 20.0
 # A cancelled pick or place still folds the arm first (wall time)
 CANCEL_TIMEOUT_S = 90.0
+WAIT_STEP_S = 0.5
 
 FIELDS = ['trial', 'scenario', 'colour', 'source', 'destination', 'expected', 'outcome',
           'ended_at', 'succeeded', 'slot_error_m', 'knocked', 'picked', 'pick_attempts',
@@ -187,7 +189,10 @@ class Operator:
 
     # future -> its result, or None if there is none in time
     def wait(self, future, timeout_s: float):
-        rclpy.spin_until_future_complete(self.node, future, timeout_sec=timeout_s)
+        deadline = time.monotonic() + timeout_s
+        # In short steps, because Ctrl+C only shows between them if the robot has gone silent
+        while not future.done() and time.monotonic() < deadline:
+            rclpy.spin_until_future_complete(self.node, future, timeout_sec=WAIT_STEP_S)
         return future.result() if future.done() else None
 
     # plan -> MoveBox result, raises RuntimeError if the robot does not take or finish the order
@@ -201,11 +206,12 @@ class Operator:
             reply = handle and self.wait(handle.get_result_async(), DELIVERY_TIMEOUT_S)
         except KeyboardInterrupt:
             print('cancelling the delivery', flush=True)
-            self.call_off(sent)
+            if self.call_off(sent) is None:
+                print('the robot did not confirm it, so it may still be moving', flush=True)
             raise
         reply = reply or self.call_off(sent)
         if reply is None:
-            raise RuntimeError('the delivery did not start, or not end after it was cancelled')
+            raise RuntimeError('the delivery did not start, or did not end after it was cancelled')
         return reply.result
 
     # Cancels an order, even if the robot only accepts it now, so that it does not drive on alone
