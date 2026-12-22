@@ -15,6 +15,8 @@ CONFIG_DIR = REPO_ROOT / 'ros2_ws' / 'src' / 'inspector_bringup' / 'config'
 MARKERS = CONFIG_DIR / 'warehouse_markers.yaml'
 WAYPOINTS = CONFIG_DIR / 'inspection_waypoints.yaml'
 CAMERA = CONFIG_DIR / 'inspection_camera.yaml'
+STOCK = CONFIG_DIR / 'stock.yaml'
+BOX_SLOTS = CONFIG_DIR / 'box_slots.yaml'
 
 
 # return current commit so result can be traced back, with -dirty if any code differs from it
@@ -65,7 +67,19 @@ def load_waypoints(path: pathlib.Path = WAYPOINTS) -> list:
         return yaml.safe_load(f)['waypoints']
 
 
-# reads record_run.py's CSV as list of dicts
+# boxes in the simulation: size_m, colours and where each box starts
+def load_stock(path: pathlib.Path = STOCK) -> dict:
+    with open(path) as f:
+        return yaml.safe_load(f)
+
+
+# station -> box centres [x, y, z] of its slots in the world frame (m)
+def load_slots(path: pathlib.Path = BOX_SLOTS) -> dict:
+    with open(path) as f:
+        return yaml.safe_load(f)
+
+
+# reads a CSV from a run folder as list of dicts
 def read_csv(path: pathlib.Path) -> list:
     with open(path, newline='') as f:
         return list(csv.DictReader(f))
