@@ -7,6 +7,7 @@
 #   python3 learning/train_imitation.py demo_01 dagger_01
 
 import argparse
+import os
 import pathlib
 
 from demo_files import DEMOS_DIR, load_demos, MODELS_DIR, run_name
@@ -224,8 +225,13 @@ def main():
     # The same drives twice would end up in the training and in the test
     if len(set(args.demos)) < len(args.demos):
         parser.error('each demo file can only be used once')
-    if args.output.is_dir():
-        parser.error('--output must be a file')
+    # Checked now, because the network would be lost if it could not be saved after the training
+    try:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        parser.error(f'cannot make the folder of --output: {e.strerror}')
+    if args.output.is_dir() or not os.access(args.output.parent, os.W_OK):
+        parser.error('--output must be a file in a folder that can be written to')
     files = [DEMOS_DIR / f'{run_id}.npz' for run_id in args.demos]
     missing = [file.stem for file in files if not file.exists()]
     if missing:
@@ -250,8 +256,8 @@ def main():
               f'mean error {forward:.4f} m/s {turning:.3f} rad/s')
     try:
         export(network, args.output)
-    except RuntimeError as e:
-        raise SystemExit(f'the network was not saved: {e}') from None
+    except (RuntimeError, OSError) as e:
+        raise SystemExit(f"the network was not saved: {getattr(e, 'strerror', e)}") from None
     print(f'wrote {args.output.name}')
 
 

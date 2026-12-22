@@ -176,15 +176,21 @@ def test_script_refuses_what_it_cannot_train_on(run_main, capsys, arguments, rea
 
 
 def test_script_reports_a_model_that_cannot_be_saved(run_main, tmp_path, monkeypatch, capsys):
-    with pytest.raises(SystemExit):
-        run_main('demo_01', '--output', str(tmp_path))
-    assert '--output must be a file' in capsys.readouterr().err
-
-    def refuse(network, path):
-        raise RuntimeError('OpenCV cannot read it')
-    monkeypatch.setattr(ti, 'export', refuse)
-    with pytest.raises(SystemExit, match='not saved: OpenCV cannot read it'):
-        run_main('demo_01', '--epochs', '1', '--output', str(tmp_path / 'model.onnx'))
+    for output, reason in ((tmp_path, 'must be a file'),
+                           (tmp_path / 'demo_01.npz' / 'model.onnx', 'cannot make the folder')):
+        with pytest.raises(SystemExit):
+            run_main('demo_01', '--output', str(output))
+        printed = capsys.readouterr().err
+        assert reason in printed
+        assert str(tmp_path) not in printed
+    for error, reason in ((RuntimeError('OpenCV cannot read it'), 'OpenCV cannot read it'),
+                          (OSError(28, 'No space left', str(tmp_path)), 'No space left')):
+        def refuse(network, path, error=error):
+            raise error
+        monkeypatch.setattr(ti, 'export', refuse)
+        with pytest.raises(SystemExit) as ended:
+            run_main('demo_01', '--epochs', '1', '--output', str(tmp_path / 'model.onnx'))
+        assert str(ended.value) == f'the network was not saved: {reason}'
 
 
 def test_failed_export_keeps_the_old_model(tmp_path, monkeypatch):
