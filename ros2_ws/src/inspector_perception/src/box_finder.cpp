@@ -77,11 +77,9 @@ std::vector<FoundBox> BoxFinder::find(
 {
   const double fx = camera_matrix(0, 0);
   const double fy = camera_matrix(1, 1);
-  if (bgr.empty() || bgr.type() != CV_8UC3 || depth_m.type() != CV_32FC1 ||
-    bgr.size() != depth_m.size() || !(fx > 0.0) || !(fy > 0.0))
-  {
-    return {};
-  }
+  check(!bgr.empty() && bgr.type() == CV_8UC3, "no 8-bit BGR image");
+  check(depth_m.type() == CV_32FC1 && depth_m.size() == bgr.size(), "depth does not fit the image");
+  check(fx > 0.0 && fy > 0.0, "focal lengths must be above 0");
 
   // Float HSV keeps hue in degrees, 8-bit would round it to 2 deg
   cv::Mat hsv;
@@ -142,7 +140,7 @@ std::vector<FoundBox> BoxFinder::find(
       const auto [short_side, long_side] = std::minmax(outline.size.width, outline.size.height);
       const auto [short_box, long_box] = std::minmax(params_.size_m[0], params_.size_m[1]);
       // A hidden or cut off top would put the centre in the wrong place
-      if (short_side < 0.6 * short_box || long_side > 1.4 * long_box) {
+      if (short_side < 0.8 * short_box || long_side > 1.4 * long_box) {
         continue;
       }
       found.push_back(

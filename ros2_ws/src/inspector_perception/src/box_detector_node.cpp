@@ -161,7 +161,11 @@ private:
     response->header.frame_id = base_frame_;
     try {
       const auto colour = cv_bridge::toCvShare(image_, "bgr8");
-      const auto depth = cv_bridge::toCvShare(depth_, "32FC1");
+      // cv_bridge would pass depth in millimetres on as if it were metres
+      if (depth_->encoding != "32FC1") {
+        throw std::invalid_argument("depth image is " + depth_->encoding + ", not 32FC1 in metres");
+      }
+      const auto depth = cv_bridge::toCvShare(depth_);
       const auto camera = tf_buffer_.lookupTransform(
         base_frame_, image_->header.frame_id, tf2_ros::fromMsg(image_->header.stamp),
         tf2::durationFromSec(1.0));

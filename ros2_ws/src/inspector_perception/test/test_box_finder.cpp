@@ -212,15 +212,28 @@ TEST(BoxFinder, DepthWithoutAReadingIsSkipped)
   EXPECT_TRUE(findIn(view).empty());
 }
 
-TEST(BoxFinder, ImagesThatDoNotMatchGiveNothing)
+TEST(BoxFinder, SkipsATopWithAThirdHidden)
+{
+  auto view = render({standing(0.37, 0.0, kRed)});
+  // The box spans about 24 px around column 160
+  view.depth.colRange(0, 156).setTo(std::numeric_limits<float>::infinity());
+  EXPECT_TRUE(findIn(view).empty());
+}
+
+TEST(BoxFinder, RejectsImagesThatDoNotFitTogether)
 {
   const auto view = render({standing(0.37, 0.0, kRed)});
   const BoxFinder finder(params());
-  EXPECT_TRUE(finder.find(cv::Mat(), view.depth, kCamera, cameraPose()).empty());
-  EXPECT_TRUE(finder.find(view.bgr, cv::Mat(), kCamera, cameraPose()).empty());
-  EXPECT_TRUE(
-    finder.find(view.bgr, view.depth.colRange(0, 100), kCamera, cameraPose()).empty());
-  EXPECT_TRUE(finder.find(view.bgr, view.depth, cv::Matx33d::zeros(), cameraPose()).empty());
+  const auto find = [&](const cv::Mat & bgr, const cv::Mat & depth, const cv::Matx33d & camera) {
+      return finder.find(bgr, depth, camera, cameraPose());
+    };
+  cv::Mat millimetres;
+  view.depth.convertTo(millimetres, CV_16UC1, 1000.0);
+  EXPECT_THROW(find(cv::Mat(), view.depth, kCamera), std::invalid_argument);
+  EXPECT_THROW(find(view.bgr, cv::Mat(), kCamera), std::invalid_argument);
+  EXPECT_THROW(find(view.bgr, millimetres, kCamera), std::invalid_argument);
+  EXPECT_THROW(find(view.bgr, view.depth.colRange(0, 100), kCamera), std::invalid_argument);
+  EXPECT_THROW(find(view.bgr, view.depth, cv::Matx33d::zeros()), std::invalid_argument);
 }
 
 TEST(BoxFinder, RejectsSettingsThatCannotWork)

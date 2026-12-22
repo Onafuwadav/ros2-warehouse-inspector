@@ -80,6 +80,12 @@ if(BUILD_TESTING)
   target_link_libraries(test_box_finder image_processing)
   ament_add_gtest(test_blur test/test_blur.cpp)
   target_link_libraries(test_blur image_processing)
+
+  # Runs the real node on a ROS domain no other process uses
+  find_package(ament_cmake_ros REQUIRED)
+  ament_add_ros_isolated_pytest_test(test_box_detector_node test/test_box_detector_node.py
+    TIMEOUT 150
+    ENV BOX_DETECTOR_NODE=$<TARGET_FILE:box_detector_node>)
 endif()
 
 ament_package()

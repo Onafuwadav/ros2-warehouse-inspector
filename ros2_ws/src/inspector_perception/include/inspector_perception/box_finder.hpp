@@ -57,8 +57,8 @@ public:
   // Throws std::invalid_argument if there are no colours, two share a hue range or a limit is wrong
   explicit BoxFinder(const BoxFinderParams & params);
 
-  // 8-bit BGR image, float depth (m) of the same size, 3x3 intrinsics (px) and the pose of the
-  // camera optical frame in the output frame -> boxes; empty if the images do not match
+  // 8-bit BGR image, float depth (m) of its size, intrinsics (px), optical frame's pose -> boxes
+  // Throws std::invalid_argument if the images do not fit together or the intrinsics are unusable
   std::vector<FoundBox> find(
     const cv::Mat & bgr, const cv::Mat & depth_m, const cv::Matx33d & camera_matrix,
     const cv::Affine3d & camera_pose) const;
