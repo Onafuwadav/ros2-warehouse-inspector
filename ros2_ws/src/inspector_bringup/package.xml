@@ -8,6 +8,8 @@
   <description>Launch files, parameters, warehouse world and saved maps for warehouse inspector</description>
   <maintainer email="Donafuwa@outlook.com">David Onafuwa</maintainer>
   <license>MIT</license>
+  <!-- inspector_waffle.sdf.xacro is a changed copy of the Nav2 minimal TurtleBot3 model -->
+  <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
@@ -15,6 +17,7 @@
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
 
   <exec_depend>xacro</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
@@ -35,7 +38,10 @@
   <exec_depend>nav2_bringup</exec_depend>
   <exec_depend>nav2_map_server</exec_depend>
 
+  <!-- Inspection nodes -->
   <exec_depend>inspector_mission</exec_depend>
+  <exec_depend>inspector_perception</exec_depend>
+  <exec_depend>inspector_focus</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

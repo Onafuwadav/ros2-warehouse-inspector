@@ -1,14 +1,14 @@
-# ROS 2 workspace CI builds every package and runs its tests
+# ROS 2 workspace CI builds every package, then runs its tests and the eval script tests
 
 name: ROS 2
 
 on:
   push:
     branches: [main]
-    paths: ["ros2_ws/**", ".github/workflows/ros.yml"]
+    paths: ["ros2_ws/**", "eval/**", ".github/workflows/ros.yml"]
   pull_request:
-    paths: ["ros2_ws/**", ".github/workflows/ros.yml"]
-  workflow_dispatch: {} 
+    paths: ["ros2_ws/**", "eval/**", ".github/workflows/ros.yml"]
+  workflow_dispatch: {}
 
 
 concurrency:
@@ -45,6 +45,16 @@ jobs:
           source install/setup.bash
           colcon test --event-handlers console_cohesion+
           colcon test-result --verbose
+
+      - name: Test and lint eval scripts
+        # Runs even if the package tests failed, so one push shows every failure
+        if: ${{ !cancelled() }}
+        working-directory: .
+        run: |
+          source /opt/ros/$ROS_DISTRO/setup.bash
+          source ros2_ws/install/setup.bash
+          ament_flake8 eval
+          python3 -m pytest eval/tests
 
       - name: Upload test results
         if: always()

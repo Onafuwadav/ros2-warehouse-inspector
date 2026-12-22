@@ -1,9 +1,7 @@
-"""
-Navigate warehouse with Nav2 with AMCL localisation.
+# Navigates the warehouse with Nav2, localised by AMCL on the saved map
 
-Run Command:
-  ros2 launch inspector_bringup navigation.launch.py
-"""
+# Run command:
+#   ros2 launch inspector_bringup navigation.launch.py
 
 import os
 
@@ -31,7 +29,7 @@ def generate_launch_description():
                               description='True = map live with slam_toolbox instead of AMCL'),
         DeclareLaunchArgument(
             'map', default_value=os.path.join(bringup_dir, 'maps', 'warehouse.yaml'),
-            description='Map yaml saved in M2'),
+            description='Map yaml saved from slam.launch.py'),
         DeclareLaunchArgument(
             'params_file',
             default_value=os.path.join(bringup_dir, 'config', 'nav2_params.yaml')),

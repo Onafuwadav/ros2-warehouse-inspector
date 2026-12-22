@@ -1,3 +1,5 @@
+# Builds the mission state machine library, its ROS 2 node and gtests
+
 cmake_minimum_required(VERSION 3.8)
 project(inspector_mission)
 
@@ -15,14 +17,12 @@ find_package(nav2_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(inspector_interfaces REQUIRED)
 find_package(yaml-cpp REQUIRED)
+find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
-
+find_package(tf2_geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 
-# Split that keeps the logic testable without ROS running:
-#   mission_logic  plain C++ library: the state machine, waypoint parsing.
-#                  gtest links against this directly.
-#   mission_node   thin rclcpp wrapper: subscriptions, action client/server, timers.
+# The state machine and YAML loaders as a plain library so gtest can link it without ROS running
 add_library(mission_logic src/mission_logic.cpp)
 target_include_directories(mission_logic PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -34,7 +34,9 @@ target_link_libraries(mission_node
   mission_logic
   rclcpp::rclcpp
   rclcpp_action::rclcpp_action
+  tf2::tf2
   tf2_ros::tf2_ros
+  tf2_geometry_msgs::tf2_geometry_msgs
   ${nav2_msgs_TARGETS}
   ${geometry_msgs_TARGETS}
   ${std_msgs_TARGETS}
@@ -60,6 +62,12 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_mission_logic test/test_mission_logic.cpp)
   target_link_libraries(test_mission_logic mission_logic)
+
+  # Runs the real node against a fake Nav2, on a ROS domain no other process uses
+  find_package(ament_cmake_ros REQUIRED)
+  ament_add_ros_isolated_pytest_test(test_mission_node test/test_mission_node.py
+    TIMEOUT 150
+    ENV MISSION_NODE=$<TARGET_FILE:mission_node>)
 endif()
 
 ament_package()

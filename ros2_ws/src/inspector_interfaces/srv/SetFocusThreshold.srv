@@ -1,4 +1,7 @@
-# Change focus threshold (ros2 param set)
+# Change the Tenengrad score below which an inspection is BLURRY, served by focus_node
+
+# Run command:
+#   ros2 service call /focus_node/set_threshold inspector_interfaces/srv/SetFocusThreshold "{threshold: 1500.0}"
 
 # Request
 float64 threshold

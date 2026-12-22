@@ -1,0 +1,56 @@
+<?xml version="1.0"?>
+<!-- Inspection camera for Gazebo: a link with an RGB camera sensor, fixed to base_link -->
+<sdf version="1.6" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:macro name="inspector_camera_mount_sdf" params="parent:=base_link">
+    <xacro:property name="cam" value="${xacro.load_yaml('$(find inspector_bringup)/config/inspection_camera.yaml')}"/>
+
+    <link name="inspector_camera_link">
+      <!-- SDF link poses are relative to the model origin (base_footprint), so add base_link's 0.010 m -->
+      <pose>${cam['mount']['x']} ${cam['mount']['y']} ${cam['mount']['z'] + 0.010} 0 ${cam['mount']['pitch']} 0</pose>
+      <inertial>
+        <mass>0.01</mass>
+        <inertia>
+          <ixx>1e-6</ixx><ixy>0</ixy><ixz>0</ixz>
+          <iyy>1e-6</iyy><iyz>0</iyz><izz>1e-6</izz>
+        </inertia>
+      </inertial>
+      <visual name="visual">
+        <geometry><box><size>0.02 0.05 0.03</size></box></geometry>
+      </visual>
+
+      <sensor name="inspection_camera" type="camera">
+        <always_on>1</always_on>
+        <update_rate>${cam['image']['rate_hz']}</update_rate>
+        <!-- Gazebo topics, bridged to ROS under the same names in warehouse.launch.py -->
+        <topic>/inspection_camera/image_raw</topic>
+        <gz_frame_id>inspector_camera_optical_frame</gz_frame_id>
+        <camera>
+          <camera_info_topic>/inspection_camera/camera_info</camera_info_topic>
+          <horizontal_fov>${cam['image']['hfov_rad']}</horizontal_fov>
+          <image>
+            <width>${cam['image']['width']}</width>
+            <height>${cam['image']['height']}</height>
+            <format>R8G8B8</format>
+          </image>
+          <clip>
+            <near>${cam['image']['near_m']}</near>
+            <far>${cam['image']['far_m']}</far>
+          </clip>
+          <!-- Sensor noise so focus scores and detections are not ideal -->
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>${cam['image']['noise_stddev']}</stddev>
+          </noise>
+        </camera>
+      </sensor>
+    </link>
+
+    <joint name="inspector_camera_joint" type="fixed">
+      <parent>${parent}</parent>
+      <child>inspector_camera_link</child>
+    </joint>
+  </xacro:macro>
+
+</sdf>
