@@ -4,9 +4,9 @@
 
      +====================================================+  y = +4.5
      |  crate                                     pillar  |
-     |        [A1]      [A2]      [A3]      [A4]          |  row A, y = +1.2
+     |[load]  [A1]      [A2]      [A3]      [A4]          |  row A, y = +1.2
      |  R ->  ......... central aisle ...............     |  y = 0
-     |        [B1]      [B2]      [B3]      [B4]   pallets|  row B, y = -1.2
+     |[offl]  [B1]      [B2]      [B3]      [B4]   pallets|  row B, y = -1.2
      |                  pillar                     pallets|
      +====================================================+  y = -4.5
      x = -7                                           x = +7
@@ -751,6 +751,38 @@
         </visual>
       </link>
     </model>
+    <model name="loading_bay">
+      <static>true</static>
+      <pose>-6.700 1.900 0.200 0 0 0.0000</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.6 1.2 0.4</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.6 1.2 0.4</size></box></geometry>
+          <material>
+            <ambient>0.35 0.4 0.42 1</ambient>
+            <diffuse>0.35 0.4 0.42 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="offloading_bay">
+      <static>true</static>
+      <pose>-6.700 -1.900 0.200 0 0 0.0000</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.6 1.2 0.4</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.6 1.2 0.4</size></box></geometry>
+          <material>
+            <ambient>0.35 0.4 0.42 1</ambient>
+            <diffuse>0.35 0.4 0.42 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
     <!-- Asymmetric clutter so AMCL can tell the two ends apart. -->
     <model name="pallet_stack_1">
       <static>true</static>
@@ -913,6 +945,16 @@
       <uri>model://aruco_marker_15</uri>
       <name>aruco_marker_15</name>
       <pose>3.600 -1.501 0.220 0 0 -1.5708</pose>
+    </include>
+    <include>
+      <uri>model://aruco_marker_16</uri>
+      <name>aruco_marker_16</name>
+      <pose>-6.399 1.900 0.220 0 0 0.0000</pose>
+    </include>
+    <include>
+      <uri>model://aruco_marker_17</uri>
+      <name>aruco_marker_17</name>
+      <pose>-6.399 -1.900 0.220 0 0 0.0000</pose>
     </include>
 
   </world>
