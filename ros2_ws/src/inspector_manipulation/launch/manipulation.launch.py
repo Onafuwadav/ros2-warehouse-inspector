@@ -3,15 +3,8 @@
 # Usage (with navigation.launch.py arm:=true and inspection.launch.py running):
 #   ros2 launch inspector_manipulation manipulation.launch.py
 
-# Get a box from the shelves, wherever it stands:
-#   ros2 action send_goal --feedback /move_box inspector_interfaces/action/MoveBox \
-#     "{colour: red, destination: loading_bay}"
-
-# Stock a shelf with a box that came in:
-#   ros2 action send_goal --feedback /move_box inspector_interfaces/action/MoveBox \
-#     "{colour: green, sources: [offloading_bay], destination: shelf_A2}"
-
 import os
+from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -20,16 +13,11 @@ from moveit_configs_utils import MoveItConfigsBuilder
 import yaml
 
 
-def load_yaml(path):
-    with open(path) as f:
-        return yaml.safe_load(f)
-
-
 def generate_launch_description():
     bringup_dir = get_package_share_directory('inspector_bringup')
     config_dir = os.path.join(get_package_share_directory('inspector_manipulation'), 'config')
-    cabinet = load_yaml(os.path.join(bringup_dir, 'config', 'cabinet.yaml'))
-    stock = load_yaml(os.path.join(bringup_dir, 'config', 'stock.yaml'))
+    cabinet = yaml.safe_load(Path(bringup_dir, 'config', 'cabinet.yaml').read_text())
+    stock = yaml.safe_load(Path(bringup_dir, 'config', 'stock.yaml').read_text())
     settings = os.path.join(config_dir, 'manipulation.yaml')
     sim_time = {'use_sim_time': True}
 

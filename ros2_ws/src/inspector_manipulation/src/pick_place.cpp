@@ -17,6 +17,8 @@ namespace
 {
 
 constexpr char kSceneError[] = "the planner did not take the new obstacles";
+constexpr char kGripperError[] = "the gripper does not answer";
+constexpr char kTuckError[] = "the arm did not fold for driving";
 
 }  // namespace
 
@@ -36,65 +38,78 @@ PickPlace::PickPlace(PickPlaceConfig config, const ArmKinematics & kinematics, A
   std::stable_sort(
     offsets.begin(), offsets.end(), [](double a, double b) {return std::abs(a) < std::abs(b);});
   for (const double offset : offsets) {
-    if (!kinematics_.solve(graspPose(config_.slot_x_m, offset))) {
+    if (!reachable(slotPose(offset))) {
       throw std::invalid_argument("PickPlace: a slot is out of reach");
     }
   }
 }
 
-bool PickPlace::holding()
+std::optional<bool> PickPlace::holding()
 {
-  // Fingers that hold their position do not follow a box that slips out, so close them again
-  if (!closed_ || !arm_.closeGripper()) {
+  if (!closed_) {
     return false;
   }
-  const auto fingers = arm_.fingerPosition();
-  return fingers && *fingers > config_.empty_finger_position_m;
+  // Fingers that hold their position do not follow a box that slips out, so close them again
+  const auto fingers = arm_.closeGripper() ? arm_.fingerPosition() : std::nullopt;
+  if (!fingers) {
+    return std::nullopt;
+  }
+  return *fingers > config_.empty_finger_position_m;
 }
 
 PickReport PickPlace::pick(const std::string & colour, const Progress & progress)
 {
-  if (holding()) {
-    return {PickOutcome::ALREADY_HOLDING, 0, "there is already a box in the gripper, place_box puts it down"};
+  const auto held = holding();
+  if (!held) {
+    return {PickOutcome::ARM_FAILED, 0, kGripperError};
+  }
+  if (*held) {
+    return {
+      PickOutcome::ALREADY_HOLDING, 0,
+      "there is already a box in the gripper, place_box puts it down"};
   }
   PickReport report;
-  bool seen = false;
-  for (int attempt = 1; attempt <= config_.max_attempts; ++attempt) {
+  int grasps = 0;
+  int attempt = 0;
+  while (attempt < config_.max_attempts) {
+    ++attempt;
     report = tryPick(colour, attempt, progress);
-    // A look that finds no box is not a grasp
-    report.attempts = report.outcome == PickOutcome::NOT_FOUND ? attempt - 1 : attempt;
-    if (arm_.canceled() && report.outcome != PickOutcome::PICKED) {
-      report.outcome = PickOutcome::CANCELED;
-      report.message = "canceled";
-      break;
-    }
+    grasps += report.attempts;
     // Another attempt starts by opening the gripper, which would drop a box it already holds
-    if (report.outcome == PickOutcome::PICKED || holding()) {
+    if (arm_.canceled() || report.outcome == PickOutcome::PICKED || holding().value_or(true)) {
       break;
     }
+    backOut();
     if (report.outcome == PickOutcome::NOT_FOUND) {
-      if (seen) {
+      if (grasps > 0) {
         report.outcome = PickOutcome::GRASP_FAILED;
         report.message = "the box is no longer in view after a failed grasp";
       }
       break;
     }
-    seen = seen || report.outcome == PickOutcome::GRASP_FAILED;
   }
-  progress("TUCKING", report.attempts);
-  if (report.outcome != PickOutcome::PICKED) {
-    // The fingers may have stopped against a box, where no path would count as clear
-    // If the planner keeps the boxes the arm may not fold, which is checked next
-    static_cast<void>(arm_.setObstacles({}));
+  report.attempts = grasps;
+
+  progress("TUCKING", attempt);
+  const bool tucked = tuck();
+  const auto kept = holding();
+  if (!tucked || !kept) {
+    return {
+      PickOutcome::ARM_FAILED, grasps,
+      std::string(tucked ? kGripperError : kTuckError) +
+      (kept.value_or(true) ? ", it may hold a box" : "")};
   }
-  if (!tuck() && report.outcome != PickOutcome::CANCELED) {
-    return {PickOutcome::ARM_FAILED, report.attempts, "the arm did not fold for driving"};
+  if (*kept) {
+    return {PickOutcome::PICKED, grasps, "picked the " + colour + " box"};
   }
-  if (report.outcome == PickOutcome::PICKED && !holding()) {
+  if (report.outcome == PickOutcome::PICKED) {
     if (!arm_.setCarrying(false)) {
-      return {PickOutcome::ARM_FAILED, report.attempts, kSceneError};
+      return {PickOutcome::ARM_FAILED, grasps, kSceneError};
     }
-    return {PickOutcome::GRASP_FAILED, report.attempts, "the box fell while the arm folded"};
+    return {PickOutcome::GRASP_FAILED, grasps, "the box fell while the arm folded"};
+  }
+  if (arm_.canceled()) {
+    return {PickOutcome::CANCELED, grasps, "canceled"};
   }
   return report;
 }
@@ -102,8 +117,9 @@ PickReport PickPlace::pick(const std::string & colour, const Progress & progress
 PickReport PickPlace::tryPick(
   const std::string & colour, int attempt, const Progress & progress)
 {
-  const auto arm_failed = [](const std::string & what) {
-      return PickReport{PickOutcome::ARM_FAILED, 0, what};
+  int grasps = 0;
+  const auto arm_failed = [&grasps](const std::string & what) {
+      return PickReport{PickOutcome::ARM_FAILED, grasps, what};
     };
 
   progress("LOOKING", attempt);
@@ -128,31 +144,39 @@ PickReport PickPlace::tryPick(
 
   progress("APPROACHING", attempt);
   const auto grasp = graspPose(target->x, target->y);
+  const auto before = kinematics_.backedOff(grasp, config_.approach_m);
   // The box itself is an obstacle until the straight move, which does not look at them
   if (!arm_.setObstacles(*boxes)) {
     return arm_failed(kSceneError);
   }
-  if (!moveTo(kinematics_.backedOff(grasp, config_.approach_m)) || !moveStraight(grasp)) {
+  if (!moveTo(before)) {
+    return arm_failed("the arm did not get near the box");
+  }
+  way_out_ = before;
+  if (!moveStraight(grasp)) {
     return arm_failed("the arm did not reach the box");
   }
 
   progress("GRASPING", attempt);
+  grasps = 1;
   closed_ = true;
-  if (!arm_.closeGripper()) {
-    return arm_failed("the gripper did not close");
+  const auto gripped = holding();
+  if (!gripped) {
+    return arm_failed(kGripperError);
   }
-  if (!holding()) {
+  if (!*gripped) {
     // Straight up would also be clear, but backing off keeps the fingers away from other boxes
     closed_ = false;
-    if (!arm_.openGripper() ||
-      !moveStraight(kinematics_.backedOff(grasp, config_.approach_m)))
-    {
+    if (!arm_.openGripper() || !moveStraight(before)) {
       return arm_failed("the arm did not back off after a failed grasp");
     }
-    return {PickOutcome::GRASP_FAILED, 0, "the fingers closed on nothing"};
+    way_out_.reset();
+    return {PickOutcome::GRASP_FAILED, grasps, "the fingers closed on nothing"};
   }
 
   progress("LIFTING", attempt);
+  const auto lifted = raised(grasp);
+  way_out_ = lifted;
   auto others = *boxes;
   others.erase(
     std::remove_if(
@@ -161,36 +185,40 @@ PickReport PickPlace::tryPick(
   if (!arm_.setObstacles(others) || !arm_.setCarrying(true)) {
     return arm_failed(kSceneError);
   }
-  auto lifted = grasp;
-  lifted.z += config_.lift_m;
   if (!moveStraight(lifted)) {
     return arm_failed("the arm did not lift the box");
   }
-  if (!holding()) {
+  way_out_.reset();
+  const auto lifted_box = holding();
+  if (!lifted_box) {
+    return arm_failed(kGripperError);
+  }
+  if (!*lifted_box) {
     if (!arm_.setCarrying(false)) {
       return arm_failed(kSceneError);
     }
-    return {PickOutcome::GRASP_FAILED, 0, "the box slipped out while it was lifted"};
+    return {PickOutcome::GRASP_FAILED, grasps, "the box slipped out while it was lifted"};
   }
-  return {PickOutcome::PICKED, 0, "picked the " + colour + " box"};
+  return {PickOutcome::PICKED, grasps, ""};
 }
 
 PlaceReport PickPlace::place(const Progress & progress)
 {
-  if (!holding()) {
+  const auto held = holding();
+  if (!held) {
+    return {PlaceOutcome::ARM_FAILED, kGripperError};
+  }
+  if (!*held) {
     return {PlaceOutcome::NOT_HOLDING, "there is no box in the gripper"};
   }
   auto report = tryPlace(progress);
   if (arm_.canceled() && report.outcome != PlaceOutcome::PLACED) {
-    report = {PlaceOutcome::CANCELED, "canceled"};
+    report = {
+      PlaceOutcome::CANCELED, closed_ ? "canceled" : "canceled after letting go of the box"};
   }
   progress("TUCKING", 0);
-  if (report.outcome == PlaceOutcome::ARM_FAILED || report.outcome == PlaceOutcome::CANCELED) {
-    // Same as after a failed pick
-    static_cast<void>(arm_.setObstacles({}));
-  }
-  if (!tuck() && report.outcome != PlaceOutcome::CANCELED) {
-    return {PlaceOutcome::ARM_FAILED, "the arm did not fold for driving"};
+  if (!tuck()) {
+    return {PlaceOutcome::ARM_FAILED, kTuckError};
   }
   return report;
 }
@@ -202,7 +230,8 @@ PlaceReport PickPlace::tryPlace(const Progress & progress)
     };
 
   progress("LOOKING", 0);
-  if (!arm_.setObstacles({})) {
+  // An earlier run may have picked the box, so the planner might not know of it
+  if (!arm_.setObstacles({}) || !arm_.setCarrying(true)) {
     return arm_failed(kSceneError);
   }
   if (!moveTo(config_.look)) {
@@ -221,32 +250,39 @@ PlaceReport PickPlace::tryPlace(const Progress & progress)
   if (!arm_.setObstacles(*boxes)) {
     return arm_failed(kSceneError);
   }
-  auto above = *slot;
-  above.z += config_.lift_m;
+  const auto above = raised(*slot);
   if (!moveTo(above)) {
     return arm_failed("the arm did not reach the slot");
   }
-  if (!holding()) {
+  const auto held = holding();
+  if (!held) {
+    return arm_failed(kGripperError);
+  }
+  if (!*held) {
     if (!arm_.setCarrying(false)) {
       return arm_failed(kSceneError);
     }
     return {PlaceOutcome::NOT_HOLDING, "the box fell on the way to the slot"};
   }
+  way_out_ = above;
   if (!moveStraight(*slot)) {
     return arm_failed("the arm did not lower the box");
   }
 
   progress("RELEASING", 0);
+  // Straight up with open fingers could lift the box again
+  way_out_ = kinematics_.backedOff(*slot, config_.approach_m);
+  closed_ = false;
   if (!arm_.openGripper()) {
     return arm_failed("the gripper did not open");
   }
-  closed_ = false;
   if (!arm_.setCarrying(false)) {
     return arm_failed(kSceneError);
   }
-  if (!moveStraight(kinematics_.backedOff(*slot, config_.approach_m))) {
+  if (!moveStraight(*way_out_)) {
     return arm_failed("the arm did not back off from the box");
   }
+  way_out_.reset();
 
   progress("CHECKING", 0);
   if (!moveTo(config_.look)) {
@@ -281,8 +317,22 @@ bool PickPlace::moveStraight(const GripperPose & pose)
 
 bool PickPlace::tuck()
 {
+  backOut();
   // Twice, because a cancel can stop the first one
-  return arm_.moveTo(config_.tuck) || arm_.moveTo(config_.tuck);
+  if (arm_.moveTo(config_.tuck) || arm_.moveTo(config_.tuck)) {
+    return true;
+  }
+  // Too close to a box to count as clear of it, so plan as if there were none
+  return arm_.setObstacles({}) && arm_.moveTo(config_.tuck);
+}
+
+void PickPlace::backOut()
+{
+  // Twice for the same reason as in tuck, where a failure shows
+  if (way_out_ && !arm_.moveStraight(*way_out_)) {
+    static_cast<void>(arm_.moveStraight(*way_out_));
+  }
+  way_out_.reset();
 }
 
 GripperPose PickPlace::graspPose(double x, double y) const
@@ -290,15 +340,32 @@ GripperPose PickPlace::graspPose(double x, double y) const
   return {x, y, config_.surface_z_m + config_.grasp_height_m, 0.0};
 }
 
+GripperPose PickPlace::slotPose(double offset_m) const
+{
+  auto pose = graspPose(config_.slot_x_m, offset_m);
+  pose.z += config_.release_gap_m;
+  return pose;
+}
+
+GripperPose PickPlace::raised(const GripperPose & pose) const
+{
+  auto up = kinematics_.backedOff(pose, config_.lift_back_m);
+  up.z += config_.lift_m;
+  return up;
+}
+
+bool PickPlace::reachable(const GripperPose & pose) const
+{
+  return kinematics_.solve(pose) && kinematics_.solve(raised(pose)) &&
+         kinematics_.solve(kinematics_.backedOff(pose, config_.approach_m));
+}
+
 std::optional<Box> PickPlace::chooseBox(
   const std::vector<Box> & boxes, const std::string & colour) const
 {
   std::optional<Box> best;
   for (const auto & box : boxes) {
-    const auto grasp = graspPose(box.x, box.y);
-    if (box.colour != colour || !kinematics_.solve(grasp) ||
-      !kinematics_.solve(kinematics_.backedOff(grasp, config_.approach_m)))
-    {
+    if (box.colour != colour || !reachable(graspPose(box.x, box.y))) {
       continue;
     }
     if (!best || std::abs(box.y) < std::abs(best->y)) {
@@ -311,13 +378,12 @@ std::optional<Box> PickPlace::chooseBox(
 std::optional<GripperPose> PickPlace::chooseSlot(const std::vector<Box> & boxes) const
 {
   for (const double offset : config_.slot_offsets_m) {
-    auto slot = graspPose(config_.slot_x_m, offset);
+    const auto slot = slotPose(offset);
     const bool taken = std::any_of(
       boxes.begin(), boxes.end(), [&](const Box & box) {
         return std::hypot(box.x - slot.x, box.y - slot.y) < config_.slot_clearance_m;
       });
     if (!taken) {
-      slot.z += config_.release_gap_m;
       return slot;
     }
   }

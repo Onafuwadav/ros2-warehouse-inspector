@@ -53,6 +53,8 @@ public:
   GripperPose at;
   std::vector<GripperPose> moves;
   std::vector<Box> obstacles;
+  // Changes to the planning scene so far
+  int scenes = 0;
   bool carrying = false;
 
   // Faults: grasps left that miss, call number at which something breaks (0 = never)
@@ -60,6 +62,9 @@ public:
   int fail_move = 0;
   int slip_at_move = 0;
   int cancel_at_move = 0;
+  int refuse_scene = 0;
+  // Every move from this one on fails (0 = never)
+  int dead_from_move = 0;
   bool detector_works = true;
   bool gripper_works = true;
   // Boxes put down vanish, as if they rolled off the shelf
@@ -108,13 +113,13 @@ public:
   bool setObstacles(const std::vector<Box> & boxes) override
   {
     obstacles = boxes;
-    return true;
+    return ++scenes != refuse_scene;
   }
 
   bool setCarrying(bool now) override
   {
     carrying = now;
-    return true;
+    return ++scenes != refuse_scene;
   }
 
   bool canceled() const override {return canceled_;}
@@ -129,7 +134,7 @@ private:
       canceled_ = true;
       return false;
     }
-    if (count == fail_move) {return false;}
+    if (count == fail_move || (dead_from_move > 0 && count >= dead_from_move)) {return false;}
     at = pose;
     return true;
   }
@@ -165,11 +170,11 @@ TEST(Pick, TakesTheBoxOfTheAskedColour)
   // Only the box left behind is in the way on the drive back to the tuck pose
   ASSERT_EQ(arm.obstacles.size(), 1U);
   EXPECT_EQ(arm.obstacles[0].colour, "green");
-  // Look, 8 cm short of the box, at the box, 6 cm up, tuck
+  // Look, 8 cm short of the box, at the box, 5 cm up and 2 cm back, tuck
   ASSERT_EQ(arm.moves.size(), 5U);
   expectAt(arm.moves[1], {0.29, 0.0, kGraspZ, 0.0});
   expectAt(arm.moves[2], {0.37, 0.0, kGraspZ, 0.0});
-  expectAt(arm.moves[3], {0.37, 0.0, 0.505, 0.0});
+  expectAt(arm.moves[3], {0.35, 0.0, 0.495, 0.0});
   expectAt(arm.moves[4], {0.20, 0.0, 0.50, 0.0});
 }
 
@@ -225,6 +230,20 @@ TEST(Pick, BoxOutOfReachCountsAsNotFound)
   EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::NOT_FOUND);
 }
 
+TEST(Pick, BoxThatCannotBeLiftedCountsAsNotFound)
+{
+  // The gripper gets to the box, but not 5 cm higher
+  auto straight_up = config();
+  straight_up.lift_back_m = 0.0;
+  const Box far = red(0.42);
+  ASSERT_TRUE(kinematics().solve({far.x, far.y, kGraspZ, 0.0}));
+  FakeArm arm;
+  arm.shelf = {far};
+  PickPlace robot(straight_up, kinematics(), arm);
+  EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::NOT_FOUND);
+  EXPECT_EQ(arm.shelf.size(), 1U);
+}
+
 TEST(Pick, BoxLostWhileLiftingIsNotReportedAsPicked)
 {
   FakeArm arm;
@@ -234,7 +253,7 @@ TEST(Pick, BoxLostWhileLiftingIsNotReportedAsPicked)
   PickPlace robot(config(), kinematics(), arm);
   const auto report = robot.pick("red", kQuiet);
   EXPECT_EQ(report.outcome, PickOutcome::GRASP_FAILED);
-  EXPECT_EQ(report.attempts, 2);
+  EXPECT_EQ(report.attempts, 1);
   EXPECT_FALSE(arm.carrying);
 }
 
@@ -256,7 +275,98 @@ TEST(Pick, FailedMoveIsRetried)
   PickPlace robot(config(), kinematics(), arm);
   const auto report = robot.pick("red", kQuiet);
   EXPECT_EQ(report.outcome, PickOutcome::PICKED);
-  EXPECT_EQ(report.attempts, 2);
+  // The first try never got to closing the gripper
+  EXPECT_EQ(report.attempts, 1);
+}
+
+TEST(Pick, LeavesTheWayItCameAfterAFailureAtTheBox)
+{
+  FakeArm arm;
+  arm.shelf = {red()};
+  arm.fail_move = 3;
+  PickPlace robot(config(), kinematics(), arm);
+  EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::PICKED);
+  // Straight back out first, and only then to the look pose for another try
+  ASSERT_GT(arm.moves.size(), 5U);
+  expectAt(arm.moves[3], {0.29, 0.0, kGraspZ, 0.0});
+  expectAt(arm.moves[4], config().look);
+}
+
+TEST(Pick, CancelAtTheBoxBacksOutBeforeFolding)
+{
+  FakeArm arm;
+  arm.shelf = {red()};
+  arm.cancel_at_move = 3;
+  PickPlace robot(config(), kinematics(), arm);
+  EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::CANCELED);
+  ASSERT_EQ(arm.moves.size(), 5U);
+  expectAt(arm.moves[3], {0.29, 0.0, kGraspZ, 0.0});
+  expectAt(arm.moves[4], config().tuck);
+}
+
+TEST(Pick, CancelWithTheBoxInTheGripperReportsIt)
+{
+  FakeArm arm;
+  arm.shelf = {red()};
+  arm.cancel_at_move = 4;
+  PickPlace robot(config(), kinematics(), arm);
+  EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::PICKED);
+  EXPECT_TRUE(arm.held);
+  // The lift is finished before the arm folds
+  ASSERT_EQ(arm.moves.size(), 6U);
+  expectAt(arm.moves[4], {0.35, 0.0, 0.495, 0.0});
+}
+
+TEST(Pick, ReportsAnArmThatDoesNotFold)
+{
+  FakeArm empty;
+  empty.shelf = {green()};
+  empty.dead_from_move = 2;
+  PickPlace robot(config(), kinematics(), empty);
+  auto report = robot.pick("red", kQuiet);
+  EXPECT_EQ(report.outcome, PickOutcome::ARM_FAILED);
+  EXPECT_EQ(report.message.find("hold a box"), std::string::npos);
+
+  FakeArm full;
+  full.shelf = {red()};
+  full.dead_from_move = 5;
+  PickPlace other(config(), kinematics(), full);
+  report = other.pick("red", kQuiet);
+  EXPECT_EQ(report.outcome, PickOutcome::ARM_FAILED);
+  EXPECT_NE(report.message.find("hold a box"), std::string::npos);
+  EXPECT_TRUE(full.held);
+}
+
+TEST(Pick, WorksAgainAfterThePlannerRefusedObstaclesOnce)
+{
+  // Detach and clear, then the boxes to stay clear of, then two before the lift
+  for (int refused = 1; refused <= 3; ++refused) {
+    FakeArm arm;
+    arm.shelf = {red()};
+    arm.refuse_scene = refused;
+    PickPlace robot(config(), kinematics(), arm);
+    EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::PICKED) << refused;
+  }
+}
+
+TEST(Pick, RefusedObstaclesWithABoxInTheGripperKeepIt)
+{
+  FakeArm arm;
+  arm.shelf = {red()};
+  arm.refuse_scene = 4;
+  PickPlace robot(config(), kinematics(), arm);
+  EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::PICKED);
+  EXPECT_TRUE(arm.held);
+}
+
+TEST(Pick, FindsABoxLeftInTheGripperByAnEarlierRun)
+{
+  FakeArm arm;
+  arm.open = false;
+  arm.held = red();
+  PickPlace robot(config(), kinematics(), arm);
+  EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::ALREADY_HOLDING);
+  EXPECT_EQ(robot.place(kQuiet).outcome, PlaceOutcome::PLACED);
 }
 
 TEST(Pick, FailedLiftDoesNotDropTheBox)
@@ -266,7 +376,7 @@ TEST(Pick, FailedLiftDoesNotDropTheBox)
   arm.fail_move = 4;
   PickPlace robot(config(), kinematics(), arm);
   const auto report = robot.pick("red", kQuiet);
-  EXPECT_EQ(report.outcome, PickOutcome::ARM_FAILED);
+  EXPECT_EQ(report.outcome, PickOutcome::PICKED);
   EXPECT_EQ(report.attempts, 1);
   EXPECT_TRUE(arm.held);
 }
@@ -351,7 +461,7 @@ TEST_F(Place, UsesTheMiddleSlotFirst)
   EXPECT_FALSE(arm.carrying);
   // Look, above the slot, down with a 4 mm gap, back off, look again, tuck
   ASSERT_EQ(arm.moves.size(), 6U);
-  expectAt(arm.moves[1], {0.37, 0.0, 0.509, 0.0});
+  expectAt(arm.moves[1], {0.35, 0.0, 0.499, 0.0});
   expectAt(arm.moves[2], {0.37, 0.0, 0.449, 0.0});
   expectAt(arm.moves[5], config().tuck);
 }
@@ -406,6 +516,41 @@ TEST_F(Place, CancelKeepsTheBox)
   EXPECT_EQ(robot.place(kQuiet).outcome, PlaceOutcome::CANCELED);
   EXPECT_TRUE(arm.held);
   expectAt(arm.at, config().tuck);
+}
+
+TEST_F(Place, CancelAfterLettingGoSaysSo)
+{
+  arm.cancel_at_move = 4;
+  const auto report = robot.place(kQuiet);
+  EXPECT_EQ(report.outcome, PlaceOutcome::CANCELED);
+  EXPECT_NE(report.message.find("letting go"), std::string::npos);
+  EXPECT_FALSE(arm.held);
+  // Backs off from the box before folding
+  ASSERT_EQ(arm.moves.size(), 6U);
+  expectAt(arm.moves[4], {0.29, 0.0, 0.449, 0.0});
+  expectAt(arm.moves[5], config().tuck);
+}
+
+TEST_F(Place, ReportsAGripperThatDoesNotAnswer)
+{
+  arm.gripper_works = false;
+  EXPECT_EQ(robot.place(kQuiet).outcome, PlaceOutcome::ARM_FAILED);
+  EXPECT_TRUE(arm.held);
+  EXPECT_TRUE(arm.moves.empty());
+}
+
+TEST_F(Place, ReportsAPlannerThatRefusesObstacles)
+{
+  arm.refuse_scene = arm.scenes + 1;
+  EXPECT_EQ(robot.place(kQuiet).outcome, PlaceOutcome::ARM_FAILED);
+  EXPECT_TRUE(arm.held);
+  expectAt(arm.at, config().tuck);
+}
+
+TEST_F(Place, ReportsAnArmThatDoesNotFold)
+{
+  arm.dead_from_move = 6;
+  EXPECT_EQ(robot.place(kQuiet).outcome, PlaceOutcome::ARM_FAILED);
 }
 
 TEST(PickPlaceConfig, RejectsSettingsThatCannotWork)

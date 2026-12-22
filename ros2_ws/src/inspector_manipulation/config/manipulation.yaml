@@ -13,7 +13,9 @@ pick_place_node:
     # Fingertips above the cabinet top, a little above the middle of a box
     grasp_height_m: 0.045
     approach_m: 0.08
-    lift_m: 0.06
+    # Lifting draws the box back as well, because the arm reaches less far higher up
+    lift_m: 0.05
+    lift_back_m: 0.02
     release_gap_m: 0.004
 
     # Finger positions (m): the 4 cm boxes stop them near -0.001, and at -0.010 they are shut

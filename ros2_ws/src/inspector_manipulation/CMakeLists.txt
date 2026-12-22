@@ -16,6 +16,7 @@ find_package(rclcpp_action REQUIRED)
 find_package(control_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(shape_msgs REQUIRED)
+find_package(Eigen3 REQUIRED)
 find_package(moveit_msgs REQUIRED)
 find_package(moveit_core REQUIRED)
 find_package(moveit_ros_planning_interface REQUIRED)
@@ -32,6 +33,7 @@ target_link_libraries(pick_place_node
   pick_place
   rclcpp::rclcpp
   rclcpp_action::rclcpp_action
+  Eigen3::Eigen
   moveit_core::moveit_robot_model
   moveit_core::moveit_robot_state
   moveit_core::moveit_robot_trajectory
@@ -65,6 +67,11 @@ if(BUILD_TESTING)
   target_link_libraries(test_arm_kinematics pick_place)
   ament_add_gtest(test_pick_place test/test_pick_place.cpp)
   target_link_libraries(test_pick_place pick_place)
+
+  # Runs the real node and MoveIt on a ROS domain no other process uses
+  find_package(ament_cmake_ros REQUIRED)
+  ament_add_ros_isolated_pytest_test(test_pick_place_node test/test_pick_place_node.py
+    TIMEOUT 300)
 endif()
 
 ament_package()

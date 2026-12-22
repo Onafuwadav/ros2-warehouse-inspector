@@ -4,6 +4,7 @@
 #define MOVEIT_ARM_HPP_
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -14,9 +15,11 @@
 #include "inspector_manipulation/arm_kinematics.hpp"
 #include "inspector_manipulation/pick_place.hpp"
 #include "moveit/move_group_interface/move_group_interface.hpp"
-#include "moveit/planning_scene_interface/planning_scene_interface.hpp"
+#include "moveit_msgs/action/execute_trajectory.hpp"
 #include "moveit_msgs/msg/collision_object.hpp"
 #include "moveit_msgs/msg/robot_trajectory.hpp"
+#include "moveit_msgs/srv/apply_planning_scene.hpp"
+#include "moveit_msgs/srv/get_motion_plan.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 
@@ -36,8 +39,9 @@ struct MoveItArmConfig
   double straight_step_m = 0.005;
   // Pause after each movement for the joints to come to rest (s)
   double settle_s = 0.3;
-  // Longest wait for the gripper or the box detector to answer (s, wall time)
+  // Longest waits for an answer and for a movement to end (s, wall time)
   double response_timeout_s = 30.0;
+  double move_timeout_s = 90.0;
 
   // Box width, depth and height (m)
   std::vector<double> box_size_m{0.04, 0.04, 0.07};
@@ -67,9 +71,7 @@ public:
   bool setCarrying(bool carrying) override;
   bool canceled() const override {return canceled_;}
 
-  // Puts the cabinet in front of the robot into the planning scene, or takes everything out of it
-  // Both return false if move_group did not take the change
-  bool addCabinet();
+  // Takes everything but a carried box out of the planning scene, false if move_group did not
   bool clearScene();
 
   // Stops the arm; the current pick or place gives up and folds the arm, which is still allowed
@@ -78,25 +80,49 @@ public:
 
 private:
   using GripperCommand = control_msgs::action::GripperCommand;
+  using ExecuteTrajectory = moveit_msgs::action::ExecuteTrajectory;
+  using ApplyPlanningScene = moveit_msgs::srv::ApplyPlanningScene;
   using DetectBoxes = inspector_interfaces::srv::DetectBoxes;
+  using GetMotionPlan = moveit_msgs::srv::GetMotionPlan;
 
   // Empty if the arm's joint positions are not known
   moveit::core::RobotStatePtr currentState();
-  bool execute(const moveit_msgs::msg::RobotTrajectory & trajectory);
+  // cancels is the count from when the movement was asked for; a later cancel stops it
+  bool execute(const moveit_msgs::msg::RobotTrajectory & trajectory, int cancels);
   bool moveGripper(double position_m);
-  bool removeObjects(const std::vector<std::string> & ids);
+  // Sends the whole planning scene, so that a change that got lost before is made up for
+  bool sendScene();
+
+  // Request -> response, empty if the service is not there or does not answer in time
+  template<typename Service>
+  typename Service::Response::SharedPtr call(
+    rclcpp::Client<Service> & client, const typename Service::Request::SharedPtr & request);
+  // Runs a goal to its end, or cancels it once keep_going returns false
+  // Returns false if it did not succeed or the server went away
+  template<typename Action>
+  bool run(
+    rclcpp_action::Client<Action> & client, const typename Action::Goal & goal,
+    const std::function<bool()> & keep_going);
+
   moveit_msgs::msg::CollisionObject boxObject(
     const std::string & id, const std::string & frame, double x, double y, double z) const;
 
   rclcpp::Node::SharedPtr node_;
   MoveItArmConfig config_;
   moveit::planning_interface::MoveGroupInterface move_group_;
-  moveit::planning_interface::PlanningSceneInterface scene_;
   std::unique_ptr<ArmKinematics> kinematics_;
   rclcpp_action::Client<GripperCommand>::SharedPtr gripper_;
+  rclcpp_action::Client<ExecuteTrajectory>::SharedPtr executor_;
+  rclcpp::Client<GetMotionPlan>::SharedPtr planner_;
+  rclcpp::Client<ApplyPlanningScene>::SharedPtr scene_;
   rclcpp::Client<DetectBoxes>::SharedPtr detector_;
-  std::vector<std::string> obstacle_ids_;
+
+  // What the planning scene should hold
+  std::vector<moveit_msgs::msg::CollisionObject> obstacles_;
+  bool carrying_ = false;
+
   std::atomic<bool> canceled_{false};
+  std::atomic<int> cancels_{0};
 };
 
 }  // namespace inspector_manipulation

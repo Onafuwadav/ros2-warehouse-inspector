@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -69,6 +70,7 @@ public:
     steps.grasp_height_m = node->declare_parameter<double>("grasp_height_m", steps.grasp_height_m);
     steps.approach_m = node->declare_parameter<double>("approach_m", steps.approach_m);
     steps.lift_m = node->declare_parameter<double>("lift_m", steps.lift_m);
+    steps.lift_back_m = node->declare_parameter<double>("lift_back_m", steps.lift_back_m);
     steps.release_gap_m = node->declare_parameter<double>("release_gap_m", steps.release_gap_m);
     steps.empty_finger_position_m = node->declare_parameter<double>(
       "empty_finger_position_m", steps.empty_finger_position_m);
@@ -127,10 +129,8 @@ public:
 
   ~PickPlaceServer()
   {
-    if (worker_.joinable()) {
-      arm_->cancel();
-      worker_.join();
-    }
+    // Every wait of the arm ends when ROS shuts down, and only that destroys the server
+    if (worker_.joinable()) {worker_.join();}
   }
 
   PickPlaceServer(const PickPlaceServer &) = delete;
@@ -171,22 +171,33 @@ private:
   template<typename Action>
   void run(const std::string & name, const Work<Action> & work, const Handle<Action> & handle)
   {
-    if (!arm_->addCabinet()) {
-      RCLCPP_ERROR(node_->get_logger(), "move_group did not take the cabinet as an obstacle");
-    }
-    const auto [result, reached] = work(handle);
-    if (!arm_->clearScene()) {
-      RCLCPP_ERROR(node_->get_logger(), "move_group kept obstacles of this station");
+    std::shared_ptr<typename Action::Result> result;
+    bool reached = false;
+    try {
+      std::tie(result, reached) = work(handle);
+      if (!arm_->clearScene()) {
+        RCLCPP_ERROR(node_->get_logger(), "move_group kept obstacles of this station");
+      }
+    } catch (const std::exception & e) {
+      result = std::make_shared<typename Action::Result>();
+      result->outcome = Action::Result::ARM_FAILED;
+      result->message = e.what();
+      reached = false;
     }
     RCLCPP_INFO(node_->get_logger(), "%s: %s", name.c_str(), result->message.c_str());
     // Before the client hears the result, because it may send the next goal straight away
     busy_ = false;
-    if (handle->is_canceling()) {
-      handle->canceled(result);
-    } else if (reached) {
-      handle->succeed(result);
-    } else {
-      handle->abort(result);
+    try {
+      // First, because a cancel can come after the box was picked or placed
+      if (reached) {
+        handle->succeed(result);
+      } else if (handle->is_canceling()) {
+        handle->canceled(result);
+      } else {
+        handle->abort(result);
+      }
+    } catch (const std::exception & e) {
+      RCLCPP_ERROR(node_->get_logger(), "%s has no result: %s", name.c_str(), e.what());
     }
   }
 
@@ -216,7 +227,8 @@ int main(int argc, char ** argv)
   } catch (const std::exception & e) {
     RCLCPP_FATAL(node->get_logger(), "%s", e.what());
     status = 1;
-    executor.cancel();
+    // Also ends a spin that has not started yet, which executor.cancel() would not
+    rclcpp::shutdown();
     if (spinner.joinable()) {spinner.join();}
   }
   rclcpp::shutdown();

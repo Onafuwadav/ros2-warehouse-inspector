@@ -72,7 +72,7 @@ void expectSame(const GripperPose & a, const GripperPose & b)
 
 TEST(ArmKinematics, ZeroAnglesPointTheArmStraightAhead)
 {
-  const auto pose = arm().forward({0.0, 0.0, 0.0, 0.0});
+  const auto pose = arm().poseOf({0.0, 0.0, 0.0, 0.0});
   // Base 0.072 + elbow 0.024 + forearm 0.124 + hand 0.126, at shoulder height + 0.128
   expectSame(pose, {0.346, 0.0, 0.488, 0.0});
 }
@@ -83,13 +83,13 @@ TEST(ArmKinematics, ForwardMatchesTheJointChain)
     JointAngles{0.3, 0.4, -0.2, 0.5}, JointAngles{-1.2, -1.1, 0.9, -0.7},
     JointAngles{2.8, 1.4, -1.5, 1.9}})
   {
-    expectSame(arm().forward(q), chain(q));
+    expectSame(arm().poseOf(q), chain(q));
   }
 }
 
 TEST(ArmKinematics, ForwardKeepsThePitchWithinHalfATurn)
 {
-  EXPECT_NEAR(arm().forward({0.0, 1.4, 1.3, 1.9}).pitch, 4.6 - 2.0 * kPi, kTight);
+  EXPECT_NEAR(arm().poseOf({0.0, 1.4, 1.3, 1.9}).pitch, 4.6 - 2.0 * kPi, kTight);
 }
 
 TEST(ArmKinematics, SolvedAnglesReachThePose)
@@ -181,6 +181,16 @@ TEST(ArmKinematics, StraightLineOutOfReachIsEmpty)
 {
   EXPECT_TRUE(arm().straightLine({0.33, 0, 0.45, 0}, {0.60, 0, 0.45, 0}, 0.01).empty());
   EXPECT_TRUE(arm().straightLine({0.33, 0, 0.45, 0}, {0.35, 0, 0.45, 0}, 0.0).empty());
+}
+
+TEST(ArmKinematics, StraightLineThatSwingsTheArmAroundIsEmpty)
+{
+  // Passes the base joint's axis on the way, where the base has to turn by half a circle
+  const GripperPose left{0.072, 0.15, 0.55, 0.0};
+  const GripperPose right{0.072, -0.15, 0.55, 0.0};
+  ASSERT_TRUE(arm().solve(left));
+  ASSERT_TRUE(arm().solve({0.072, 0.001, 0.55, 0.0}));
+  EXPECT_TRUE(arm().straightLine(left, right, 0.004).empty());
 }
 
 TEST(ArmKinematics, BackingOffMovesTowardsTheBaseJoint)

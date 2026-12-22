@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -13,12 +15,16 @@
 #include <utility>
 #include <vector>
 
+#include "Eigen/Geometry"
+#include "geometry_msgs/msg/pose.hpp"
 #include "moveit/robot_model/robot_model.hpp"
 #include "moveit/robot_state/robot_state.hpp"
 #include "moveit/robot_trajectory/robot_trajectory.hpp"
 #include "moveit/trajectory_processing/time_optimal_trajectory_generation.hpp"
 #include "moveit_msgs/msg/attached_collision_object.hpp"
 #include "moveit_msgs/msg/collision_object.hpp"
+#include "moveit_msgs/msg/move_it_error_codes.hpp"
+#include "moveit_msgs/msg/planning_scene.hpp"
 #include "moveit_msgs/msg/robot_trajectory.hpp"
 #include "shape_msgs/msg/solid_primitive.hpp"
 
@@ -34,8 +40,6 @@ constexpr char kGripperLink[] = "end_effector_link";
 constexpr char kLeftFinger[] = "gripper_left_joint";
 constexpr char kRightFinger[] = "gripper_right_joint";
 constexpr char kCarriedBox[] = "carried_box";
-constexpr char kCabinet[] = "cabinet";
-constexpr char kBoard[] = "board";
 const std::vector<std::string> kGripperLinks{
   "gripper_left_link", "gripper_right_link", "link5", "wrist_camera_link"};
 
@@ -102,6 +106,21 @@ CollisionObject solidBox(
   return object;
 }
 
+// Waits in short steps, so that a shutdown or keep_waiting returning false ends it early
+// Returns false if there is no result after timeout_s (wall time)
+template<typename Future>
+bool waitFor(
+  const Future & future, double timeout_s, const std::function<bool()> & keep_waiting)
+{
+  const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(timeout_s);
+  while (rclcpp::ok() && keep_waiting() && std::chrono::steady_clock::now() < end) {
+    if (future.wait_for(std::chrono::milliseconds(20)) == std::future_status::ready) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 MoveItArm::MoveItArm(const rclcpp::Node::SharedPtr & node, MoveItArmConfig config)
@@ -118,11 +137,15 @@ MoveItArm::MoveItArm(const rclcpp::Node::SharedPtr & node, MoveItArmConfig confi
   move_group_.setNumPlanningAttempts(4);
 
   gripper_ = rclcpp_action::create_client<GripperCommand>(node_, "gripper_command");
+  executor_ = rclcpp_action::create_client<ExecuteTrajectory>(node_, "execute_trajectory");
+  planner_ = node_->create_client<GetMotionPlan>("plan_kinematic_path");
+  scene_ = node_->create_client<ApplyPlanningScene>("apply_planning_scene");
   detector_ = node_->create_client<DetectBoxes>("detect_boxes");
 }
 
 bool MoveItArm::moveTo(const GripperPose & pose)
 {
+  const int cancels = cancels_;
   const auto joints = kinematics_->solve(pose);
   if (!joints) {
     RCLCPP_WARN(
@@ -133,13 +156,27 @@ bool MoveItArm::moveTo(const GripperPose & pose)
   if (!move_group_.setJointValueTarget(std::vector<double>(joints->begin(), joints->end()))) {
     return false;
   }
-  moveit::planning_interface::MoveGroupInterface::Plan plan;
-  return static_cast<bool>(move_group_.plan(plan)) && execute(plan.trajectory);
+  // MoveGroupInterface's own plan and execute wait forever if move_group dies
+  const auto request = std::make_shared<GetMotionPlan::Request>();
+  move_group_.constructMotionPlanRequest(request->motion_plan_request);
+  const auto response = call(*planner_, request);
+  if (!response) {
+    return false;
+  }
+  const auto & plan = response->motion_plan_response;
+  if (plan.error_code.val != moveit_msgs::msg::MoveItErrorCodes::SUCCESS) {
+    RCLCPP_WARN(node_->get_logger(), "No path to (%.3f, %.3f, %.3f): MoveIt error %d",
+      pose.x, pose.y, pose.z, plan.error_code.val);
+    return false;
+  }
+  return execute(plan.trajectory, cancels);
 }
 
-bool MoveItArm::execute(const moveit_msgs::msg::RobotTrajectory & trajectory)
+bool MoveItArm::execute(const moveit_msgs::msg::RobotTrajectory & trajectory, int cancels)
 {
-  if (!move_group_.execute(trajectory)) {
+  ExecuteTrajectory::Goal goal;
+  goal.trajectory = trajectory;
+  if (!run<ExecuteTrajectory>(*executor_, goal, [&]() {return cancels_ == cancels;})) {
     return false;
   }
   // The controller reports success within its tolerance, while the joints still close the last gap
@@ -149,14 +186,15 @@ bool MoveItArm::execute(const moveit_msgs::msg::RobotTrajectory & trajectory)
 
 bool MoveItArm::moveStraight(const GripperPose & pose)
 {
+  const int cancels = cancels_;
   const auto start = currentState();
   if (!start) {
     return false;
   }
   JointAngles from{};
   start->copyJointGroupPositions(kArmGroup, from.data());
-  auto line = kinematics_->straightLine(
-    kinematics_->forward(from), pose, config_.straight_step_m);
+  const auto line = kinematics_->straightLine(
+    kinematics_->poseOf(from), pose, config_.straight_step_m);
   if (line.empty()) {
     RCLCPP_WARN(node_->get_logger(), "No straight line to (%.3f, %.3f, %.3f)",
       pose.x, pose.y, pose.z);
@@ -175,7 +213,7 @@ bool MoveItArm::moveStraight(const GripperPose & pose)
   }
   moveit_msgs::msg::RobotTrajectory message;
   trajectory.getRobotTrajectoryMsg(message);
-  return execute(message);
+  return execute(message, cancels);
 }
 
 bool MoveItArm::openGripper()
@@ -197,25 +235,10 @@ bool MoveItArm::closeGripper()
 
 bool MoveItArm::moveGripper(double position_m)
 {
-  const auto timeout = std::chrono::duration<double>(config_.response_timeout_s);
   GripperCommand::Goal goal;
   goal.command.position = position_m;
-  auto sent = gripper_->async_send_goal(goal);
-  if (sent.wait_for(timeout) != std::future_status::ready) {
-    RCLCPP_ERROR(node_->get_logger(), "No answer from the gripper controller");
-    return false;
-  }
-  const auto handle = sent.get();
-  if (!handle) {
-    return false;
-  }
-  auto finished = gripper_->async_get_result(handle);
-  if (finished.wait_for(timeout) != std::future_status::ready) {
-    RCLCPP_ERROR(node_->get_logger(), "The gripper did not finish moving");
-    return false;
-  }
   // Stopping early on a box counts as success, so PickPlace has to look at the fingers
-  return finished.get().code == rclcpp_action::ResultCode::SUCCEEDED;
+  return run<GripperCommand>(*gripper_, goal, []() {return true;});
 }
 
 moveit::core::RobotStatePtr MoveItArm::currentState()
@@ -241,18 +264,10 @@ std::optional<double> MoveItArm::fingerPosition()
 
 std::optional<std::vector<Box>> MoveItArm::findBoxes()
 {
-  if (!detector_->service_is_ready()) {
-    RCLCPP_ERROR(node_->get_logger(), "The box detector is not running");
+  const auto response = call(*detector_, std::make_shared<DetectBoxes::Request>());
+  if (!response) {
     return std::nullopt;
   }
-  auto answer = detector_->async_send_request(std::make_shared<DetectBoxes::Request>());
-  if (answer.wait_for(std::chrono::duration<double>(config_.response_timeout_s)) !=
-    std::future_status::ready)
-  {
-    detector_->remove_pending_request(answer);
-    return std::nullopt;
-  }
-  const auto response = answer.get();
   if (!response->success) {
     RCLCPP_ERROR(node_->get_logger(), "Box detector: %s", response->message.c_str());
     return std::nullopt;
@@ -268,77 +283,126 @@ std::optional<std::vector<Box>> MoveItArm::findBoxes()
 
 bool MoveItArm::setObstacles(const std::vector<Box> & boxes)
 {
-  if (!removeObjects(obstacle_ids_)) {
-    return false;
-  }
-  obstacle_ids_.clear();
-  std::vector<CollisionObject> objects;
-  for (std::size_t i = 0; i < boxes.size(); ++i) {
-    const std::string id = "box_" + std::to_string(i);
-    objects.push_back(boxObject(id, config_.base_frame, boxes[i].x, boxes[i].y, boxes[i].z));
-    obstacle_ids_.push_back(id);
-  }
-  return objects.empty() || scene_.applyCollisionObjects(objects);
-}
-
-bool MoveItArm::setCarrying(bool carrying)
-{
-  moveit_msgs::msg::AttachedCollisionObject attached;
-  attached.link_name = kGripperLink;
-  if (carrying) {
-    // Box centre as seen from the point between the fingertips when they closed
-    attached.object = boxObject(
-      kCarriedBox, kGripperLink, 0.0, 0.0, config_.box_size_m[2] / 2.0 - config_.grasp_height_m);
-    attached.touch_links = kGripperLinks;
-    return scene_.applyAttachedCollisionObject(attached);
-  }
-  if (scene_.getAttachedObjects({kCarriedBox}).empty()) {
-    return true;
-  }
-  attached.object.id = kCarriedBox;
-  attached.object.operation = CollisionObject::REMOVE;
-  // Detached objects stay in the scene as obstacles until they are removed as well
-  return scene_.applyAttachedCollisionObject(attached) && removeObjects({kCarriedBox});
-}
-
-bool MoveItArm::removeObjects(const std::vector<std::string> & ids)
-{
-  std::vector<CollisionObject> gone;
-  for (const auto & id : ids) {
-    CollisionObject object;
-    object.id = id;
-    object.header.frame_id = config_.base_frame;
-    object.operation = CollisionObject::REMOVE;
-    gone.push_back(object);
-  }
-  return gone.empty() || scene_.applyCollisionObjects(gone);
-}
-
-bool MoveItArm::addCabinet()
-{
   // Wider and deeper than the arm can reach, so only the edge facing the robot matters
   constexpr double kDepth = 0.6;
   constexpr double kWidth = 1.8;
   constexpr double kBoardThickness = 0.02;
   const double middle = config_.cabinet_x_m + kDepth / 2.0;
-  return scene_.applyCollisionObjects({
-      solidBox(
-        kCabinet, config_.base_frame, at(middle, 0.0, config_.cabinet_height_m / 2.0),
-        kDepth, kWidth, config_.cabinet_height_m),
-      solidBox(
-        kBoard, config_.base_frame, at(middle, 0.0, config_.board_height_m),
-        kDepth, kWidth, kBoardThickness)});
+  obstacles_ = {
+    solidBox(
+      "cabinet", config_.base_frame, at(middle, 0.0, config_.cabinet_height_m / 2.0),
+      kDepth, kWidth, config_.cabinet_height_m),
+    solidBox(
+      "board", config_.base_frame, at(middle, 0.0, config_.board_height_m),
+      kDepth, kWidth, kBoardThickness)};
+  for (std::size_t i = 0; i < boxes.size(); ++i) {
+    obstacles_.push_back(
+      boxObject(
+        "box_" + std::to_string(i), config_.base_frame, boxes[i].x, boxes[i].y, boxes[i].z));
+  }
+  return sendScene();
+}
+
+bool MoveItArm::setCarrying(bool carrying)
+{
+  carrying_ = carrying;
+  return sendScene();
 }
 
 bool MoveItArm::clearScene()
 {
-  return setObstacles({}) && removeObjects({kCabinet, kBoard});
+  obstacles_.clear();
+  return sendScene();
+}
+
+bool MoveItArm::sendScene()
+{
+  const auto request = std::make_shared<ApplyPlanningScene::Request>();
+  auto & scene = request->scene;
+  scene.is_diff = true;
+  scene.robot_state.is_diff = true;
+
+  // An empty id stands for all objects; what is detached turns into an obstacle until the next step
+  moveit_msgs::msg::AttachedCollisionObject detach;
+  detach.object.operation = CollisionObject::REMOVE;
+  scene.robot_state.attached_collision_objects.push_back(detach);
+  if (carrying_) {
+    // Box centre as seen from the point between the fingertips when they closed
+    moveit_msgs::msg::AttachedCollisionObject attach;
+    attach.link_name = kGripperLink;
+    attach.object = boxObject(
+      kCarriedBox, kGripperLink, 0.0, 0.0, config_.box_size_m[2] / 2.0 - config_.grasp_height_m);
+    attach.touch_links = kGripperLinks;
+    scene.robot_state.attached_collision_objects.push_back(attach);
+  }
+
+  CollisionObject remove;
+  remove.operation = CollisionObject::REMOVE;
+  scene.world.collision_objects.push_back(remove);
+  scene.world.collision_objects.insert(
+    scene.world.collision_objects.end(), obstacles_.begin(), obstacles_.end());
+
+  const auto response = call(*scene_, request);
+  return response && response->success;
 }
 
 void MoveItArm::cancel()
 {
   canceled_ = true;
-  move_group_.stop();
+  ++cancels_;
+}
+
+template<typename Service>
+typename Service::Response::SharedPtr MoveItArm::call(
+  rclcpp::Client<Service> & client, const typename Service::Request::SharedPtr & request)
+{
+  const auto ready = [&client]() {return client.service_is_ready();};
+  if (!ready()) {
+    RCLCPP_ERROR(node_->get_logger(), "%s is not running", client.get_service_name());
+    return nullptr;
+  }
+  auto answer = client.async_send_request(request);
+  if (!waitFor(answer, config_.response_timeout_s, ready)) {
+    client.remove_pending_request(answer);
+    RCLCPP_ERROR(node_->get_logger(), "No answer from %s", client.get_service_name());
+    return nullptr;
+  }
+  return answer.get();
+}
+
+template<typename Action>
+bool MoveItArm::run(
+  rclcpp_action::Client<Action> & client, const typename Action::Goal & goal,
+  const std::function<bool()> & keep_going)
+{
+  const auto ready = [&client]() {return client.action_server_is_ready();};
+  if (!ready() || !keep_going()) {
+    return false;
+  }
+  auto sent = client.async_send_goal(goal);
+  if (!waitFor(sent, config_.response_timeout_s, ready)) {
+    RCLCPP_ERROR(node_->get_logger(), "No answer from the arm or gripper controller");
+    // It may still start on the goal
+    if (rclcpp::ok()) {client.async_cancel_all_goals();}
+    return false;
+  }
+  const auto handle = sent.get();
+  if (!handle) {
+    return false;
+  }
+  auto finished = client.async_get_result(handle);
+  if (!waitFor(
+      finished, config_.move_timeout_s, [&]() {return ready() && keep_going();}))
+  {
+    if (!rclcpp::ok()) {
+      return false;
+    }
+    // The next movement must not start before this one has ended
+    client.async_cancel_goal(handle);
+    waitFor(finished, config_.response_timeout_s, ready);
+    return false;
+  }
+  return finished.get().code == rclcpp_action::ResultCode::SUCCEEDED;
 }
 
 CollisionObject MoveItArm::boxObject(

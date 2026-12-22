@@ -55,10 +55,11 @@ public:
   // Pose -> joint angles, elbow up if both fit; empty if out of reach or beyond a joint limit
   std::optional<JointAngles> solve(const GripperPose & pose) const;
 
-  GripperPose forward(const JointAngles & joints) const;
+  // Joint angles -> gripper pose, for any angles
+  GripperPose poseOf(const JointAngles & joints) const;
 
   // Joint angles every step_m along the straight line between two poses, both ends included
-  // Empty if any point on the way is out of reach, or if step_m is not above 0
+  // Empty if a point on the way is out of reach or needs a jump, or if step_m is not above 0
   std::vector<JointAngles> straightLine(
     const GripperPose & from, const GripperPose & to, double step_m) const;
 

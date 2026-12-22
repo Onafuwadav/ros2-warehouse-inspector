@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <stdexcept>
 #include <vector>
@@ -15,6 +16,18 @@ namespace
 {
 
 constexpr double kPi = 3.14159265358979323846;
+// Joints further apart than this between two points on a line swing the hand off it (rad)
+constexpr double kMaxJump = 0.2;
+
+// Largest difference between two sets of joint angles (rad)
+double jump(const JointAngles & a, const JointAngles & b)
+{
+  double largest = 0.0;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    largest = std::max(largest, std::abs(a[i] - b[i]));
+  }
+  return largest;
+}
 
 }  // namespace
 
@@ -69,7 +82,7 @@ std::optional<JointAngles> ArmKinematics::solve(const GripperPose & pose) const
   return std::nullopt;
 }
 
-GripperPose ArmKinematics::forward(const JointAngles & joints) const
+GripperPose ArmKinematics::poseOf(const JointAngles & joints) const
 {
   const double upper_lean = joints[1] + upper_arm_lean_;
   const double forearm_pitch = joints[1] + joints[2];
@@ -98,7 +111,7 @@ std::vector<JointAngles> ArmKinematics::straightLine(
     const auto joints = solve(
       {from.x + t * (to.x - from.x), from.y + t * (to.y - from.y), from.z + t * (to.z - from.z),
         from.pitch + t * (to.pitch - from.pitch)});
-    if (!joints) {
+    if (!joints || (!line.empty() && jump(line.back(), *joints) > kMaxJump)) {
       return {};
     }
     line.push_back(*joints);

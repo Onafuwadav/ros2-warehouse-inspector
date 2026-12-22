@@ -41,9 +41,11 @@ public:
   // Boxes on the shelf or bay in front of the robot, empty if the detector gave no answer
   virtual std::optional<std::vector<Box>> findBoxes() = 0;
 
-  // Boxes that moveTo has to stay clear of; false if the planner did not take them
+  // Boxes that moveTo has to stay clear of, as well as the shelf or bay itself
+  // Returns false if the planner did not take them
   virtual bool setObstacles(const std::vector<Box> & boxes) = 0;
-  // Whether moveTo has to keep a box in the gripper clear of everything as well; false as above
+  // Whether moveTo has to keep a box in the gripper clear of everything as well
+  // Returns false if the planner did not take the change
   virtual bool setCarrying(bool carrying) = 0;
   // true once the caller no longer wants the result
   virtual bool canceled() const = 0;
@@ -60,7 +62,9 @@ struct PickPlaceConfig
   // Fingertips above the surface when they close, a little above the middle of a box
   double grasp_height_m = 0.045;
   double approach_m = 0.08;
-  double lift_m = 0.06;
+  // Lifting also draws a box back, because the arm reaches less far higher up
+  double lift_m = 0.05;
+  double lift_back_m = 0.02;
   // Gap under a box when it is let go
   double release_gap_m = 0.004;
   // Fingers closed further than this have nothing between them
@@ -74,6 +78,7 @@ struct PickPlaceConfig
 };
 
 // Same values as the outcome constants in PickBox.action
+// PICKED also after a cancel or a failed lift that left the box in the gripper
 enum class PickOutcome : std::uint8_t
 {
   PICKED = 0,
@@ -130,12 +135,20 @@ private:
   // Same as the calls of arm_, but false without moving after a cancel
   bool moveTo(const GripperPose & pose);
   bool moveStraight(const GripperPose & pose);
-  // true if the gripper was closed before and has something between its fingers
-  bool holding();
+  // Whether something is between the closed fingers, empty if the gripper does not answer
+  std::optional<bool> holding();
   // Folds the arm even after a cancel, since the robot must not drive with it stretched out
   bool tuck();
+  // Moves the gripper straight out from between the boxes if it is there, even after a cancel
+  void backOut();
 
   GripperPose graspPose(double x, double y) const;
+  // Gripper pose to let go of a box in the slot at that sideways offset
+  GripperPose slotPose(double offset_m) const;
+  // Where the gripper is after lifting a box from pose, and before lowering one to it
+  GripperPose raised(const GripperPose & pose) const;
+  // Whether the arm gets to pose and to the poses before and after it
+  bool reachable(const GripperPose & pose) const;
   // Reachable box of that colour with the least turn of the arm
   std::optional<Box> chooseBox(const std::vector<Box> & boxes, const std::string & colour) const;
   // Free slot nearest the middle
@@ -145,7 +158,10 @@ private:
   const ArmKinematics kinematics_;
   Arm & arm_;
   // Open fingers are also apart, so their position alone does not say whether they hold a box
-  bool closed_ = false;
+  // Starts as true, because an earlier run may have left a box in the gripper
+  bool closed_ = true;
+  // Way straight out from between the boxes, set while the gripper is among them
+  std::optional<GripperPose> way_out_;
 };
 
 }  // namespace inspector_manipulation
