@@ -1,0 +1,53 @@
+{
+  "meta": {
+    "script": "eval/perception_latency.py",
+    "git_sha": "e84fc58",
+    "generated_utc": "2026-12-22T03:21:44+00:00",
+    "environment": "simulation",
+    "runs": [
+      "eval/runs/blur0_01",
+      "eval/runs/blur0_02",
+      "eval/runs/blur0_03",
+      "eval/runs/blur0_04",
+      "eval/runs/blur0_05",
+      "eval/runs/blur0_06",
+      "eval/runs/blur0_07",
+      "eval/runs/blur0_08",
+      "eval/runs/blur0_09",
+      "eval/runs/blur0_10"
+    ]
+  },
+  "metrics": {
+    "camera_rate_hz": 10.0,
+    "frame_interval_ms": 100.0,
+    "stages": [
+      {
+        "stage": "ArUco marker detection",
+        "frames": 32270,
+        "mean_ms": 9.81,
+        "p95_ms": 19.09,
+        "max_ms": 74.51,
+        "p95_budget_pct": 19.1,
+        "processed_pct": 89.8
+      },
+      {
+        "stage": "Marker pose estimation",
+        "frames": 8572,
+        "mean_ms": 0.13,
+        "p95_ms": 0.36,
+        "max_ms": 13.47,
+        "p95_budget_pct": 0.4,
+        "processed_pct": null
+      },
+      {
+        "stage": "Image sharpness scoring",
+        "frames": 32281,
+        "mean_ms": 15.65,
+        "p95_ms": 26.5,
+        "max_ms": 71.41,
+        "p95_budget_pct": 26.5,
+        "processed_pct": 89.9
+      }
+    ]
+  }
+}

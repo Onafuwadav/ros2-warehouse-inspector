@@ -1,0 +1,89 @@
+{
+  "meta": {
+    "script": "eval/focus_vs_blur.py",
+    "git_sha": "e84fc58",
+    "generated_utc": "2026-12-22T03:21:56+00:00",
+    "environment": "simulation",
+    "runs": [
+      "eval/runs/frames"
+    ]
+  },
+  "metrics": {
+    "threshold": 1700.0,
+    "suggested_threshold": 1700.0,
+    "levels": [
+      {
+        "sigma_px": 0.0,
+        "frames": 96,
+        "mean_tenengrad": 5517.5,
+        "min_tenengrad": 3345.5,
+        "max_tenengrad": 8292.8,
+        "read_pct": 100.0,
+        "blurry_pct": 0.0
+      },
+      {
+        "sigma_px": 1.0,
+        "frames": 96,
+        "mean_tenengrad": 2882.4,
+        "min_tenengrad": 1628.0,
+        "max_tenengrad": 4426.8,
+        "read_pct": 100.0,
+        "blurry_pct": 3.1
+      },
+      {
+        "sigma_px": 2.0,
+        "frames": 96,
+        "mean_tenengrad": 1578.1,
+        "min_tenengrad": 880.2,
+        "max_tenengrad": 2454.9,
+        "read_pct": 100.0,
+        "blurry_pct": 55.2
+      },
+      {
+        "sigma_px": 3.0,
+        "frames": 96,
+        "mean_tenengrad": 1033.2,
+        "min_tenengrad": 591.2,
+        "max_tenengrad": 1609.6,
+        "read_pct": 100.0,
+        "blurry_pct": 100.0
+      },
+      {
+        "sigma_px": 4.0,
+        "frames": 96,
+        "mean_tenengrad": 743.7,
+        "min_tenengrad": 443.9,
+        "max_tenengrad": 1146.5,
+        "read_pct": 100.0,
+        "blurry_pct": 100.0
+      },
+      {
+        "sigma_px": 5.0,
+        "frames": 96,
+        "mean_tenengrad": 562.0,
+        "min_tenengrad": 351.2,
+        "max_tenengrad": 851.7,
+        "read_pct": 97.9,
+        "blurry_pct": 100.0
+      },
+      {
+        "sigma_px": 6.0,
+        "frames": 96,
+        "mean_tenengrad": 437.2,
+        "min_tenengrad": 285.0,
+        "max_tenengrad": 649.0,
+        "read_pct": 89.6,
+        "blurry_pct": 100.0
+      },
+      {
+        "sigma_px": 8.0,
+        "frames": 96,
+        "mean_tenengrad": 282.8,
+        "min_tenengrad": 188.2,
+        "max_tenengrad": 400.6,
+        "read_pct": 64.6,
+        "blurry_pct": 100.0
+      }
+    ]
+  }
+}

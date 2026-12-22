@@ -211,6 +211,15 @@ _From `eval/nav_success.py` at commit `69b8ee9`_
 This data from `eval/detection_rate.py` shows at what point the robot stops reading the marker and that it reports BLURRY and not a false OK. Each row shows readings at each strength level of the blur injector. Marker position error is how far the robot placed each marker from its true position, so it includes both camera and AMCL error
 
 <!-- results:detection:start -->
+| Blur strength (px) | Laps | Shelf sides inspected | OK (%) | BLURRY (%) | MISSING (%) | Wrong ID | Nav failed | Mean marker position error (cm) | Worst shelf side position error (cm) |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.0 | 10 | 160 | 100.0 | 0.0 | 0.0 | 0 | 0 | 6.3 | 17.2 |
+| 2.0 | 2 | 31 | 48.4 | 51.6 | 0.0 | 0 | 1 | 6.4 | 11.3 |
+| 4.0 | 2 | 32 | 0.0 | 100.0 | 0.0 | 0 | 0 | 7.2 | 14.0 |
+| 6.0 | 2 | 30 | 0.0 | 93.3 | 6.7 | 0 | 2 | 8.7 | 15.7 |
+| 8.0 | 2 | 32 | 0.0 | 59.4 | 40.6 | 0 | 0 | 8.5 | 12.8 |
+
+_From `eval/detection_rate.py` at commit `e84fc58`_
 <!-- results:detection:end -->
 
 </details>
@@ -221,6 +230,20 @@ This data from `eval/detection_rate.py` shows at what point the robot stops read
 This data from `eval/focus_vs_blur.py` is evidence for the chosen focus threshold. Each row shows the image sharpness scores at one blur strength. The camera frames are taken at the 16 inspection poses and at random offsets of up to 0.1 m along each axis and 14 degrees around them
 
 <!-- results:focus:start -->
+| Blur strength (px) | Mean score | Min score | Max score | Markers read (%) | Below threshold (%) |
+|---|---|---|---|---|---|
+| 0.0 | 5517.5 | 3345.5 | 8292.8 | 100.0 | 0.0 |
+| 1.0 | 2882.4 | 1628.0 | 4426.8 | 100.0 | 3.1 |
+| 2.0 | 1578.1 | 880.2 | 2454.9 | 100.0 | 55.2 |
+| 3.0 | 1033.2 | 591.2 | 1609.6 | 100.0 | 100.0 |
+| 4.0 | 743.7 | 443.9 | 1146.5 | 100.0 | 100.0 |
+| 5.0 | 562.0 | 351.2 | 851.7 | 97.9 | 100.0 |
+| 6.0 | 437.2 | 285.0 | 649.0 | 89.6 | 100.0 |
+| 8.0 | 282.8 | 188.2 | 400.6 | 64.6 | 100.0 |
+
+Each row uses the same 96 frames. The robot reports BLURRY below a score of 1700
+
+_From `eval/focus_vs_blur.py` at commit `e84fc58`_
 <!-- results:focus:end -->
 
 </details>
@@ -230,7 +253,18 @@ This data from `eval/focus_vs_blur.py` is evidence for the chosen focus threshol
 
 This data is from the timing logs in the detector and focus nodes over 10 patrols showing how long it takes to process each camera frame and checking the robot keeps up with the camera. If processing took longer than the time between frames the robot would fall behind, frames would queue up or get dropped, and it would react late. The last column checks this by counting how many of the frames sent were processed. Each row shows one processing stage
 
+The laps ran on a 4 core cloud machine without a GPU. Nearly every missed frame was missed by both nodes at once, so it was lost in the simulation or on the way to them and not because processing was too slow
+
 <!-- results:latency:start -->
+| Stage | Frames | Mean (ms) | 95th percentile (ms) | Max (ms) | 95th percentile share of frame interval (%) | Camera frames processed (%) |
+|---|---|---|---|---|---|---|
+| ArUco marker detection | 32270 | 9.81 | 19.09 | 74.51 | 19.1 | 89.8 |
+| Marker pose estimation | 8572 | 0.13 | 0.36 | 13.47 | 0.4 | - |
+| Image sharpness scoring | 32281 | 15.65 | 26.5 | 71.41 | 26.5 | 89.9 |
+
+The camera sends a frame every 100 ms
+
+_From `eval/perception_latency.py` at commit `e84fc58`_
 <!-- results:latency:end -->
 
 </details>
