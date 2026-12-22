@@ -134,7 +134,7 @@ public:
         const bool folded = pick_place_->fold();
         auto result = std::make_shared<FoldArm::Result>();
         result->outcome = folded ? FoldArm::Result::FOLDED : FoldArm::Result::NOT_FOLDED;
-        result->message = folded ? "folded the arm" : "the arm is still stretched out";
+        result->message = folded ? "folded the arm" : "the arm did not fold";
         return std::pair{result, folded};
       });
     RCLCPP_INFO(node->get_logger(), "Ready to pick and place boxes");

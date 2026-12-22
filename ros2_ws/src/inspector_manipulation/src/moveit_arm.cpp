@@ -42,6 +42,8 @@ constexpr char kGripperLink[] = "end_effector_link";
 constexpr char kLeftFinger[] = "gripper_left_joint";
 constexpr char kRightFinger[] = "gripper_right_joint";
 constexpr char kCarriedBox[] = "carried_box";
+// Taken off the top and bottom of a carried box for the planner (m)
+constexpr double kTouchGap = 0.003;
 const std::array<std::string, 4> kArmJoints{"joint1", "joint2", "joint3", "joint4"};
 const std::vector<std::string> kGripperLinks{
   "gripper_left_link", "gripper_right_link", "link5", "wrist_camera_link"};
@@ -388,8 +390,11 @@ bool MoveItArm::sendScene()
     // Box centre as seen from the point between the fingertips when they closed
     moveit_msgs::msg::AttachedCollisionObject attach;
     attach.link_name = kGripperLink;
-    attach.object = boxObject(
-      kCarriedBox, kGripperLink, 0.0, 0.0, config_.box_size_m[2] / 2.0 - config_.grasp_height_m);
+    // Less high than it is, or a box still standing on the cabinet would count as a collision
+    attach.object = solidBox(
+      kCarriedBox, kGripperLink,
+      at(0.0, 0.0, config_.box_size_m[2] / 2.0 - config_.grasp_height_m),
+      config_.box_size_m[0], config_.box_size_m[1], config_.box_size_m[2] - 2.0 * kTouchGap);
     attach.touch_links = kGripperLinks;
     scene.robot_state.attached_collision_objects.push_back(attach);
   }

@@ -418,10 +418,16 @@ TEST(Fold, RemembersTheWayOutUntilTheArmMovesAgain)
   arm.dead_from_move = 3;
   PickPlace robot(config(), kinematics(), arm);
   EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::NOT_FOLDED);
-  EXPECT_FALSE(robot.fold());
   const GripperPose out{0.29, 0.0, kGraspZ, 0.0};
-  // Nothing else is tried as long as the gripper is between boxes the planner does not know
-  expectAt(arm.moves.back(), out);
+  arm.moves.clear();
+  arm.dead_from_move = 1;
+  EXPECT_FALSE(robot.fold());
+  EXPECT_EQ(robot.pick("red", kQuiet).outcome, PickOutcome::NOT_FOLDED);
+  // Nothing else is tried as long as the gripper is between the boxes
+  ASSERT_FALSE(arm.moves.empty());
+  for (const auto & move : arm.moves) {
+    expectAt(move, out);
+  }
   arm.dead_from_move = 0;
   arm.moves.clear();
   EXPECT_TRUE(robot.fold());

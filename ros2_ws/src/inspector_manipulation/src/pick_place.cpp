@@ -73,8 +73,7 @@ bool PickPlace::fold()
   if (!arm_.setCarrying(holding().value_or(true)) || !arm_.setObstacles({})) {
     return false;
   }
-  // The boxes around the gripper are not known here, so there is no way around them
-  return backOut() && tuck();
+  return tuck();
 }
 
 PickReport PickPlace::pick(const std::string & colour, const Progress & progress)
@@ -353,17 +352,16 @@ bool PickPlace::moveStraight(const GripperPose & pose)
 
 bool PickPlace::tuck()
 {
-  const bool out = backOut();
+  // The planner may not know the boxes around the gripper, so it never plans from between them
+  if (!backOut()) {
+    return false;
+  }
   // Twice, because a cancel can stop the first one
-  bool tucked = arm_.moveTo(config_.tuck, true) || arm_.moveTo(config_.tuck, true);
-  if (!tucked && out) {
-    // Too close to a box to count as clear of it, so plan as if there were none
-    tucked = arm_.setObstacles({}) && arm_.moveTo(config_.tuck, true);
+  if (arm_.moveTo(config_.tuck, true) || arm_.moveTo(config_.tuck, true)) {
+    return true;
   }
-  if (tucked) {
-    way_out_.reset();
-  }
-  return tucked;
+  // Too close to a box to count as clear of it, so plan as if there were none
+  return arm_.setObstacles({}) && arm_.moveTo(config_.tuck, true);
 }
 
 bool PickPlace::backOut()
