@@ -175,6 +175,18 @@ def test_script_refuses_what_it_cannot_train_on(run_main, capsys, arguments, rea
     assert reason in capsys.readouterr().err
 
 
+def test_script_reports_a_model_that_cannot_be_saved(run_main, tmp_path, monkeypatch, capsys):
+    with pytest.raises(SystemExit):
+        run_main('demo_01', '--output', str(tmp_path))
+    assert '--output must be a file' in capsys.readouterr().err
+
+    def refuse(network, path):
+        raise RuntimeError('OpenCV cannot read it')
+    monkeypatch.setattr(ti, 'export', refuse)
+    with pytest.raises(SystemExit, match='not saved: OpenCV cannot read it'):
+        run_main('demo_01', '--epochs', '1', '--output', str(tmp_path / 'model.onnx'))
+
+
 def test_failed_export_keeps_the_old_model(tmp_path, monkeypatch):
     path = tmp_path / 'model.onnx'
     path.write_text('the old one')
@@ -183,7 +195,7 @@ def test_failed_export_keeps_the_old_model(tmp_path, monkeypatch):
         raise RuntimeError('cannot be read')
     monkeypatch.setattr(ti, 'Policy', refuse)
     observations, commands = ti.training_pairs(make_demos(1, 4))
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match='OpenCV cannot read it'):
         ti.export(ti.train(observations, commands, 1, 1), path)
     assert path.read_text() == 'the old one'
     assert list(tmp_path.iterdir()) == [path]

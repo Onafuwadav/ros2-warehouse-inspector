@@ -203,7 +203,10 @@ def export(network: Network, path: pathlib.Path):
         torch.onnx.export(network, (torch.zeros(1, OBSERVATION_SIZE),), str(unfinished),
                           dynamo=False, opset_version=11, input_names=['observation'],
                           output_names=['speed'])
-        Policy(unfinished)
+        try:
+            Policy(unfinished)
+        except RuntimeError:
+            raise RuntimeError('OpenCV cannot read it') from None
         unfinished.replace(path)
     finally:
         unfinished.unlink(missing_ok=True)
@@ -221,6 +224,8 @@ def main():
     # The same drives twice would end up in the training and in the test
     if len(set(args.demos)) < len(args.demos):
         parser.error('each demo file can only be used once')
+    if args.output.is_dir():
+        parser.error('--output must be a file')
     files = [DEMOS_DIR / f'{run_id}.npz' for run_id in args.demos]
     missing = [file.stem for file in files if not file.exists()]
     if missing:
@@ -243,7 +248,10 @@ def main():
         forward, turning = mean_error(network, *training_pairs(part))
         print(f"{name}: {len(part['goal'])} samples, "
               f'mean error {forward:.4f} m/s {turning:.3f} rad/s')
-    export(network, args.output)
+    try:
+        export(network, args.output)
+    except RuntimeError as e:
+        raise SystemExit(f'the network was not saved: {e}') from None
     print(f'wrote {args.output.name}')
 
 

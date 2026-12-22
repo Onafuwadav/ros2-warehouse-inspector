@@ -191,6 +191,21 @@ def test_goal_that_is_only_taken_late_is_cancelled(recorder_with, monkeypatch, c
     assert 'still be moving' not in capsys.readouterr().out
 
 
+def test_goal_that_is_driven_to_is_cancelled_first(recorder_with):
+    recorder, nav2 = recorder_with('silent')
+    waits = []
+    wait = recorder._wait
+
+    def noted(future, timeout_s):
+        waits.append(nav2.cancelled)
+        return wait(future, timeout_s)
+    recorder._wait = noted
+    lost = answered()
+    recorder._call_off([lost, nav2.send_goal_async(None)])
+    # For the answer, for the end of the cancelled drive, and only then for the lost answer
+    assert waits == [0, 1, 1]
+
+
 def test_ctrl_c_stops_the_robot(recorder_with, monkeypatch):
     recorder, nav2 = recorder_with('silent')
     spin = rclpy.spin_until_future_complete

@@ -130,7 +130,8 @@ class DemoRecorder(Node):
     # Cancels goals, even if Nav2 only accepts them now, so that the robot does not drive on alone
     def _call_off(self, sent: list):
         confirmed = True
-        for future in sent:
+        # The last one first, because that is the one the robot drives to
+        for future in reversed(sent):
             handle = self._wait(future, REPLY_TIMEOUT_S)
             if handle is not None and handle.accepted:
                 handle.cancel_goal_async()
