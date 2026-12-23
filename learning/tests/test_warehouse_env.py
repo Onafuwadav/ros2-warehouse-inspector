@@ -165,7 +165,7 @@ def test_touching_a_shelf_ends_the_drive_and_costs(env, monkeypatch):
     begin(env, (2.4, 0.4, math.pi / 2), (2.4, 2.3, 0.0))
     rows = drive_on(env, (1.0, 0.0))
     assert rows[-1][2] and not rows[-1][4]['is_success']
-    assert rows[-1][1] < -warehouse_env.TOUCH_COST
+    assert rows[-1][1] < -warehouse_env.FAILURE_COST
     assert rows[-1][4]['least_room_m'] <= 0.0
     # The last steps before it were dearer than those with room to spare
     assert rows[-2][1] < rows[3][1]
@@ -174,8 +174,23 @@ def test_touching_a_shelf_ends_the_drive_and_costs(env, monkeypatch):
 def test_collision_monitor_stops_the_robot_before_a_shelf(env):
     begin(env, (2.4, 0.4, math.pi / 2), (2.4, 2.3, 0.0))
     rows = drive_on(env, (1.0, 0.0))
-    assert not rows[-1][2] and rows[-1][3]
     assert rows[-1][4]['least_room_m'] > 0.0
+    # It never gets away from there, so the drive has failed
+    assert rows[-1][2] and not rows[-1][3] and not rows[-1][4]['is_success']
+    assert rows[-1][1] < -warehouse_env.FAILURE_COST
+    assert len(rows) * warehouse_env.STEP_S < 10.0
+
+
+# 5 mm further from the shelf than the robot's radius, where the monitor blocks all motion
+def test_robot_is_stuck_after_being_held_for_a_while(env):
+    begin(env, (2.4, 0.9 - 0.225, 0.0), (5.0, 0.0, 0.0))
+    held = round(warehouse_env.STUCK_S / warehouse_env.STEP_S)
+    # It takes one step more to brake
+    drive_on(env, (-1.0, 0.0), held - 2)
+    # Standing there on purpose is something else, and the count starts over
+    assert not drive_on(env, (0.0, 0.0), held)[-1][2]
+    rows = drive_on(env, (-1.0, 0.0))
+    assert rows[-1][2] and len(rows) == held
 
 
 def test_speed_is_limited_like_on_the_robot(env):

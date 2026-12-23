@@ -20,6 +20,8 @@ SCAN_STEPS = 2
 PLAN_STEPS = 10
 # Longest drive before it counts as failed (s), the longest way at top speed takes almost 70 s
 TIME_LIMIT_S = 90.0
+# A drive has failed when the collision monitor holds the robot in place for this long (s)
+STUCK_S = 5.0
 # When Nav2 calls a goal reached (m, rad)
 GOAL_M = 0.05
 GOAL_RAD = 0.25
@@ -45,10 +47,10 @@ ERROR_TIME_S = 5.0
 # Most steps between a command and the wheels, which stands for all that is late on the robot
 MAX_DELAY_STEPS = 4
 
-# What the robot is paid for: metres nearer, reaching the goal, and what it costs to touch a box
+# What the robot is paid for: metres nearer, reaching the goal, and touching a box or getting stuck
 PROGRESS_REWARD = 1.0
 GOAL_REWARD = 2.0
-TOUCH_COST = 10.0
+FAILURE_COST = 10.0
 # Cost of every step, and of being closer to a box than ROOM_M, most when it touches
 TIME_COST = 0.02
 ROOM_COST = 0.2
@@ -133,7 +135,7 @@ class WarehouseEnv(gymnasium.Env):
         self._speed = np.zeros(2)
         self._commands = [np.zeros(2)] * self.drive.delay_steps
         self._turn = 0.0
-        self._steps = 0
+        self._steps = self._held_steps = 0
         self._at_goal = False
         self._least_room = math.inf
         self._sense()
@@ -173,7 +175,10 @@ class WarehouseEnv(gymnasium.Env):
         self._speed = limit_change(action * MAX_SPEED, self._speed, self._max_accel, STEP_S)
         self._commands.append(self._speed)
         moved = goal_ahead(self._pose, self._scan_pose)
-        self._move(slow_down(self._ranges, self._commands.pop(0), moved))
+        command = self._commands.pop(0)
+        speed = slow_down(self._ranges, command, moved)
+        self._held_steps = self._held_steps + 1 if command.any() and not speed.any() else 0
+        self._move(speed)
         self._steps += 1
         self._sense()
 
@@ -183,14 +188,14 @@ class WarehouseEnv(gymnasium.Env):
         # Like Nav2, which until the next path does not ask for the place again
         self._at_goal |= math.hypot(*self._goal[:2]) < GOAL_M
         reached = self._at_goal and abs(self._goal[2]) < GOAL_RAD
-        touched = room <= 0.0
+        failed = room <= 0.0 or self._held_steps * STEP_S >= STUCK_S - 1e-9
         reward = (
             PROGRESS_REWARD * (self._to_go - to_go) - TIME_COST
             - ROOM_COST * max(0.0, 1.0 - max(room, 0.0) / ROOM_M) ** 2
             - TURN_CHANGE_COST * abs(action[1] - self._turn) / 2
-            + GOAL_REWARD * reached - TOUCH_COST * touched)
+            + GOAL_REWARD * reached - FAILURE_COST * failed)
         self._to_go, self._turn = to_go, action[1]
         over = self._steps * STEP_S >= TIME_LIMIT_S - 1e-9
-        info = {'is_success': bool(reached and not touched), 'time_s': self._steps * STEP_S,
+        info = {'is_success': bool(reached and not failed), 'time_s': self._steps * STEP_S,
                 'least_room_m': float(self._least_room)}
-        return self._observe(), float(reward), bool(reached or touched), over, info
+        return self._observe(), float(reward), bool(reached or failed), over, info

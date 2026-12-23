@@ -76,7 +76,7 @@ def test_drives_are_scored(monkeypatch):
     monkeypatch.setattr(train_rl, 'CHECK_DRIVES', 5)
     with ThreadPool(2) as workers:
         score = train_rl.check(workers, Always(0.0, 0.0), 1, position_error_m=0.0, crossings=True)
-        assert score.arrived == score.touched == 0.0
+        assert score.arrived == score.failed == 0.0
         assert math.isnan(score.time_s)
         # A robot that stands still pays for the time of every drive, and for nothing else
         steps = warehouse_env.TIME_LIMIT_S / warehouse_env.STEP_S
@@ -89,13 +89,13 @@ def test_drives_are_scored(monkeypatch):
 
 
 def test_the_best_network_is_kept(monkeypatch, tmp_path):
-    # Reward and share of drives that touch something, where the fourth is fast but touches more
+    # Reward and share of drives that fail, where the fourth is fast but fails more often
     scores = iter([(1.0, 0.02), (0.5, 0.0), (2.0, 0.02), (3.0, 0.03)])
     saved = []
 
     def score(*_):
-        reward, touched = next(scores)
-        return Score(0.9, touched, 20.0, 0.1, reward)
+        reward, failed = next(scores)
+        return Score(0.9, failed, 20.0, 0.1, reward)
     monkeypatch.setattr(train_rl, 'check', score)
     monkeypatch.setattr(train_rl, 'save', lambda network, path: saved.append((network, path)))
     keeper = KeepBest(None, tmp_path / 'model.onnx')

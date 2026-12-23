@@ -56,13 +56,13 @@ FINAL_ERRORS_M = (0.02, 0.05)
 # How a network did over many drives, with the time and room as means
 class Score(NamedTuple):
     arrived: float
-    touched: float
+    failed: float
     time_s: float
     least_room_m: float
     reward: float
 
     def __str__(self) -> str:
-        return (f'{self.arrived:.1%} arrived, {self.touched:.1%} touched something, '
+        return (f'{self.arrived:.1%} arrived, {self.failed:.1%} touched something or got stuck, '
                 f'{self.time_s:.1f} s, {100 * self.least_room_m:.1f} cm of room, '
                 f'reward {self.reward:.2f}')
 
@@ -157,7 +157,7 @@ class SteeringPolicy(ActorCriticPolicy):
 
 
 # Lets the network go once the critic knows enough, and saves the best network so far
-# One that touches things more often than the network at the start is never the best
+# One that touches things or gets stuck more often than the network at the start is never the best
 class KeepBest(BaseCallback):
 
     def __init__(self, workers, output: pathlib.Path):
@@ -165,7 +165,7 @@ class KeepBest(BaseCallback):
         self._workers = workers
         self._output = output
         self._best = -math.inf
-        self._most_touched = 1.0
+        self._most_failed = 1.0
         self._next_check = 0
 
     def _on_step(self) -> bool:
@@ -184,8 +184,8 @@ class KeepBest(BaseCallback):
         network = self.model.policy.action_net
         score = check(self._workers, network, CHECK_SEED)
         if self.num_timesteps == 0:
-            self._most_touched = score.touched
-        better = score.reward > self._best and score.touched <= self._most_touched
+            self._most_failed = score.failed
+        better = score.reward > self._best and score.failed <= self._most_failed
         print(f"step {self.num_timesteps}: {score}{', best so far' if better else ''}", flush=True)
         if better:
             self._best = score.reward
@@ -194,7 +194,7 @@ class KeepBest(BaseCallback):
 
 # Network file to start from, steps in all, seed, file for the best network, and worker processes
 def train(start: pathlib.Path, steps: int, seed: int, output: pathlib.Path, workers):
-    # Without the usual limit, which would hide how dear it is to touch something
+    # Without the usual limit, which would hide how dear a failure is
     robots = VecNormalize(SubprocVecEnv([make_robot] * ROBOTS), norm_obs=False,
                           clip_reward=math.inf, gamma=DISCOUNT)
     try:
