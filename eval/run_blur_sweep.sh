@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Record patrol laps at each camera blur level as eval/runs/blur<sigma_px>_<lap>
-# Exits 1 if any lap did not finish, and stops at a lap that cannot start
+# Exits 1 if any lap did not finish, and stops with 2 if the blur or a lap cannot start
 # Replaces earlier laps of the same levels, one by one, so a sweep that stops leaves some of them
 # Needs sim, Nav2 and inspection nodes already running
 
@@ -49,13 +49,16 @@ LAPS_SCRIPT=''
 
 # Later laps would be blurred without a warning if the sweep stopped halfway
 clean_up() {
+  local code=$?
   trap '' INT TERM HUP
   # Cancels the patrol, the robot would drive on without that
   if [ -n "$LAPS_SCRIPT" ]; then
     kill -TERM "$LAPS_SCRIPT" 2>/dev/null || true
     wait "$LAPS_SCRIPT" || true
   fi
-  set_blur 0
+  # Left blurred is worse than an unfinished lap, but an exit code above 1 already tells more
+  if ! set_blur 0 && [ "$code" -le 1 ]; then exit 2; fi
+  exit "$code"
 }
 trap clean_up EXIT
 trap 'exit 130' INT
@@ -65,7 +68,7 @@ failed=0
 for sigma in "${SIGMAS[@]}"; do
   # 2.0 and 2 are the same level, so they must share a name
   sigma=$(awk -v s="$sigma" 'BEGIN { print s + 0 }')
-  set_blur "$sigma"
+  set_blur "$sigma" || exit 2
   # In the background, because the shell acts on a signal only when nothing runs in front of it
   bash eval/run_laps.sh "$LAPS" "blur${sigma}_" &
   LAPS_SCRIPT=$!
