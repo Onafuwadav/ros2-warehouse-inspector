@@ -7,11 +7,12 @@ from typing import NamedTuple
 
 from demo_files import CONFIG_DIR, POLICY_CONFIG
 import gymnasium
+from inspector_learning.keep_clear import keep_clear
 from inspector_learning.observation import (
-    bin_scan, goal_ahead, MAX_SPEED, OBSERVATION_SIZE, observe, path_ahead)
+    bin_scan, goal_ahead, MAX_SPEED, OBSERVATION_SIZE, observe, path_ahead, to_robot)
 from inspector_learning.policy import limit_change
 import numpy as np
-from warehouse_sim import LASER_NOISE_M, ROBOT_RADIUS_M, slow_down, Warehouse
+from warehouse_sim import LASER_NOISE_M, laser_points, ROBOT_RADIUS_M, slow_down, Warehouse
 import yaml
 
 STEP_S = 0.1
@@ -20,8 +21,10 @@ SCAN_STEPS = 2
 PLAN_STEPS = 10
 # Longest drive, which then ends without having arrived (s), the longest way takes almost 70 s
 TIME_LIMIT_S = 90.0
-# A drive has failed when the collision monitor holds the robot in place for this long (s)
+# A drive has failed when the robot stays where it is for this long (s), so within MOVED of a pose
 STUCK_S = 5.0
+# Metres and radians
+MOVED = np.array([0.02, 0.02, 0.1])
 # When Nav2 calls a goal reached (m, rad)
 GOAL_M = 0.05
 GOAL_RAD = 0.25
@@ -37,6 +40,10 @@ TIGHT_M = (0.26, 0.3)
 # Share of all drives that start this close to the goal (m), to learn how to end a drive
 NEAR_SHARE = 0.1
 NEAR_M = 0.3
+# Share of all drives that start on the way to somewhere else, like when Nav2 changes its mind
+REROUTED_SHARE = 0.2
+# Spread of the start around that way (m)
+REROUTED_SPREAD_M = 0.15
 # Spread of the start around a shelf's waypoint (m, rad)
 START_SPREAD = np.array([0.05, 0.05, 0.15])
 # Largest spread (standard deviation) of the error in the robot's own x and y, drawn for each drive
@@ -103,6 +110,16 @@ class WarehouseEnv(gymnasium.Env):
             if self._warehouse.distance_to_boxes(place)[0] >= TIGHT_M[0]:
                 return np.array([*place, self.np_random.uniform(-math.pi, math.pi)])
 
+    # -> place on a way through a gap, with any heading
+    def _draw_rerouted(self) -> np.ndarray:
+        way = self._warehouse.plan(*(self.np_random.choice(self._stops[side])[:2]
+                                     for side in ('aisle', 'wall')))
+        while True:
+            place = self.np_random.choice(way) + self.np_random.uniform(
+                -REROUTED_SPREAD_M, REROUTED_SPREAD_M, 2)
+            if self._warehouse.distance_to_boxes(place)[0] >= TIGHT_M[0]:
+                return np.array([*place, self.np_random.uniform(-math.pi, math.pi)])
+
     # -> random drive of one of the kinds above
     def _draw_drive(self) -> Drive:
         kind = 0.0 if self._crossings else self.np_random.random()
@@ -120,6 +137,8 @@ class WarehouseEnv(gymnasium.Env):
             start = self._draw_place(*TIGHT_M)
         elif other < TIGHT_SHARE + NEAR_SHARE:
             start = self._draw_near(goal)
+        elif other < TIGHT_SHARE + NEAR_SHARE + REROUTED_SHARE:
+            start = self._draw_rerouted()
         error = self._position_error_m
         if error is None:
             error = self.np_random.uniform(0.0, POSITION_ERROR_M)
@@ -135,7 +154,8 @@ class WarehouseEnv(gymnasium.Env):
         self._speed = np.zeros(2)
         self._commands = [np.zeros(2)] * self.drive.delay_steps
         self._turn = 0.0
-        self._steps = self._held_steps = 0
+        self._steps = self._still_steps = 0
+        self._stood_at = self._pose.copy()
         self._at_goal = False
         self._least_room = math.inf
         self._sense()
@@ -172,14 +192,17 @@ class WarehouseEnv(gymnasium.Env):
     # forward and turning speed as a share of MAX_SPEED -> what Gymnasium asks for, one step later
     def step(self, action):
         action = np.clip(np.asarray(action, dtype=float), -1.0, 1.0)
-        self._speed = limit_change(action * MAX_SPEED, self._speed, self._max_accel, STEP_S)
-        self._commands.append(self._speed)
         moved = goal_ahead(self._pose, self._scan_pose)
-        command = self._commands.pop(0)
-        speed = slow_down(self._ranges, command, moved)
-        self._held_steps = self._held_steps + 1 if command.any() and not speed.any() else 0
-        self._move(speed)
+        # The same rule and limits as in policy_node
+        wanted = keep_clear(to_robot(laser_points(self._ranges), moved), action * MAX_SPEED,
+                            self._speed, self._max_accel)
+        self._speed = limit_change(wanted, self._speed, self._max_accel, STEP_S)
+        self._commands.append(self._speed)
+        self._move(slow_down(self._ranges, self._commands.pop(0), moved))
         self._steps += 1
+        self._still_steps += 1
+        if (np.abs(self._pose - self._stood_at) > MOVED).any():
+            self._stood_at, self._still_steps = self._pose.copy(), 0
         self._sense()
 
         room = self._warehouse.distance_to_boxes(self._pose[:2])[0] - ROBOT_RADIUS_M
@@ -188,7 +211,7 @@ class WarehouseEnv(gymnasium.Env):
         # Like Nav2, which until the next path does not ask for the place again
         self._at_goal |= math.hypot(*self._goal[:2]) < GOAL_M
         reached = self._at_goal and abs(self._goal[2]) < GOAL_RAD
-        failed = room <= 0.0 or self._held_steps * STEP_S >= STUCK_S - 1e-9
+        failed = room <= 0.0 or self._still_steps * STEP_S >= STUCK_S - 1e-9
         reward = (
             PROGRESS_REWARD * (self._to_go - to_go) - TIME_COST
             - ROOM_COST * max(0.0, 1.0 - max(room, 0.0) / ROOM_M) ** 2

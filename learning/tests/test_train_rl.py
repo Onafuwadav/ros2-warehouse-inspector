@@ -77,11 +77,12 @@ def test_drives_are_scored(monkeypatch):
     monkeypatch.setattr(train_rl, 'CHECK_DRIVES', 5)
     with ThreadPool(2) as workers:
         score = train_rl.check(workers, Always(0.0, 0.0), 1, position_error_m=0.0, crossings=True)
-        assert score.arrived == score.failed == 0.0
+        assert (score.arrived, score.failed) == (0.0, 1.0)
         assert math.isnan(score.time_s)
-        # A robot that stands still pays for the time of every drive, and for nothing else
-        steps = warehouse_env.TIME_LIMIT_S / warehouse_env.STEP_S
-        assert score.reward == pytest.approx(-warehouse_env.TIME_COST * steps, abs=0.1)
+        # A robot that stands still pays for the time until that counts as stuck, and for failing
+        steps = warehouse_env.STUCK_S / warehouse_env.STEP_S
+        assert score.reward == pytest.approx(
+            -warehouse_env.TIME_COST * steps - warehouse_env.FAILURE_COST, abs=0.1)
         good = train_rl.check(workers, net.load(train_rl.IMITATION), 1, position_error_m=0.0,
                               crossings=True)
     assert good.arrived == 1.0

@@ -4,14 +4,13 @@ import math
 
 from demo_files import CONFIG_DIR
 from gymnasium.utils.env_checker import check_env
-from inspector_learning.keep_clear import keep_clear
 from inspector_learning.observation import (
-    bin_scan, goal_ahead, MAX_SPEED, OBSERVATION_SIZE, observe, path_ahead, to_robot)
+    bin_scan, goal_ahead, MAX_SPEED, OBSERVATION_SIZE, observe, path_ahead)
 import numpy as np
 import pytest
 import warehouse_env
 from warehouse_env import Drive, WarehouseEnv
-from warehouse_sim import BEAMS, LASER_AHEAD_M
+import warehouse_sim
 import yaml
 
 
@@ -60,6 +59,9 @@ def test_the_same_seed_gives_the_same_drive(env):
 
 def test_drives_differ_and_some_start_in_hard_places(env):
     errors, delays, tight, near = set(), set(), 0, 0
+    rerouted = []
+    draw = env._draw_rerouted
+    env._draw_rerouted = lambda: rerouted.append(draw()) or rerouted[-1]
     for seed in range(200):
         env.reset(seed=seed)
         at_start, at_goal = env._warehouse.distance_to_boxes([env.drive.start[:2],
@@ -74,6 +76,9 @@ def test_drives_differ_and_some_start_in_hard_places(env):
     assert delays == set(range(warehouse_env.MAX_DELAY_STEPS + 1))
     assert 15 < tight < 45
     assert 10 < near < 35
+    assert 25 < len(rerouted) < 55
+    # Some of these stand right between two shelves, which reach from 0.9 m to 1.5 m
+    assert any(0.9 < abs(place[1]) < 1.5 for place in rerouted)
 
 
 def test_crossings_go_to_the_other_side_of_the_shelves():
@@ -149,7 +154,7 @@ def test_position_error_misleads_the_robot_only(env):
     assert reward == pytest.approx(-warehouse_env.TIME_COST)
 
 
-@pytest.mark.parametrize('room_m, share', [(0.13, 0.0), (0.06, 0.25), (0.03, 0.5625)])
+@pytest.mark.parametrize('room_m, share', [(0.13, 0.0), (0.09, 0.0625), (0.06, 0.25)])
 def test_being_close_to_a_shelf_costs(env, room_m, share):
     begin(env, (2.4, 0.9 - warehouse_env.ROBOT_RADIUS_M - room_m, 0.0), (5.0, 0.0, 0.0))
     reward = env.step(np.zeros(2))[1]
@@ -158,13 +163,20 @@ def test_being_close_to_a_shelf_costs(env, room_m, share):
 
 def test_drive_ends_after_the_time_limit(env):
     begin(env, (-0.5, 0.0, 0.0), (0.5, 0.0, 0.0))
-    rows = drive_on(env, (0.0, 0.0))
+    # Turning on the spot
+    rows = drive_on(env, (0.0, 1.0))
     assert rows[-1][3] and not rows[-1][2] and not rows[-1][4]['is_success']
     assert len(rows) == warehouse_env.TIME_LIMIT_S / warehouse_env.STEP_S
 
 
-def test_touching_a_shelf_ends_the_drive_and_costs(env, monkeypatch):
-    # Without the collision monitor, which would stop the robot before that
+# Without the rule that keeps the robot clear of everything
+@pytest.fixture
+def reckless(monkeypatch):
+    monkeypatch.setattr(warehouse_env, 'keep_clear', lambda points, wanted, last, accel: wanted)
+
+
+def test_touching_a_shelf_ends_the_drive_and_costs(env, monkeypatch, reckless):
+    # The collision monitor would stop the robot before that
     monkeypatch.setattr(warehouse_env, 'slow_down', lambda ranges, speed, moved: speed)
     begin(env, (2.4, 0.4, math.pi / 2), (2.4, 2.3, 0.0))
     rows = drive_on(env, (1.0, 0.0))
@@ -175,7 +187,7 @@ def test_touching_a_shelf_ends_the_drive_and_costs(env, monkeypatch):
     assert rows[-2][1] < rows[3][1]
 
 
-def test_collision_monitor_stops_the_robot_before_a_shelf(env):
+def test_collision_monitor_stops_the_robot_before_a_shelf(env, reckless):
     begin(env, (2.4, 0.4, math.pi / 2), (2.4, 2.3, 0.0))
     rows = drive_on(env, (1.0, 0.0))
     assert rows[-1][4]['least_room_m'] > 0.0
@@ -200,40 +212,33 @@ def test_collision_monitor_knows_the_motion_since_the_scan(env, monkeypatch):
     assert np.array(seen) == pytest.approx(np.array([(0.0, 0.0, 0.0), step] * 2))
 
 
-# 5 mm further from the shelf than the robot's radius, where the monitor blocks all motion
-def test_robot_is_stuck_after_being_held_for_a_while(env):
-    begin(env, (2.4, 0.9 - 0.225, 0.0), (5.0, 0.0, 0.0))
-    held = round(warehouse_env.STUCK_S / warehouse_env.STEP_S)
-    # It takes one step more to brake
-    drive_on(env, (-1.0, 0.0), held - 2)
-    # Standing there on purpose is something else, and the count starts over
-    assert not drive_on(env, (0.0, 0.0), held)[-1][2]
-    rows = drive_on(env, (-1.0, 0.0))
-    assert rows[-1][2] and len(rows) == held
+@pytest.mark.parametrize('action', [(0.0, 0.0), (0.0, 0.01)])
+def test_robot_that_stands_still_is_stuck(env, action):
+    begin(env, (0.0, 0.0, 0.0), (5.0, 0.0, 0.0))
+    steps = round(warehouse_env.STUCK_S / warehouse_env.STEP_S)
+    drive_on(env, action, steps - 1)
+    # A short move, and the count starts over
+    drive_on(env, (1.0, 0.0), 2)
+    rows = drive_on(env, action)
+    assert rows[-1][2] and not rows[-1][4]['is_success']
+    assert rows[-1][1] < -warehouse_env.FAILURE_COST
+    assert steps <= len(rows) <= steps + 1
 
 
-# environment and wanted speeds (m/s, rad/s) -> what goes out after the rule in policy_node
-def after_the_rule(env, wanted):
-    points = np.stack([env._ranges * np.cos(BEAMS) + LASER_AHEAD_M,
-                       env._ranges * np.sin(BEAMS)], axis=1)
-    points = to_robot(points, goal_ahead(env._pose, env._scan_pose))
-    return keep_clear(points, wanted, env._speed, env._max_accel) / MAX_SPEED
-
-
-# Straight at a shelf, whatever a network wants
+# Straight at a shelf, whatever the network wants, the collision monitor never gets to block it
 @pytest.mark.parametrize('delay_steps', [0, warehouse_env.MAX_DELAY_STEPS])
-@pytest.mark.parametrize('wanted', [(1.0, 0.0), (1.0, 0.4), (1.0, -0.4)])
-def test_robot_that_keeps_clear_is_never_held(env, delay_steps, wanted):
+@pytest.mark.parametrize('turning', [0.0, 0.4, -0.4])
+def test_robot_keeps_clear_of_a_shelf(env, delay_steps, turning):
     begin(env, (2.4, 0.4, math.pi / 2), (2.4, 2.3, 0.0), delay_steps=delay_steps)
-    for _ in range(300):
-        assert not env.step(after_the_rule(env, np.array(wanted) * MAX_SPEED))[2]
-        assert env._held_steps == 0
+    rows = drive_on(env, (1.0, turning), 300)
+    assert (rows[-1][4]['least_room_m']
+            > warehouse_sim.MONITOR_RADIUS_M - warehouse_env.ROBOT_RADIUS_M)
 
 
 # Steers along a line beside the middle of the gap, as with an error in its own position
 @pytest.mark.parametrize('delay_steps', [2, warehouse_env.MAX_DELAY_STEPS])
 @pytest.mark.parametrize('beside_m', [-0.09, 0.0, 0.09])
-def test_robot_gets_through_a_gap_with_the_rule(env, monkeypatch, delay_steps, beside_m):
+def test_robot_gets_through_a_gap(env, monkeypatch, delay_steps, beside_m):
     monkeypatch.setattr(warehouse_env, 'LASER_NOISE_M', 0.01)
     # The gap between two shelves is 0.6 m wide, from y = 0.9 to 1.5
     begin(env, (3.6, 0.4, math.pi / 2), (3.6, 3.0, 0.0), delay_steps=delay_steps)
@@ -242,8 +247,7 @@ def test_robot_gets_through_a_gap_with_the_rule(env, monkeypatch, delay_steps, b
         if y > 1.9:
             break
         aim = math.atan2(0.4, 3.6 + beside_m - x)
-        wanted = np.array([MAX_SPEED[0], np.clip(1.5 * (aim - yaw), -MAX_SPEED[1], MAX_SPEED[1])])
-        assert not env.step(after_the_rule(env, wanted))[2]
+        assert not env.step(np.array([1.0, 1.5 * (aim - yaw) / MAX_SPEED[1]]))[2]
     assert env._pose[1] > 1.9
 
 
