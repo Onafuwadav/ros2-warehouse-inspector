@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Record patrol laps at each camera blur level as eval/runs/blur<sigma_px>_<lap>
-# Exits 1 if any lap did not finish, and stops with 2 if the blur or a lap cannot start
+# Exits 1 if any lap did not finish, and 2 if a lap cannot start or the blur cannot be set
 # Replaces earlier laps of the same levels, one by one, so a sweep that stops leaves some of them
 # Needs sim, Nav2 and inspection nodes already running
 

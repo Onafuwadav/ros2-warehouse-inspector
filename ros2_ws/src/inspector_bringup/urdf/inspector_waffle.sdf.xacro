@@ -538,7 +538,8 @@
         <min_angular_velocity>-1.9</min_angular_velocity>
         <topic>$(arg namespace)/cmd_vel</topic>
         <odom_topic>$(arg namespace)/odom</odom_topic>
-        <!-- Only one node may publish this transform, so with the filter on the bridge gets nothing -->
+        <!-- Only one node may publish odom to base_footprint. When the EKF does, this one goes to a -->
+        <!-- topic that is not bridged to ROS -->
         <xacro:if value="$(arg ekf)"><tf_topic>$(arg namespace)/wheel_tf</tf_topic></xacro:if>
         <xacro:unless value="$(arg ekf)"><tf_topic>$(arg namespace)/tf</tf_topic></xacro:unless>
         <frame_id>odom</frame_id>

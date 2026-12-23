@@ -94,9 +94,9 @@ LOCALIZATION_COLS = [
 SOURCE_NAMES = {
     'wheel_odom': 'Wheels alone',
     'ekf_odom': 'Wheels and gyro (EKF)',
-    'untuned': 'AMCL as before, on the wheels alone',
-    'wheels': 'Tuned AMCL on the wheels alone',
-    'tuned': '**Tuned AMCL on the EKF, as the robot drives now**',
+    'untuned': 'AMCL with its old settings, on the wheels alone',
+    'wheels': 'AMCL with its new settings, on the wheels alone',
+    'tuned': '**AMCL with its new settings, on the EKF: as the robot drives now**',
 }
 
 # How the README names the scenarios of eval/run_deliveries.py
@@ -124,7 +124,8 @@ def table(rows: list, cols: list) -> str:
 def nav_body(metrics: dict) -> str:
     total = metrics['total']
     all_laps = dict(total, run='**All laps**', time_s=total['mean_lap_s'])
-    return table(metrics['laps'] + [all_laps], NAV_COLS)
+    return (table(metrics['laps'] + [all_laps], NAV_COLS)
+            + f"\nLaps that did not finish: {metrics['unfinished_laps']}\n")
 
 
 def detection_body(metrics: dict) -> str:

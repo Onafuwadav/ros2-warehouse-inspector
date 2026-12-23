@@ -263,6 +263,27 @@ def test_nav_success_times_only_reached_shelves():
     assert (total['attempted'], total['success_rate'], total['mean_lap_s']) == (4, 50.0, 10.0)
 
 
+# The newest 2 laps are one that finished and one that did not
+def test_nav_success_counts_unfinished_laps(tmp_path, monkeypatch):
+    fields = ('stamp', 'status', 'dwell_s')
+    for order, name in enumerate(('blur0_03', 'unfinished_blur0_01', 'blur0_02', 'blur2_01')):
+        write_table(tmp_path / name, 'inspection_results', fields, [
+            {'stamp': 10, 'status': 0, 'dwell_s': 1}, {'stamp': 30, 'status': 0, 'dwell_s': 1}])
+        os.utime(tmp_path / name / 'inspection_results.csv', (order, order))
+    monkeypatch.setattr(common, 'RESULTS_DIR', tmp_path / 'results')
+    command = ['nav_success.py', 'blur0', '--runs-dir', str(tmp_path), '--runs']
+    monkeypatch.setattr(sys, 'argv', [*command, '2'])
+    nav_success.main()
+    metrics = json.loads((tmp_path / 'results' / 'nav_success.json').read_text())['metrics']
+    assert ([lap['run'] for lap in metrics['laps']], metrics['unfinished_laps']) == (
+        ['blur0_02'], 1)
+
+    (tmp_path / 'blur0_02').rename(tmp_path / 'unfinished_blur0_02')
+    monkeypatch.setattr(sys, 'argv', [*command, '2'])
+    with pytest.raises(SystemExit, match='blur0 did not finish any of its 2 laps'):
+        nav_success.main()
+
+
 def test_sha_is_dirty_for_code_but_not_for_results(tmp_path):
     def git(*args):
         subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t', *args], cwd=tmp_path,
@@ -609,26 +630,36 @@ FINISHED = ACCEPTED + 'echo "Goal finished with status: SUCCEEDED"'
 OLD_LAPS = ('nav2_01', 'unfinished_nav2_01', 'blur2_01', 'blur2_02', 'blur4_01')
 
 
+# folder and shell text of each command -> scripts in it that can be run
+def write_commands(folder: pathlib.Path, commands: dict):
+    for name, text in commands.items():
+        (folder / name).write_text(f'#!/bin/bash\n{text}\n')
+        (folder / name).chmod(0o755)
+
+
+# folder, and name and arguments of a script in eval/ -> its exit code, run from that folder
+# Commands in the folder come before the real ones, and its process id is in the file called script
+def run_script(folder: pathlib.Path, *script: str) -> int:
+    return subprocess.run(
+        ['bash', '-c', 'echo $$ > script; exec bash "$@"', 'bash',
+         str(common.REPO_ROOT / 'eval' / script[0]), *script[1:]], cwd=folder,
+        env={**os.environ, 'PATH': f"{folder}:{os.environ['PATH']}", 'TMPDIR': str(folder)},
+        timeout=60, check=False).returncode
+
+
 # Runs a lap script without a robot in a folder that has old laps, and returns its exit code
 # recorder, client: shell commands, and wait: condition to wait for in place of every sleep
 def drive_laps(folder: pathlib.Path, recorder: str, client: str, wait: str,
                script: tuple = ('run_laps.sh', '1', 'nav2_')) -> int:
-    for name, text in (('python3', recorder), ('ros2', client),
-                       ('sleep', f'while {wait}; do /usr/bin/sleep 0.01; done')):
-        stand_in = folder / name
-        stand_in.write_text(f'#!/bin/bash\n{text}\n')
-        stand_in.chmod(0o755)
+    write_commands(folder, {'python3': recorder, 'ros2': client,
+                            'sleep': f'while {wait}; do /usr/bin/sleep 0.01; done'})
     runs = folder / 'eval' / 'runs'
     for name in OLD_LAPS:
         (runs / name).mkdir(parents=True)
         (runs / name / 'age').write_text('old')
     # The sweep looks for the other script from the repo root
     (folder / 'eval' / 'run_laps.sh').symlink_to(common.REPO_ROOT / 'eval' / 'run_laps.sh')
-    return subprocess.run(
-        ['bash', '-c', 'echo $$ > script; exec bash "$@"', 'bash',
-         str(common.REPO_ROOT / 'eval' / script[0]), *script[1:]], cwd=folder,
-        env={**os.environ, 'PATH': f"{folder}:{os.environ['PATH']}"}, timeout=30,
-        check=False).returncode
+    return run_script(folder, *script)
 
 
 # Folder of a test, and a prefix -> name and age of the laps with it, finished or not
@@ -714,10 +745,11 @@ ROS2_FOR_ALL = """up() { [ -e "up_$1.launch.py" ]; }
 case "$1 $2" in
   launch*)
     /usr/bin/sleep 300 & child=$!
-    trap 'rm "up_$3"; echo "stop $3" >> log; kill "$child"; exit' INT
+    trap 'rm "up_$3"; echo "stop $3" >> log; kill "$child"; seq 100; exit' INT
     if [ -e deaf ]; then echo "$child" > deaf; trap '' INT; fi
     echo "$*" >> log
-    echo "Map loaded from $PWD/warehouse.yaml"
+    echo "All log files can be found below $HOME/.ros/log/2026-this_computer-1"
+    echo "$3 loaded $PWD/warehouse.yaml"
     touch "up_$3"
     while :; do /usr/bin/sleep 0.01; done ;;
   pkg*) [ ! -e unsourced ] ;;
@@ -727,28 +759,23 @@ case "$1 $2" in
     if up manipulation; then echo /move_box; fi ;;
   node*) if up inspection; then echo /blur_injector; fi ;;
   "topic echo") if up warehouse; then echo "stamp:"; fi ;;
-  "topic list") if [ -e other_robot ]; then echo /clock; fi ;;
+  "topic list")
+    if [ -e other_robot ]; then echo /clock; fi
+    [ ! -e no_network ] ;;
 esac"""
 
 
-# Runs eval/run_all.sh without a robot, where script is what its lap and Python scripts do
+# Runs eval/run_all.sh without a robot, where script is what its lap scripts do and python the rest
 # Returns its exit code, and what it launched, ran and stopped in order
-def measure_all(folder: pathlib.Path, *steps: str, script: str = '', git: str = '') -> tuple:
-    eval_dir = folder / 'eval'
-    eval_dir.mkdir()
-    for path, text in ((folder / 'ros2', ROS2_FOR_ALL),
-                       (folder / 'sleep', '/usr/bin/sleep 0.01'),
-                       (folder / 'git', git or 'echo "git $*" >> log; echo old_params'),
-                       (folder / 'python3', 'echo "$*" >> log'),
-                       (eval_dir / 'run_laps.sh', f'echo "$0 $*" >> log; {script}'),
-                       (eval_dir / 'run_blur_sweep.sh', f'echo "$0 $*" >> log; {script}')):
-        path.write_text(f'#!/bin/bash\n{text}\n')
-        path.chmod(0o755)
-    code = subprocess.run(
-        ['bash', '-c', 'echo $$ > script; exec bash "$@"', 'bash',
-         str(common.REPO_ROOT / 'eval' / 'run_all.sh'), *steps], cwd=folder,
-        env={**os.environ, 'PATH': f"{folder}:{os.environ['PATH']}", 'TMPDIR': str(folder)},
-        timeout=60, check=False).returncode
+def measure_all(folder: pathlib.Path, *steps: str, script: str = '', python: str = '',
+                git: str = 'echo "git $*" >> log; echo old_params') -> tuple:
+    (folder / 'eval').mkdir()
+    laps = f'echo "$0 $*" >> log; {script}'
+    write_commands(folder, {
+        'ros2': ROS2_FOR_ALL, 'sleep': '/usr/bin/sleep 0.01', 'git': git,
+        'python3': f'echo "$*" >> log; {python}',
+        'eval/run_laps.sh': laps, 'eval/run_blur_sweep.sh': laps})
+    code = run_script(folder, 'run_all.sh', *steps)
     log = folder / 'log'
     # Nothing is left of its own folder for logs
     assert not list(folder.glob('tmp.*'))
@@ -795,15 +822,27 @@ def test_every_table_is_measured_without_naming_a_step(tmp_path):
 
 
 @pytest.mark.parametrize('script, code', [
-    ('exit 2', 2), ('kill -INT "$(cat script)"; exec /usr/bin/sleep 30', 130),
+    ('exit 2', 2), ('exit 137', 137),
+    ('kill -INT "$(cat script)"; exec /usr/bin/sleep 30', 130),
     ('kill -TERM "$(cat script)"; exec /usr/bin/sleep 30', 143)])
 def test_measuring_that_ends_early_stops_the_robot(tmp_path, capfd, script, code):
     assert measure_all(tmp_path, 'controllers', 'deliveries', script=script) == (code, [
         ROBOT + ' camera:=false', INSPECTION, 'eval/run_laps.sh 10 nav2_', *STOPPED])
-    # What the robot said is only of use after an error, and says nothing about this computer
+    # What the robot said before it was stopped only matters after an error
     errors = capfd.readouterr().err
-    assert ('Map loaded from warehouse.yaml' in errors) == (code == 2)
+    assert ('navigation.launch.py loaded warehouse.yaml' in errors) == (code in (2, 137))
+    # Nothing about this computer
     assert str(tmp_path) not in errors
+    assert 'this_computer' not in errors
+
+
+def test_only_the_robot_of_the_failed_step_is_heard(tmp_path, capfd):
+    code, _ = measure_all(
+        tmp_path, 'controllers', 'focus', python='[[ "$1" != *capture_frames.py ]]')
+    assert code == 1
+    errors = capfd.readouterr().err
+    assert 'warehouse.launch.py loaded' in errors
+    assert 'navigation.launch.py loaded' not in errors
 
 
 def test_nodes_of_a_launch_that_does_not_stop_are_ended_by_force(tmp_path):
@@ -820,13 +859,13 @@ def test_measuring_gives_up_on_a_robot_that_does_not_start(tmp_path, capfd):
 
 
 @pytest.mark.parametrize('steps, state, git, reason', [
-    (['patrols', 'table'], None, '', "unknown step 'table'"),
-    (['patrols', 'localisation'], None, 'exit 128', 'fetch the whole history first'),
-    ([], 'unsourced', '', 'source the workspace first'),
-    ([], 'other_robot', '', 'a simulation is running already')])
+    (['patrols', 'table'], 'fine', 'exit 0', "unknown step 'table'"),
+    (['patrols', 'localisation'], 'fine', 'exit 128', 'fetch the whole history first'),
+    ([], 'unsourced', 'exit 0', 'source the workspace first'),
+    ([], 'other_robot', 'exit 0', 'a simulation is running already'),
+    ([], 'no_network', 'exit 0', '')])
 def test_measuring_is_refused_before_the_first_step(tmp_path, capfd, steps, state, git, reason):
-    if state:
-        (tmp_path / state).touch()
+    (tmp_path / state).touch()
     code, log = measure_all(tmp_path, *steps, git=git)
     assert code == 1
     assert not any(line.startswith('launch') for line in log)
@@ -1135,7 +1174,8 @@ def test_every_scenario_has_a_name_in_the_readme():
 
 # Each summary goes through its own table, so a renamed key fails here and not when results are due
 def test_every_summary_fits_its_readme_table(tmp_path):
-    text = update_readme.nav_body(nav_metrics())
+    text = update_readme.nav_body(dict(nav_metrics(), unfinished_laps=3))
+    assert 'Laps that did not finish: 3' in text
     assert '| lap02 | 1 | 0.0 | 0.0 | - | - | - |' in text
     assert '| **All laps** | 4 | 50.0 | 10.0 | 11.0 | 11.0 | 1.5 |' in text
 
@@ -1159,5 +1199,5 @@ def test_every_summary_fits_its_readme_table(tmp_path):
     source = {'source': 'untuned', 'laps': 5, 'unfinished_laps': 1, 'rms_cm': 6.8, 'max_cm': 19.6,
               'mean_end_cm': 4.0, 'rms_heading_deg': 1.2}
     text = update_readme.localization_body({'sources': [source, dict(source, source='other')]})
-    assert '| AMCL as before, on the wheels alone | 5 | 1 | 6.8 | 19.6 | 4.0 | 1.2 |' in text
+    assert 'on the wheels alone | 5 | 1 | 6.8 | 19.6 | 4.0 | 1.2 |' in text
     assert '| other | 5 | 1 |' in text

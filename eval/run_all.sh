@@ -40,15 +40,18 @@ stop_launched() {
     wait "$pid" 2>/dev/null || true
   done
   LAUNCHED=()
+  rm -f "$WORK_DIR"/*.log
 }
 
-# The end of what the robot said, without the folders of this computer
+# The end of what the robot said, without the name and the folders of this computer
 show_logs() {
-  local log
+  local log text
   for log in "$WORK_DIR"/*.log; do
     if [ ! -e "$log" ]; then continue; fi
-    echo "--- end of $(basename "$log")"
-    tail -n 20 "$log" | sed -e "s|${PWD}/||g" -e "s|${HOME}|~|g"
+    text=$(grep -v 'All log files can be found below' "$log" | tail -n 20) || true
+    text=${text//"$PWD/"/}
+    if [ -n "${HOME:-}" ]; then text=${text//"$HOME"/"~"}; fi
+    printf -- '--- end of %s\n%s\n' "$(basename "$log")" "$text"
   done >&2
 }
 
@@ -59,9 +62,12 @@ clean_up() {
     kill -TERM "$MEASURING" 2>/dev/null || true
     wait "$MEASURING" || true
   fi
+  # Before the nodes write how they stop. With 130 and 143 someone asked it to end
+  case "$code" in
+    0 | 130 | 143) ;;
+    *) show_logs ;;
+  esac
   stop_launched
-  # Above 128 someone asked it to end, so nothing went wrong
-  if [ "$code" -ne 0 ] && [ "$code" -le 128 ]; then show_logs; fi
   rm -rf "$WORK_DIR"
 }
 trap clean_up EXIT
@@ -89,7 +95,7 @@ measure() {
 }
 
 # lap script and its arguments -> returns once it is done
-# Exit code 1 means that a lap did not finish, which is a result as well
+# Exit code 1 means that a lap did not finish, which the results show as well
 drive() {
   local code=0
   measure bash "$@" || code=$?
@@ -124,7 +130,7 @@ patrols() {
   start_robot
   drive eval/run_blur_sweep.sh 10 0
   drive eval/run_blur_sweep.sh 2 2 4 6 8
-  python3 eval/nav_success.py --runs 10 --prefix blur0_
+  python3 eval/nav_success.py blur0 --runs 10
   python3 eval/detection_rate.py
   python3 eval/perception_latency.py --runs 10 --prefix blur0_
 }
@@ -185,7 +191,8 @@ if ! ros2 pkg prefix inspector_bringup > /dev/null; then
   exit 1
 fi
 # Without the daemon, which remembers a simulation for a while after it ended
-if topics=$(ros2 topic list --no-daemon --spin-time 5) && grep -qx /clock <<< "$topics"; then
+topics=$(ros2 topic list --no-daemon --spin-time 5)
+if grep -qx /clock <<< "$topics"; then
   echo 'a simulation is running already, stop it first' >&2
   exit 1
 fi

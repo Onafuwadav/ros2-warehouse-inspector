@@ -138,7 +138,7 @@ def latest_runs(n: int, table: str, prefix: str = '',
     return sorted(newest)
 
 
-# Laps keep this name while they are driven, and if they did not finish
+# folder of a lap -> False while it is driven, and for good if it did not finish
 def is_finished(lap: pathlib.Path) -> bool:
     return not lap.name.startswith('unfinished_')
 
