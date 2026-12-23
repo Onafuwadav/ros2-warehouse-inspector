@@ -1,0 +1,177 @@
+# WebSockets: /ws/robot for the robot, and /ws/dashboard for live data in the browser
+
+# The robot's messages are described in app/messages.py. The dashboard logs in with its first
+# message, {"type": "login", "token": "..."}, so that the token is in no address or log
+# Then it only listens, and gets {"type": "logged_in"} and everything that happens:
+#   {"type": "robot", "robot_id": 1, "online": true}
+#   {"type": "task", "task": {TaskOut}} and {"type": "run", "run": {RunOut}}
+#   {"type": "pose", "robot_id": 1, "run_id": "...", "data": {PoseData}}, the same way for
+#   "inspection", "delivery" and "event"
+
+import asyncio
+import datetime as dt
+import json
+from collections.abc import Coroutine
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Header, WebSocket, WebSocketDisconnect, status
+from pydantic import ValidationError
+from sqlalchemy import func, select, update
+
+from app import tasks, telemetry
+from app.hub import Connection, RobotConnection
+from app.messages import FromRobot, Ready, RunEnd, RunStart, TaskReport
+from app.models import Robot, User
+from app.security import Token, hash_robot_key, read_token
+
+LOGIN_TIMEOUT_S = 10
+
+router = APIRouter()
+
+
+@router.websocket('/ws/robot')
+async def robot_socket(
+    socket: WebSocket, x_robot_key: Annotated[str | None, Header()] = None
+) -> None:
+    state = socket.app.state
+    async with state.sessions() as session:
+        robot_id = await session.scalar(
+            select(Robot.id).where(Robot.key_hash == hash_robot_key(x_robot_key or ''))
+        )
+    if robot_id is None:
+        await socket.close(status.WS_1008_POLICY_VIOLATION)
+        return
+    await socket.accept()
+    connection = RobotConnection(socket)
+    state.hub.add_robot(robot_id, connection)
+    try:
+        await _see_robot(state, robot_id)
+        await _run_until_closed(connection, _listen_to_robot(socket, robot_id, connection))
+    finally:
+        state.hub.remove_robot(robot_id, connection)
+        await _see_robot(state, robot_id)
+
+
+async def _see_robot(state: Any, robot_id: int) -> None:
+    async with state.sessions() as session:
+        await session.execute(
+            update(Robot).where(Robot.id == robot_id).values(last_seen_at=func.now())
+        )
+        await session.commit()
+
+
+async def _listen_to_robot(socket: WebSocket, robot_id: int, connection: RobotConnection) -> None:
+    while True:
+        text = await _receive_text(socket)
+        try:
+            message = FromRobot.validate_json(text)
+            # An error of the database ends the connection, and then the robot tries again
+            await _handle(socket.app.state, robot_id, connection, message)
+        except ValueError as e:
+            detail = _describe(e) if isinstance(e, ValidationError) else str(e)
+            connection.send({'type': 'error', 'seq': _find_seq(text), 'detail': detail})
+        else:
+            connection.send({'type': 'ack', 'seq': message.seq})
+
+
+# message of the robot -> stored and passed on
+# Raises ValueError if it does not fit what is stored
+async def _handle(state: Any, robot_id: int, connection: RobotConnection, message: Any) -> None:
+    async with state.sessions() as session:
+        match message:
+            case RunStart():
+                await telemetry.start_run(session, state.hub, robot_id, message)
+            case RunEnd():
+                await telemetry.end_run(session, state.hub, robot_id, message)
+            case TaskReport():
+                await tasks.store_status(session, state.hub, robot_id, message)
+            case Ready():
+                await telemetry.give_up_runs(session, state.hub, robot_id, message.run_id)
+                await tasks.resume(session, state.hub, robot_id, connection, message)
+            case _:
+                await telemetry.store(session, state.hub, robot_id, message)
+
+
+# Errors of a message -> one line that names each field
+def _describe(error: ValidationError) -> str:
+    return '; '.join(
+        f'{".".join(map(str, e["loc"])) or "message"}: {e["msg"]}'
+        for e in error.errors(include_url=False, include_context=False, include_input=False)
+    )
+
+
+# refused message -> its seq, None if it has none that can be read
+def _find_seq(text: str) -> int | None:
+    try:
+        message = json.loads(text)
+    except ValueError:
+        return None
+    seq = message.get('seq') if isinstance(message, dict) else None
+    return seq if isinstance(seq, int) else None
+
+
+@router.websocket('/ws/dashboard')
+async def dashboard_socket(socket: WebSocket) -> None:
+    state = socket.app.state
+    await socket.accept()
+    token = await _log_in(socket)
+    if token is None:
+        await socket.close(status.WS_1008_POLICY_VIOLATION, 'Not logged in')
+        return
+    connection = Connection(socket)
+    state.hub.add_dashboard(connection)
+    try:
+        await _run_until_closed(connection, _wait_for_expiry(socket, connection, token))
+    finally:
+        state.hub.remove_dashboard(connection)
+
+
+# first message of a dashboard -> its token, None if it is not valid or did not come in time
+async def _log_in(socket: WebSocket) -> Token | None:
+    try:
+        async with asyncio.timeout(LOGIN_TIMEOUT_S):
+            message = json.loads(await _receive_text(socket))
+    except (TimeoutError, ValueError):
+        return None
+    if not isinstance(message, dict) or not isinstance(message.get('token'), str):
+        return None
+    token = read_token(message['token'], socket.app.state.settings)
+    async with socket.app.state.sessions() as session:
+        if token is None or await session.get(User, token.user_id) is None:
+            return None
+    return token
+
+
+# Closes the connection when the login expires, or earlier if the dashboard goes away
+async def _wait_for_expiry(socket: WebSocket, connection: Connection, token: Token) -> None:
+    left = token.expires_at - dt.datetime.now(dt.UTC)
+    try:
+        async with asyncio.timeout(left.total_seconds()):
+            while True:
+                await _receive_text(socket)
+    except TimeoutError:
+        connection.close(status.WS_1008_POLICY_VIOLATION, 'Login expired')
+    await asyncio.Event().wait()
+
+
+# socket -> the next text message, empty if it was a binary one
+# Raises WebSocketDisconnect when the other side has gone
+async def _receive_text(socket: WebSocket) -> str:
+    message = await socket.receive()
+    if message['type'] == 'websocket.disconnect':
+        raise WebSocketDisconnect(message['code'])
+    return message.get('text') or ''
+
+
+# Listens and sends until either ends, which is when the connection is closed
+async def _run_until_closed(connection: Connection, listen: Coroutine) -> None:
+    both = [asyncio.create_task(listen), asyncio.create_task(connection.write())]
+    try:
+        await asyncio.wait(both, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in both:
+            task.cancel()
+        results = await asyncio.gather(*both, return_exceptions=True)
+    for result in results:
+        if isinstance(result, Exception) and not isinstance(result, WebSocketDisconnect):
+            raise result

@@ -1,0 +1,202 @@
+# Database tables
+
+# A change here needs a migration, from backend/:
+#   alembic revision --autogenerate -m "Say what changed"
+
+import datetime as dt
+import uuid
+from enum import StrEnum
+from typing import Any
+
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, String, func
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column
+
+from app.database import Base
+
+# Longest texts that are stored, in characters
+NAME_LENGTH = 64
+TEXT_LENGTH = 1000
+
+
+# What the robot can be asked to do
+class Kind(StrEnum):
+    DRIVE = 'drive'
+    INSPECT = 'inspect'
+    MOVE_BOX = 'move_box'
+
+
+class RunStatus(StrEnum):
+    RUNNING = 'running'
+    SUCCEEDED = 'succeeded'
+    FAILED = 'failed'
+    CANCELLED = 'cancelled'
+    # The robot never said how it ended
+    LOST = 'lost'
+
+
+class TaskStatus(StrEnum):
+    PENDING = 'pending'
+    SENT = 'sent'
+    RUNNING = 'running'
+    # Asked to stop, but the robot has not said that it did
+    CANCELLING = 'cancelling'
+    SUCCEEDED = 'succeeded'
+    FAILED = 'failed'
+    CANCELLED = 'cancelled'
+
+
+# Same meaning as the status values in InspectionResult.msg
+class InspectionStatus(StrEnum):
+    OK = 'ok'
+    MISSING = 'missing'
+    BLURRY = 'blurry'
+    WRONG_ID = 'wrong_id'
+    NAV_FAILED = 'nav_failed'
+
+
+# Same meaning as the outcome values in MoveBox.action
+class DeliveryOutcome(StrEnum):
+    DELIVERED = 'delivered'
+    NOT_FOUND = 'not_found'
+    PICK_FAILED = 'pick_failed'
+    RETURNED = 'returned'
+    PLACE_FAILED = 'place_failed'
+    DOCK_FAILED = 'dock_failed'
+    CANCELED = 'canceled'
+    ARM_FAILED = 'arm_failed'
+
+
+# Same meaning as the severity values in RunEvent.msg
+class EventLevel(StrEnum):
+    INFO = 'info'
+    WARN = 'warn'
+    ERROR = 'error'
+
+
+def time_column(**options: Any) -> Any:
+    return mapped_column(DateTime(timezone=True), **options)
+
+
+# Enums are stored as text, so that a new value needs no migration
+def enum_column(**options: Any) -> Any:
+    return mapped_column(String(16), **options)
+
+
+class User(Base):
+    __tablename__ = 'users'
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[dt.datetime] = time_column(server_default=func.now())
+
+
+class Robot(Base):
+    __tablename__ = 'robots'
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(NAME_LENGTH), unique=True)
+    # SHA-256 of the key, which is random and long enough to need no slow hash
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[dt.datetime] = time_column(server_default=func.now())
+    last_seen_at: Mapped[dt.datetime | None] = time_column()
+
+
+# Something a user asked a robot to do
+class Task(Base):
+    __tablename__ = 'tasks'
+    __table_args__ = (Index(None, 'robot_id', 'status'),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    robot_id: Mapped[int] = mapped_column(ForeignKey('robots.id', ondelete='CASCADE'))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'))
+    kind: Mapped[str] = enum_column()
+    # The fields of the kind's schema in app/schemas.py
+    params: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    status: Mapped[str] = enum_column(default=TaskStatus.PENDING)
+    detail: Mapped[str] = mapped_column(String(TEXT_LENGTH), default='')
+    created_at: Mapped[dt.datetime] = time_column(server_default=func.now())
+    updated_at: Mapped[dt.datetime] = time_column(server_default=func.now(), onupdate=func.now())
+
+
+# One drive, patrol or box delivery, whether or not a task from here started it
+class Run(Base):
+    __tablename__ = 'runs'
+    __table_args__ = (Index(None, 'robot_id', 'started_at'),)
+
+    # Named by the robot, so that it can start a run while it is offline
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    robot_id: Mapped[int] = mapped_column(ForeignKey('robots.id', ondelete='CASCADE'))
+    task_id: Mapped[int | None] = mapped_column(ForeignKey('tasks.id', ondelete='SET NULL'))
+    kind: Mapped[str] = enum_column()
+    status: Mapped[str] = enum_column(default=RunStatus.RUNNING)
+    started_at: Mapped[dt.datetime] = time_column()
+    ended_at: Mapped[dt.datetime | None] = time_column()
+
+
+# Columns of everything the robot reports during a run
+# seq counts the robot's messages, so one that is sent twice is stored once
+# The run comes first in the primary key, so that all reports of a run are found fast
+class Report:
+    @declared_attr
+    def run_id(cls) -> Mapped[uuid.UUID]:
+        return mapped_column(
+            ForeignKey('runs.id', ondelete='CASCADE'), primary_key=True, sort_order=-2
+        )
+
+    seq: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=False, sort_order=-1
+    )
+    stamp: Mapped[dt.datetime] = time_column(sort_order=-1)
+
+
+# Where the robot was, in the map frame (m, rad) and how fast (m/s, rad/s)
+class Pose(Report, Base):
+    __tablename__ = 'poses'
+
+    x: Mapped[float]
+    y: Mapped[float]
+    yaw: Mapped[float]
+    linear: Mapped[float]
+    angular: Mapped[float]
+
+
+# What the robot found at one side of a shelf
+class Inspection(Report, Base):
+    __tablename__ = 'inspections'
+
+    shelf: Mapped[str] = mapped_column(String(NAME_LENGTH))
+    expected_marker: Mapped[int]
+    # None if no marker was seen
+    observed_marker: Mapped[int | None]
+    status: Mapped[str] = enum_column()
+    focus_score: Mapped[float]
+    # Distance between the measured and the true marker position, None if unmeasured
+    marker_error_m: Mapped[float | None]
+    dwell_s: Mapped[float]
+
+
+# How a box delivery ended
+class Delivery(Report, Base):
+    __tablename__ = 'deliveries'
+
+    colour: Mapped[str] = mapped_column(String(NAME_LENGTH))
+    # None if no box was picked for certain
+    source: Mapped[str | None] = mapped_column(String(NAME_LENGTH))
+    destination: Mapped[str] = mapped_column(String(NAME_LENGTH))
+    outcome: Mapped[str] = enum_column()
+    message: Mapped[str] = mapped_column(String(TEXT_LENGTH))
+    pick_attempts: Mapped[int]
+    duration_s: Mapped[float]
+
+
+class Event(Report, Base):
+    __tablename__ = 'events'
+
+    level: Mapped[str] = enum_column()
+    # Name of the node that reported it
+    source: Mapped[str] = mapped_column(String(NAME_LENGTH))
+    # For programs, such as DELIVERY_STARTED
+    code: Mapped[str] = mapped_column(String(NAME_LENGTH))
+    message: Mapped[str] = mapped_column(String(TEXT_LENGTH))
