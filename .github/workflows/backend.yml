@@ -7,9 +7,12 @@ on:
     branches: [main]
     paths: &paths
       - "backend/**"
+      - "dashboard/src/types.ts"
+      - "dashboard/public/demo.json"
       - "ros2_ws/src/inspector_bringup/config/**"
       - "ros2_ws/src/inspector_bringup/maps/**"
       - "ros2_ws/src/inspector_interfaces/**"
+      - "ros2_ws/src/inspector_bridge/inspector_bridge/conversions.py"
       - ".github/workflows/backend.yml"
   pull_request:
     paths: *paths

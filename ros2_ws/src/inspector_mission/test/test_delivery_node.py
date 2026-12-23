@@ -97,7 +97,9 @@ def test_box_is_carried_from_source_to_destination(harness, robot):
     outcome = harness.result_of(delivery)
     assert outcome.status == GoalStatus.STATUS_SUCCEEDED
     assert outcome.result.outcome == MoveBox.Result.DELIVERED
+    assert outcome.result.colour == 'red'
     assert outcome.result.source == 'shelf_A1'
+    assert outcome.result.destination == 'loading_bay'
     assert outcome.result.pick_attempts == 2
 
 

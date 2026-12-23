@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import getpass
+import json
 import math
 import os
 import re
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 import httpx2
 import pytest
@@ -19,18 +21,32 @@ import uvicorn
 from conftest import ROBOT_KEYS, run_sql
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from test_robot_socket import DELIVERY, EVENT, INSPECTION, OTHER_RUN, POSE, RUN, STAMP, start_run
 
+import export_demo
 import manage
 import pretend_robot
 from alembic import command
-from app import main
+from app import main, schemas
 from app.config import BACKEND_DIR, Settings
 from app.main import create_app
-from app.models import DeliveryOutcome, EventLevel, InspectionStatus, Robot, User
+from app.models import (
+    NAME_LENGTH,
+    TEXT_LENGTH,
+    DeliveryOutcome,
+    EventLevel,
+    InspectionStatus,
+    Kind,
+    Robot,
+    RunStatus,
+    TaskStatus,
+    User,
+)
 from app.security import check_password, hash_robot_key
 from app.warehouse import load_warehouse
 
 ROS_SRC = BACKEND_DIR.parent / 'ros2_ws' / 'src'
+DASHBOARD = BACKEND_DIR.parent / 'dashboard'
 
 
 # Raises an error if the models have changed without a migration
@@ -54,6 +70,67 @@ def test_names_are_those_of_the_ros_interfaces(path, enum, first):
     names = re.findall(r'^uint8 (\w+) ?= ?(\d+)', text, re.MULTILINE)
     assert names[0] == (first, '0')
     assert [name.lower() for name, _ in names] == list(enum)
+
+
+# The bridge cuts longer texts, or else the backend would refuse the whole report
+def test_bridge_knows_the_longest_texts():
+    text = (ROS_SRC / 'inspector_bridge' / 'inspector_bridge' / 'conversions.py').read_text()
+    lengths = dict(re.findall(r'^(\w+)_LENGTH = (\d+)', text, re.MULTILINE))
+    assert lengths == {'NAME': str(NAME_LENGTH), 'TEXT': str(TEXT_LENGTH)}
+
+
+def test_dashboard_knows_the_fields_of_the_backend():
+    text = (DASHBOARD / 'src' / 'types.ts').read_text()
+    fields = {}
+    for name, parent, body in re.findall(
+        r'^export interface (\w+)(?: extends (\w+))? \{\n(.*?)^\}', text, re.MULTILINE | re.DOTALL
+    ):
+        own = re.findall(r'^  (\w+): ', body, re.MULTILINE)
+        fields[name] = {*fields.get(parent, ()), *own}
+    for name, schema in {
+        'SavedMap': schemas.MapOut,
+        'Warehouse': schemas.WarehouseOut,
+        'Waypoint': schemas.WaypointOut,
+        'Station': schemas.StationOut,
+        'Robot': schemas.RobotOut,
+        'Task': schemas.TaskOut,
+        'Run': schemas.RunOut,
+        'RunSummary': schemas.RunSummary,
+        'Pose': schemas.PoseData,
+        'Inspection': schemas.InspectionData,
+        'Delivery': schemas.DeliveryData,
+        'RobotEvent': schemas.EventData,
+    }.items():
+        assert fields[name] == set(schema.model_fields), name
+
+
+@pytest.mark.parametrize(
+    'name, values',
+    [
+        ('Kind', Kind),
+        ('TaskStatus', TaskStatus),
+        ('RunStatus', RunStatus),
+        ('InspectionStatus', InspectionStatus),
+        ('DeliveryOutcome', DeliveryOutcome),
+        ('EventLevel', EventLevel),
+    ],
+)
+def test_dashboard_knows_the_words_of_the_backend(name, values):
+    text = (DASHBOARD / 'src' / 'types.ts').read_text()
+    (union,) = re.findall(rf'^export type {name} =(.*?)\n\n', text, re.MULTILINE | re.DOTALL)
+    assert re.findall(r"'(\w+)'", union) == list(values)
+
+
+def test_demo_of_the_dashboard_is_up_to_date():
+    demo = json.loads((DASHBOARD / 'public' / 'demo.json').read_text())
+    pairs = [(demo['warehouse'], schemas.WarehouseOut)]
+    for part in demo['runs']:
+        pairs.append((part['run'], schemas.RunSummary))
+        for name, (_, schema) in export_demo.REPORTS.items():
+            pairs += [(row, schema) for row in part[name]]
+    for data, schema in pairs:
+        assert set(schema.model_validate(data).model_dump()) == set(data)
+    assert len(pairs) > 100
 
 
 def test_wrong_settings_are_refused_without_showing_them():
@@ -277,3 +354,39 @@ def test_server_is_started_with_its_limits(monkeypatch, settings):
     assert (started['host'], started['port']) == ('0.0.0.0', 1234)
     # 64 kB per message, and 5 s for connections that do not close
     assert (started['ws_max_size'], started['timeout_graceful_shutdown']) == (65536, 5)
+
+
+def test_runs_can_be_exported_for_the_demo(client, connect_robot, settings, monkeypatch, tmp_path):
+    monkeypatch.setattr(export_demo, 'Settings', lambda: settings)
+    file = tmp_path / 'demo.json'
+    file.write_text('old')
+
+    def export(*runs):
+        monkeypatch.setattr(sys, 'argv', ['export_demo.py', *runs, '--output', str(file)])
+        export_demo.main()
+        return json.loads(file.read_text())
+
+    with connect_robot() as robot:
+        for run in (RUN, OTHER_RUN):
+            start_run(robot, run)
+            for x in (0.00049, 1.23456):
+                robot.send('pose', run_id=run, data=POSE | {'x': x})
+            robot.send('inspection', run_id=run, data=INSPECTION)
+            robot.send('delivery', run_id=run, data=DELIVERY)
+            robot.send('event', run_id=run, data=EVENT)
+            if run == RUN:
+                robot.send('run_end', run_id=run, status='succeeded', stamp=STAMP)
+        for unknown in (OTHER_RUN, str(uuid.UUID(int=9))):
+            with pytest.raises(SystemExit, match='that has ended'):
+                export(RUN, unknown)
+            assert file.read_text() == 'old'
+        robot.send('run_end', run_id=OTHER_RUN, status='failed', stamp=STAMP)
+    exported = export(OTHER_RUN, RUN)
+    assert exported['warehouse'] == client.get('/warehouse').json()
+    assert [part['run']['id'] for part in exported['runs']] == [OTHER_RUN, RUN]
+    part = exported['runs'][1]
+    assert part['run'] == client.get(f'/runs/{RUN}').json() | {'distance_m': 1.234}
+    assert [pose['x'] for pose in part['poses']] == [0.0, 1.235]
+    assert part['inspections'] == [INSPECTION]
+    assert part['deliveries'] == [DELIVERY]
+    assert part['events'] == [EVENT]

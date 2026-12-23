@@ -334,6 +334,8 @@ private:
     auto result = std::make_shared<MoveBox::Result>();
     result->outcome = static_cast<std::uint8_t>(logic_.outcome());
     result->message = logic_.message();
+    result->colour = active_goal_->get_goal()->colour;
+    result->destination = active_goal_->get_goal()->destination;
     result->source = logic_.pickedFrom();
     result->pick_attempts = static_cast<std::uint32_t>(logic_.pickAttempts());
     result->duration_s = now().seconds() - started_at_s_;

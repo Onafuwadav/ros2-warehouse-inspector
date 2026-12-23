@@ -14,6 +14,8 @@ from app.warehouse import Warehouse
 
 # The robot has these, so it gets no other task before they end
 ACTIVE = (TaskStatus.SENT, TaskStatus.RUNNING, TaskStatus.CANCELLING)
+# Those that have not ended
+OPEN = (TaskStatus.PENDING, *ACTIVE)
 
 
 # requested task -> why the robot could never do it, None if it could

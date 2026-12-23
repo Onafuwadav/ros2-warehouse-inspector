@@ -113,6 +113,14 @@ def test_not_a_number_is_refused(client, number):
     assert 'finite number' in answer.text
 
 
+def test_open_tasks_can_be_listed_apart(client):
+    first, second, third = (add_task(client)['id'] for _ in range(3))
+    client.post(f'/tasks/{second}/cancel')
+    listed = client.get('/robots/1/tasks?only_open=true').json()
+    assert [task['id'] for task in listed] == [third, first]
+    assert len(client.get('/robots/1/tasks').json()) == 3
+
+
 def test_unknown_robot_or_task_is_not_found(client):
     assert client.post('/robots/3/tasks', json=DRIVE).status_code == 404
     assert client.post('/tasks/1/cancel').status_code == 404
