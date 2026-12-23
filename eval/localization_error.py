@@ -85,12 +85,18 @@ def lap_errors(lap: pathlib.Path, spawn: dict) -> dict:
     return lap_result
 
 
-# finished laps of one setup -> name of the controller that drove them
-# Raises SystemExit unless one controller drove them all
+# laps of one setup, at least one of them finished -> name of the controller that drove them
+# Raises SystemExit if two controllers drove, or if a finished lap does not say who did
 def driver(laps: list) -> str:
-    drivers = {row['controller'] for lap in laps for row in read_csv(lap / 'controller.csv')}
-    if len(drivers) != 1:
-        names = ' and '.join(sorted(drivers)) or 'none'
+    drivers = set()
+    for lap in laps:
+        rows = read_csv(lap / 'controller.csv')
+        # A lap that failed before its first waypoint does not say who drove
+        if not rows and is_finished(lap):
+            raise SystemExit(f'{lap.name} does not say who drove, so record it again')
+        drivers |= {row['controller'] for row in rows}
+    if len(drivers) > 1:
+        names = ' and '.join(sorted(drivers))
         raise SystemExit(f'{laps[0].name} to {laps[-1].name} need one driver, not {names}')
     return drivers.pop()
 
@@ -127,7 +133,7 @@ def main():
         all_runs += runs
         laps = [lap_errors(run, spawn) for run in finished]
         summaries.append({
-            'setup': setup, 'controller': driver(finished), 'laps': len(laps),
+            'setup': setup, 'controller': driver(runs), 'laps': len(laps),
             'unfinished_laps': len(runs) - len(laps),
             **{source: summarise([lap[source] for lap in laps]) for source in SOURCES}})
         table += [{'run': run.name, 'source': source, **result}

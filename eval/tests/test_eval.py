@@ -617,16 +617,27 @@ def test_poses_that_cannot_be_compared_are_refused(
     assert reason in str(stopped.value) + capsys.readouterr().err
 
 
-@pytest.mark.parametrize('second, reason', [
-    ('imitation', 'lap_01 to lap_02 need one driver, not imitation and nav2'),
-    (None, 'lap_01 to lap_02 need one driver, not none')])
-def test_laps_of_one_setup_need_one_driver(tmp_path, second, reason):
-    laps = [tmp_path / 'lap_01', tmp_path / 'lap_02']
-    for lap, controller in zip(laps, ('nav2', second)):
-        rows = [{'stamp': 5, 'controller': controller}] if second else []
-        write_table(lap, 'controller', ('stamp', 'controller'), rows)
+# folder and the controller of each lap in it, None if it does not say -> lap folders
+def driven_laps(folder: pathlib.Path, controllers: dict) -> list:
+    for name, controller in controllers.items():
+        rows = [{'stamp': 5, 'controller': controller}] if controller else []
+        write_table(folder / name, 'controller', ('stamp', 'controller'), rows)
+    return [folder / name for name in controllers]
+
+
+@pytest.mark.parametrize('second, controller, reason', [
+    ('lap_02', 'imitation', 'lap_01 to lap_02 need one driver, not imitation and nav2'),
+    ('unfinished_lap_02', 'imitation', 'need one driver, not imitation and nav2'),
+    ('lap_02', None, 'lap_02 does not say who drove')])
+def test_laps_of_one_setup_need_one_driver(tmp_path, second, controller, reason):
+    laps = driven_laps(tmp_path, {'lap_01': 'nav2', second: controller})
     with pytest.raises(SystemExit, match=reason):
         localization_error.driver(laps)
+
+
+def test_lap_that_failed_at_once_need_not_say_who_drove(tmp_path):
+    laps = driven_laps(tmp_path, {'unfinished_lap_01': None, 'lap_02': 'nav2'})
+    assert localization_error.driver(laps) == 'nav2'
 
 
 # process id -> True until it has ended, even if nothing has cleared it from the process list yet
