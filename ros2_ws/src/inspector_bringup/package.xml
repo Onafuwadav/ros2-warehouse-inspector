@@ -33,6 +33,9 @@
   <!-- TurtleBot3 Waffle model and bridge config for Harmonic -->
   <exec_depend>nav2_minimal_tb3_sim</exec_depend>
 
+  <!-- Joins wheel odometry and gyro -->
+  <exec_depend>robot_localization</exec_depend>
+
   <!-- Arm model, its controllers and the plugin that runs them inside Gazebo -->
   <exec_depend>open_manipulator_description</exec_depend>
   <exec_depend>gz_ros2_control</exec_depend>

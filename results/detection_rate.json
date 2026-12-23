@@ -1,8 +1,8 @@
 {
   "meta": {
     "script": "eval/detection_rate.py",
-    "git_sha": "e84fc58",
-    "generated_utc": "2026-12-22T03:21:43+00:00",
+    "git_sha": "ddbdfb8",
+    "generated_utc": "2026-12-23T12:03:25+00:00",
     "environment": "simulation",
     "runs": [
       "eval/runs/blur0_01",
@@ -37,21 +37,21 @@
         "missing_pct": 0.0,
         "wrong_id": 0,
         "nav_failed": 0,
-        "mean_position_error_cm": 6.3,
-        "worst_position_error_cm": 17.2
+        "mean_position_error_cm": 2.4,
+        "worst_position_error_cm": 4.4
       },
       {
         "sigma_px": 2.0,
         "laps": 2,
         "inspections": 32,
-        "reached": 31,
-        "ok_pct": 48.4,
-        "blurry_pct": 51.6,
+        "reached": 32,
+        "ok_pct": 50.0,
+        "blurry_pct": 50.0,
         "missing_pct": 0.0,
         "wrong_id": 0,
-        "nav_failed": 1,
-        "mean_position_error_cm": 6.4,
-        "worst_position_error_cm": 11.3
+        "nav_failed": 0,
+        "mean_position_error_cm": 2.5,
+        "worst_position_error_cm": 4.1
       },
       {
         "sigma_px": 4.0,
@@ -63,21 +63,21 @@
         "missing_pct": 0.0,
         "wrong_id": 0,
         "nav_failed": 0,
-        "mean_position_error_cm": 7.2,
-        "worst_position_error_cm": 14.0
+        "mean_position_error_cm": 2.9,
+        "worst_position_error_cm": 4.2
       },
       {
         "sigma_px": 6.0,
         "laps": 2,
         "inspections": 32,
-        "reached": 30,
+        "reached": 32,
         "ok_pct": 0.0,
-        "blurry_pct": 93.3,
-        "missing_pct": 6.7,
+        "blurry_pct": 96.9,
+        "missing_pct": 3.1,
         "wrong_id": 0,
-        "nav_failed": 2,
-        "mean_position_error_cm": 8.7,
-        "worst_position_error_cm": 15.7
+        "nav_failed": 0,
+        "mean_position_error_cm": 4.0,
+        "worst_position_error_cm": 5.5
       },
       {
         "sigma_px": 8.0,
@@ -85,12 +85,12 @@
         "inspections": 32,
         "reached": 32,
         "ok_pct": 0.0,
-        "blurry_pct": 59.4,
-        "missing_pct": 40.6,
+        "blurry_pct": 68.8,
+        "missing_pct": 31.2,
         "wrong_id": 0,
         "nav_failed": 0,
-        "mean_position_error_cm": 8.5,
-        "worst_position_error_cm": 12.8
+        "mean_position_error_cm": 6.4,
+        "worst_position_error_cm": 8.2
       }
     ]
   }

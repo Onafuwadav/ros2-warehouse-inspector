@@ -3,6 +3,7 @@
 # - Gazebo loads warehouse file
 # - robot_state_publisher publishes fixed transforms between parts
 # - Adds TurtleBot model and starts the ROS 2 to Gazebo bridges
+# - robot_localization turns wheel speed and gyro into the robot's pose in odom
 
 # Run command:
 #   ros2 launch inspector_bringup warehouse.launch.py
@@ -58,6 +59,7 @@ def generate_launch_description():
     headless = LaunchConfiguration('headless')
     rviz = LaunchConfiguration('rviz')
     arm = LaunchConfiguration('arm')
+    ekf = LaunchConfiguration('ekf')
 
     # Launch arguments
     args = [
@@ -77,6 +79,8 @@ def generate_launch_description():
 
         DeclareLaunchArgument('camera', default_value='true',
                               description='false = no inspection camera, which saves computing'),
+        DeclareLaunchArgument('ekf', default_value='true',
+                              description='false = odometry from the wheels alone, no gyro'),
 
         # Spawn pose
         DeclareLaunchArgument('x_pose', default_value='-6.0'),
@@ -141,8 +145,18 @@ def generate_launch_description():
             'yaw': LaunchConfiguration('yaw'),
             # spawn_tb3 puts this at the end of its xacro command, so arguments can follow the path
             'robot_sdf': [os.path.join(bringup_dir, 'urdf', 'inspector_waffle.sdf.xacro'),
-                          ' arm:=', arm],
+                          ' arm:=', arm, ' ekf:=', ekf],
         }.items(),
+    )
+
+    # Runs either way, so that its pose can be compared with that of the wheels
+    ekf_node = Node(
+        package='robot_localization',
+        executable='ekf_node',
+        name='ekf_filter_node',
+        output='screen',
+        parameters=[os.path.join(bringup_dir, 'config', 'ekf.yaml'),
+                    {'use_sim_time': True, 'publish_tf': ParameterValue(ekf, value_type=bool)}],
     )
 
     # TurtleBot bridge above only covers its own sensors, camera topics are bridged here
@@ -156,6 +170,17 @@ def generate_launch_description():
             'use_sim_time': True,
         }],
         condition=IfCondition(LaunchConfiguration('camera')),
+    )
+
+    ground_truth_bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        name='ground_truth_bridge',
+        output='screen',
+        parameters=[{
+            'config_file': os.path.join(bringup_dir, 'config', 'ground_truth_bridge.yaml'),
+            'use_sim_time': True,
+        }],
     )
 
     # Lazy: Gazebo only renders the wrist camera while something subscribes
@@ -200,7 +225,9 @@ def generate_launch_description():
             gazebo,
             robot_state_publisher,
             spawn_tb3,
+            ekf_node,
             camera_bridge,
+            ground_truth_bridge,
             wrist_camera_bridge,
             arm_controllers,
             rviz_node,

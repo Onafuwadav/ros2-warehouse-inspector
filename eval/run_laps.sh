@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Record N patrol laps as eval/runs/<prefix>01..<prefix>NN, exits 1 if any lap did not finish
-# An unfinished lap is kept as eval/runs/unfinished_<name>, only compare_controllers.py counts it
+# An unfinished lap is kept as eval/runs/unfinished_<name>, for the scripts that count those
 
 # Stops with exit code 2 if a lap cannot start, and above 128 on Ctrl+C or a request to end
 # Either way the lap it was on leaves nothing behind
@@ -12,7 +12,7 @@
 set -euo pipefail
 
 N=${1:-10}
-PREFIX=${2:-lap}
+PREFIX=${2:-lap_}
 if ! [[ "$N" =~ ^[1-9][0-9]*$ ]]; then
   echo "laps must be a whole number above 0, got '${N}'" >&2
   exit 1

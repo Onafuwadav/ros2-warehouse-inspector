@@ -79,6 +79,8 @@ flowchart LR
   
 - Parameter speed limits match real TurtleBot3 Waffle specifications (0.26 m/s, 1.82 rad/s)
 - Robot footprint (0.22 m radius) matches the real TurtleBot3 Waffle
+- An EKF joins the speed of the wheels with the turning rate of the gyro, because the wheels slip when the robot turns. AMCL then corrects the rest with the laser and the saved map. With `ekf:=false` the odometry comes from the wheels alone, and AMCL still corrects it
+- Gazebo's true pose of the robot is recorded for the results only. No part of the robot uses it
 - The arm is an OpenMANIPULATOR-X on a raised plate, since from its usual place it cannot reach the 0.4 m high cabinet tops
 - Boxes are held by friction between the fingers, not attached to the gripper by the simulator
 - Nav2 drives to about 1 m from a shelf, then its docking server steers in by the ArUco marker
@@ -115,12 +117,13 @@ flowchart LR
  
 ### Prerequisites
 - Ubuntu 24.04 with ROS 2 Jazzy and Gazebo Harmonic
-- Nav2, slam_toolbox, TurtleBot3 sim, MoveIt 2 and robot arm packages:
+- Nav2, slam_toolbox, robot_localization, TurtleBot3 sim, MoveIt 2 and robot arm packages:
 
   ```bash
   sudo apt install ros-jazzy-navigation2 ros-jazzy-nav2-bringup ros-jazzy-slam-toolbox \
     ros-jazzy-nav2-minimal-tb3-sim ros-jazzy-moveit ros-jazzy-gz-ros2-control \
-    ros-jazzy-ros2-controllers ros-jazzy-open-manipulator-description
+    ros-jazzy-ros2-controllers ros-jazzy-open-manipulator-description \
+    ros-jazzy-robot-localization
   ```
   
 <!-- M6 onwards:
@@ -209,9 +212,18 @@ python3 learning/record_demos.py --run-id demo_01 --drives 30 --seed 1
 ```bash
 .venv/bin/python learning/train_rl.py --seed 1 --output learning/models/my_network.onnx
 ```
-Then stop navigation and start it again with your own network. To compare it with the others, start the names of its laps with its file name, here `my_network_`
+Then stop navigation and start it again with your own network
 ```bash
-ros2 launch inspector_bringup navigation.launch.py controller:=policy model:=learning/models/my_network.onnx
+ros2 launch inspector_bringup navigation.launch.py controller:=policy camera:=false model:=learning/models/my_network.onnx
+```
+To compare it with Nav2, start the inspection nodes and drive 10 patrols. The names of the laps have to start with the file name of the network
+```bash
+bash eval/run_laps.sh 10 my_network_
+```
+Then do the same with `controller:=nav2`, and compare the two
+```bash
+bash eval/run_laps.sh 10 nav2_
+python3 eval/compare_controllers.py nav2 my_network --runs 10
 ```
 With `controller:=policy` running, `record_demos.py` lets the network drive and records what Nav2 would have done. Take a new seed each time, and give `train_imitation.py` all the recordings at once
 
@@ -222,29 +234,25 @@ ros2 param set /blur_injector sigma_px 4.0
 Blurs every camera frame before the detector and focus node so shelves report BLURRY. Set it back to `0.0` to turn it off
 
 ### Reproduce results
-From the repo root, with the workspace sourced:
+From the repo root, with the workspace sourced and no simulation running:
 ```bash
-bash eval/run_laps.sh 10
-python3 eval/nav_success.py --runs 10 --prefix lap
-bash eval/run_blur_sweep.sh 10 0
-bash eval/run_blur_sweep.sh 2 2 4 6 8
-python3 eval/detection_rate.py
-python3 eval/perception_latency.py --runs 10 --prefix blur0_
-python3 eval/capture_frames.py
-python3 eval/focus_vs_blur.py
-python3 eval/run_deliveries.py --run-id deliveries_01 --trials 30
-python3 eval/delivery_success.py
-bash eval/run_laps.sh 10 nav2_
-bash eval/run_laps.sh 10 imitation_
-bash eval/run_laps.sh 10 reinforcement_
-python3 eval/compare_controllers.py nav2 imitation reinforcement --runs 10
-python3 eval/update_readme.py
+bash eval/run_all.sh
 ```
-The laps and sweeps need the simulation, Nav2 and the inspection nodes running. Start navigation with `camera:=false` and without the arm for the last three sets of laps: as it is for `nav2_`, with `controller:=policy model:=ros2_ws/src/inspector_learning/models/imitation.onnx` for `imitation_`, and with `controller:=policy` for `reinforcement_`. `capture_frames.py` moves the robot itself, so stop everything and start only `warehouse.launch.py` for it. The deliveries need the robot started with its arm, as in [Move boxes with the arm](#move-boxes-with-the-arm)
+This starts every simulation it needs, records all runs and fills in the tables below, which takes most of a day. To measure only some of the tables again, name their steps:
+```bash
+bash eval/run_all.sh localisation controllers
+```
+| Step | What it measures |
+|---|---|
+| `patrols` | 10 patrols with a sharp camera and 2 at each blur strength |
+| `focus` | Camera frames around every inspection pose |
+| `localisation` | 5 patrols each with AMCL's old settings and no EKF, with only the EKF left out, as the robot drives now, and with the reinforcement learning network |
+| `controllers` | 10 patrols each with Nav2, imitation and reinforcement learning |
+| `deliveries` | 30 box deliveries with the arm |
 
 ## Results
 
-All numbers below come from simulation runs of the scripts in `eval/`, then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from. The patrol, detection and latency tables were measured without the arm and before the warehouse had its two bays
+All numbers below come from simulation runs of the scripts in `eval/`, then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from. The patrol, detection, latency and localisation tables were measured without the arm. The box deliveries and the learned navigation were measured before the EKF and AMCL's new settings. Checks since then, 10 deliveries and 5 patrols with the reinforcement learning network, were as good and as fast
 
 <details>
   <summary>Navigation over 10 laps</summary>
@@ -254,19 +262,21 @@ This data from `eval/nav_success.py` shows how reliable the robot is and how qui
 <!-- results:nav:start -->
 | Lap | Waypoints attempted | Success rate (%) | First to last shelf (s) | Mean time to goal (s) | Max time to goal (s) | Mean dwell time per shelf (s) |
 |---|---|---|---|---|---|---|
-| tuned01 | 16 | 93.8 | 358.6 | 19.8 | 34.2 | 5.1 |
-| tuned02 | 16 | 93.8 | 408.5 | 22.2 | 52.3 | 5.1 |
-| tuned03 | 16 | 100.0 | 363.9 | 19.2 | 35.9 | 5.0 |
-| tuned04 | 16 | 100.0 | 393.9 | 21.2 | 42.9 | 5.0 |
-| tuned05 | 16 | 100.0 | 387.4 | 20.8 | 36.8 | 5.1 |
-| tuned06 | 16 | 100.0 | 353.5 | 18.5 | 36.4 | 5.1 |
-| tuned07 | 16 | 100.0 | 365.6 | 19.3 | 40.4 | 5.1 |
-| tuned08 | 16 | 100.0 | 341.8 | 17.7 | 35.0 | 5.1 |
-| tuned09 | 16 | 100.0 | 354.9 | 18.6 | 39.2 | 5.1 |
-| tuned10 | 16 | 100.0 | 369.2 | 19.5 | 40.5 | 5.1 |
-| **All laps** | 160 | 98.8 | 369.7 | 19.7 | 52.3 | 5.1 |
+| blur0_01 | 16 | 100.0 | 270.8 | 17.7 | 36.3 | 0.4 |
+| blur0_02 | 16 | 100.0 | 279.9 | 18.3 | 35.4 | 0.4 |
+| blur0_03 | 16 | 100.0 | 275.2 | 17.8 | 35.2 | 0.5 |
+| blur0_04 | 16 | 100.0 | 278.9 | 17.9 | 35.6 | 0.7 |
+| blur0_05 | 16 | 100.0 | 298.1 | 19.2 | 36.6 | 0.7 |
+| blur0_06 | 16 | 100.0 | 280.4 | 18.0 | 36.6 | 0.7 |
+| blur0_07 | 16 | 100.0 | 270.5 | 17.7 | 36.9 | 0.3 |
+| blur0_08 | 16 | 100.0 | 278.6 | 18.2 | 38.3 | 0.4 |
+| blur0_09 | 16 | 100.0 | 287.1 | 18.3 | 34.6 | 0.9 |
+| blur0_10 | 16 | 100.0 | 278.8 | 17.9 | 35.9 | 0.6 |
+| **All laps** | 160 | 100.0 | 279.8 | 18.1 | 38.3 | 0.5 |
 
-_From `eval/nav_success.py` at commit `69b8ee9`_
+Laps that did not finish: 0
+
+_From `eval/nav_success.py` at commit `ddbdfb8`_
 <!-- results:nav:end -->
 
 </details>
@@ -279,13 +289,13 @@ This data from `eval/detection_rate.py` shows at what point the robot stops read
 <!-- results:detection:start -->
 | Blur strength (px) | Laps | Shelf sides inspected | OK (%) | BLURRY (%) | MISSING (%) | Wrong ID | Nav failed | Mean marker position error (cm) | Worst shelf side position error (cm) |
 |---|---|---|---|---|---|---|---|---|---|
-| 0.0 | 10 | 160 | 100.0 | 0.0 | 0.0 | 0 | 0 | 6.3 | 17.2 |
-| 2.0 | 2 | 31 | 48.4 | 51.6 | 0.0 | 0 | 1 | 6.4 | 11.3 |
-| 4.0 | 2 | 32 | 0.0 | 100.0 | 0.0 | 0 | 0 | 7.2 | 14.0 |
-| 6.0 | 2 | 30 | 0.0 | 93.3 | 6.7 | 0 | 2 | 8.7 | 15.7 |
-| 8.0 | 2 | 32 | 0.0 | 59.4 | 40.6 | 0 | 0 | 8.5 | 12.8 |
+| 0.0 | 10 | 160 | 100.0 | 0.0 | 0.0 | 0 | 0 | 2.4 | 4.4 |
+| 2.0 | 2 | 32 | 50.0 | 50.0 | 0.0 | 0 | 0 | 2.5 | 4.1 |
+| 4.0 | 2 | 32 | 0.0 | 100.0 | 0.0 | 0 | 0 | 2.9 | 4.2 |
+| 6.0 | 2 | 32 | 0.0 | 96.9 | 3.1 | 0 | 0 | 4.0 | 5.5 |
+| 8.0 | 2 | 32 | 0.0 | 68.8 | 31.2 | 0 | 0 | 6.4 | 8.2 |
 
-_From `eval/detection_rate.py` at commit `e84fc58`_
+_From `eval/detection_rate.py` at commit `ddbdfb8`_
 <!-- results:detection:end -->
 
 </details>
@@ -298,18 +308,18 @@ This data from `eval/focus_vs_blur.py` is evidence for the chosen focus threshol
 <!-- results:focus:start -->
 | Blur strength (px) | Mean score | Min score | Max score | Markers read (%) | Below threshold (%) |
 |---|---|---|---|---|---|
-| 0.0 | 5517.5 | 3345.5 | 8292.8 | 100.0 | 0.0 |
-| 1.0 | 2882.4 | 1628.0 | 4426.8 | 100.0 | 3.1 |
-| 2.0 | 1578.1 | 880.2 | 2454.9 | 100.0 | 55.2 |
-| 3.0 | 1033.2 | 591.2 | 1609.6 | 100.0 | 100.0 |
-| 4.0 | 743.7 | 443.9 | 1146.5 | 100.0 | 100.0 |
-| 5.0 | 562.0 | 351.2 | 851.7 | 97.9 | 100.0 |
-| 6.0 | 437.2 | 285.0 | 649.0 | 89.6 | 100.0 |
-| 8.0 | 282.8 | 188.2 | 400.6 | 64.6 | 100.0 |
+| 0.0 | 5519.8 | 3365.3 | 8307.4 | 100.0 | 0.0 |
+| 1.0 | 2882.9 | 1634.7 | 4431.3 | 100.0 | 3.1 |
+| 2.0 | 1578.2 | 882.4 | 2455.4 | 100.0 | 55.2 |
+| 3.0 | 1033.2 | 591.5 | 1609.7 | 100.0 | 100.0 |
+| 4.0 | 743.7 | 443.7 | 1146.2 | 100.0 | 100.0 |
+| 5.0 | 562.0 | 351.0 | 851.4 | 94.8 | 100.0 |
+| 6.0 | 437.2 | 284.9 | 648.8 | 89.6 | 100.0 |
+| 8.0 | 282.8 | 188.0 | 400.5 | 55.2 | 100.0 |
 
 Each row uses the same 96 frames. The robot reports BLURRY below a score of 1700
 
-_From `eval/focus_vs_blur.py` at commit `e84fc58`_
+_From `eval/focus_vs_blur.py` at commit `ccbd8e4`_
 <!-- results:focus:end -->
 
 </details>
@@ -324,13 +334,13 @@ The laps ran on a 4 core cloud machine without a GPU. Nearly every missed frame 
 <!-- results:latency:start -->
 | Stage | Frames | Mean (ms) | 95th percentile (ms) | Max (ms) | 95th percentile share of frame interval (%) | Camera frames processed (%) |
 |---|---|---|---|---|---|---|
-| ArUco marker detection | 32270 | 9.81 | 19.09 | 74.51 | 19.1 | 89.8 |
-| Marker pose estimation | 8572 | 0.13 | 0.36 | 13.47 | 0.4 | - |
-| Image sharpness scoring | 32281 | 15.65 | 26.5 | 71.41 | 26.5 | 89.9 |
+| ArUco marker detection | 29246 | 13.37 | 26.26 | 102.94 | 26.3 | 86.7 |
+| Marker pose estimation | 10974 | 0.61 | 2.34 | 18.4 | 2.3 | - |
+| Image sharpness scoring | 29239 | 20.79 | 37.99 | 91.69 | 38.0 | 86.7 |
 
 The camera sends a frame every 100 ms
 
-_From `eval/perception_latency.py` at commit `e84fc58`_
+_From `eval/perception_latency.py` at commit `ddbdfb8`_
 <!-- results:latency:end -->
 
 </details>
@@ -375,19 +385,27 @@ _From `eval/compare_controllers.py` at commit `aceaf63`_
 
 </details>
 
-<!-- M5
 <details>
-  <summary>Localisation error vs ground truth</summary>
+  <summary>Localisation error against the true position</summary>
 
-This data is from `eval/localization_error.py` showing what is added to the raw odometry by EKF and AMCL. Each row compares one pose source against Gazebo's true pose over the same patrol
--->
+This data from `eval/localization_error.py` shows how far the position the robot works out for itself is from its true one in Gazebo. Every patrol records three estimates. The wheels alone and the EKF start at the true position and are never corrected. The position Nav2 uses is one of these two, with AMCL's corrections from the laser and the map on top
+
+AMCL's new settings cut the error of the position Nav2 uses from 7.7 cm to 1.9 cm. They multiply the scores of the laser beams instead of adding them up, so a position that fits the scan a little better counts for much more. They also trust the laser more, and correct the position after every 10 cm instead of 25 cm
+
+The EKF matters most when the reinforcement learning network drives, where the wheels alone get much further off, 72 cm against 15 cm with the gyro. While Nav2 drives the two are about level, and AMCL makes up for either of them. The network was not measured without the EKF. The gyro's constant error of 0.3 degrees a minute is an assumption, so a real robot can do better or worse
 
 <!-- results:localization:start -->
+| Localisation | Driven by | Laps | Unfinished laps | Wheels alone, RMS error (cm) | Wheels and gyro (EKF), RMS error (cm) | Position Nav2 uses, RMS error (cm) | Position Nav2 uses, worst error (cm) | Heading Nav2 uses, RMS error (degrees) |
+|---|---|---|---|---|---|---|---|---|
+| AMCL's old settings, no EKF | Nav2 | 5 | 0 | 16.1 | 13.8 | 7.7 | 22.9 | 1.12 |
+| AMCL's new settings, no EKF | Nav2 | 5 | 0 | 12.5 | 12.0 | 1.9 | 5.4 | 0.16 |
+| **AMCL's new settings and the EKF** | Nav2 | 5 | 0 | 11.6 | 12.1 | 1.9 | 4.9 | 0.15 |
+| **AMCL's new settings and the EKF** | Reinforcement learning | 5 | 0 | 72.1 | 14.9 | 2.0 | 6.0 | 0.22 |
+
+_From `eval/localization_error.py` at commit `b1b83a9`_
 <!-- results:localization:end -->
 
-<!-- M5
 </details>
--->
 
 <!-- Part E
 <details>
@@ -426,6 +444,7 @@ This data is from `eval/assistant_eval.py` and shows that the assistant's answer
 - [x] Robot arm that gets boxes from shelves and stocks them, with depth detection, MoveIt 2 and retries
 - [x] AI policy: Imitation learning benchmarked against Nav2
 - [x] AI policy: Reinforcement learning benchmarked against Nav2 and imitation
+- [x] Localisation with an EKF and AMCL, measured against the true position in Gazebo
 - [ ] Inspection reporting: discrepancies published live as the robot patrols
 - [ ] FastAPI/PostgreSQL backend API and live React dashboard
 - [ ] Docker, CI and a public demo link
@@ -443,14 +462,12 @@ David Onafuwa: [LinkedIn](https://www.linkedin.com/in/david-onafuwa) · [Donafuw
 - [Nav2 minimal TurtleBot3 simulation](https://github.com/ros-navigation/nav2_minimal_turtlebot_simulation) robot model, changed here to add the inspection camera ([Apache-2.0](LICENSES/Apache-2.0.txt))
 - [OpenMANIPULATOR-X](https://github.com/ROBOTIS-GIT/open_manipulator) arm model and [MoveIt 2](https://moveit.ai/) motion planning
 - [Nav2](https://github.com/ros-navigation/navigation2/blob/jazzy/nav2_bringup/params/nav2_params.yaml) default bringup parameters
+- [robot_localization](https://github.com/cra-ros-pkg/robot_localization) EKF by Tom Moore and contributors
 - [Steve Macenski's](https://github.com/SteveMacenski/slam_toolbox/blob/jazzy/config/mapper_params_online_async.yaml) slam_toolbox config
 - Badges from [shields.io](https://shields.io/)
 - ArUco detection and pose estimation: [OpenCV aruco module](https://docs.opencv.org/4.x/d5/dae/tutorial_aruco_detection.html)
 - Tenengrad focus metric: E. Krotkov, *Focusing*, IJCV 1987, from my [autofocus](https://github.com/Onafuwadav/autofocus) project
 <!-- 
-
-M5 
-- EKF: [robot_localization](https://github.com/cra-ros-pkg/robot_localization) by Tom Moore and contributors.
 
 M6-M7
 - [FastAPI](https://fastapi.tiangolo.com/), [SQLAlchemy](https://www.sqlalchemy.org/) and [Alembic](https://alembic.sqlalchemy.org/) for the backend.

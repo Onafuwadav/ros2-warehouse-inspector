@@ -1,13 +1,13 @@
 # Compute nav success, time to goal and dwell per lap, written to results/nav_success.json
 
 # Start from root:
-#   python3 eval/nav_success.py --runs 5
+#   python3 eval/nav_success.py blur0 --runs 10
 
 import argparse
 import pathlib
 from statistics import mean
 
-from common import latest_runs, metadata, read_csv, rel, RUNS_DIR, write_result
+from common import is_finished, metadata, newest_laps, read_csv, rel, RUNS_DIR, write_result
 
 NAV_FAILED = 4
 
@@ -76,19 +76,25 @@ def compute(rows_by_run: dict) -> dict:
 
 def main():
     parser = argparse.ArgumentParser(description='Navigation reliability and mission timing')
-    parser.add_argument('--runs', type=int, default=1)
-    parser.add_argument('--prefix', default='')
+    parser.add_argument('laps', help='prefix of the laps without the last _')
+    parser.add_argument('--runs', type=int, default=10)
     parser.add_argument('--runs-dir', type=pathlib.Path, default=RUNS_DIR)
     args = parser.parse_args()
     if args.runs < 1:
         parser.error('--runs must be at least 1')
-    runs = latest_runs(args.runs, 'inspection_results', args.prefix, args.runs_dir)
-    if not runs:
-        raise SystemExit(f'No runs matching "{args.prefix}*" in {rel(args.runs_dir)}')
-    rows_by_run = {r.name: read_csv(r / 'inspection_results.csv') for r in runs}
+    runs = newest_laps(args.laps, args.runs, ('inspection_results',), args.runs_dir)
+    rows_by_run = {
+        run.name: read_csv(run / 'inspection_results.csv') for run in runs if is_finished(run)}
+    if not rows_by_run:
+        raise SystemExit(f'{args.laps} did not finish any of its {len(runs)} laps')
+    for name, rows in rows_by_run.items():
+        if not rows:
+            raise SystemExit(f'{name} has no rows in inspection_results.csv, so record it again')
+    metrics = compute(rows_by_run)
+    metrics['unfinished_laps'] = len(runs) - len(rows_by_run)
 
     # saves to results/nav_success.json
-    out = write_result('nav_success', metadata(__file__, runs), compute(rows_by_run))
+    out = write_result('nav_success', metadata(__file__, runs), metrics)
     print(f'wrote {rel(out)}')
 
 

@@ -76,9 +76,29 @@ LEARNING_COLS = [
     ('least_room_cm', 'Least room around the robot (cm)'),
 ]
 
-# How the README names the controllers of eval/compare_controllers.py
+# How the README names the controllers that eval/record_run.py records
 CONTROLLER_NAMES = {
     'nav2': 'Nav2', 'imitation': 'Imitation', 'reinforcement': 'Reinforcement learning'}
+
+LOCALIZATION_COLS = [
+    ('setup', 'Localisation'),
+    ('controller', 'Driven by'),
+    ('laps', 'Laps'),
+    ('unfinished_laps', 'Unfinished laps'),
+    ('wheels', 'Wheels alone, RMS error (cm)'),
+    ('ekf', 'Wheels and gyro (EKF), RMS error (cm)'),
+    ('nav2', 'Position Nav2 uses, RMS error (cm)'),
+    ('nav2_max', 'Position Nav2 uses, worst error (cm)'),
+    ('nav2_heading', 'Heading Nav2 uses, RMS error (degrees)'),
+]
+
+# How the README names the setups of eval/localization_error.py
+SETUP_NAMES = {
+    'untuned': "AMCL's old settings, no EKF",
+    'wheels': "AMCL's new settings, no EKF",
+    'tuned': "**AMCL's new settings and the EKF**",
+    'network': "**AMCL's new settings and the EKF**",
+}
 
 # How the README names the scenarios of eval/run_deliveries.py
 SCENARIO_NAMES = {
@@ -105,7 +125,8 @@ def table(rows: list, cols: list) -> str:
 def nav_body(metrics: dict) -> str:
     total = metrics['total']
     all_laps = dict(total, run='**All laps**', time_s=total['mean_lap_s'])
-    return table(metrics['laps'] + [all_laps], NAV_COLS)
+    return (table(metrics['laps'] + [all_laps], NAV_COLS)
+            + f"\nLaps that did not finish: {metrics['unfinished_laps']}\n")
 
 
 def detection_body(metrics: dict) -> str:
@@ -133,6 +154,16 @@ def learning_body(metrics: dict) -> str:
                   for r in metrics['controllers']], LEARNING_COLS)
 
 
+def localization_body(metrics: dict) -> str:
+    return table([dict(
+        r, setup=SETUP_NAMES.get(r['setup'], r['setup']),
+        controller=CONTROLLER_NAMES.get(r['controller'], r['controller']),
+        wheels=r['wheel_odom']['rms_cm'],
+        ekf=r['ekf_odom']['rms_cm'], nav2=r['nav2_pose']['rms_cm'],
+        nav2_max=r['nav2_pose']['max_cm'], nav2_heading=r['nav2_pose']['rms_heading_deg'])
+        for r in metrics['setups']], LOCALIZATION_COLS)
+
+
 # README marker name -> results file and the function that turns its metrics into Markdown
 SECTIONS = {
     'nav': ('nav_success', nav_body),
@@ -141,6 +172,7 @@ SECTIONS = {
     'latency': ('perception_latency', latency_body),
     'deliveries': ('delivery_success', delivery_body),
     'learning': ('learning', learning_body),
+    'localization': ('localization_error', localization_body),
 }
 
 

@@ -32,6 +32,8 @@ def generate_launch_description():
                               description='true = robot carries the arm, and shelves hold boxes'),
         DeclareLaunchArgument('camera', default_value='true',
                               description='false = no inspection camera, which saves computing'),
+        DeclareLaunchArgument('ekf', default_value='true',
+                              description='false = odometry from the wheels alone, no gyro'),
         DeclareLaunchArgument('controller', default_value='nav2', choices=['nav2', 'policy'],
                               description='What follows the path: Nav2 or the trained network'),
         DeclareLaunchArgument(
@@ -54,6 +56,7 @@ def generate_launch_description():
         launch_arguments={'headless': LaunchConfiguration('headless'),
                           'arm': LaunchConfiguration('arm'),
                           'camera': LaunchConfiguration('camera'),
+                          'ekf': LaunchConfiguration('ekf'),
                           'rviz': 'false'}.items(),
         condition=IfCondition(sim),
     )
