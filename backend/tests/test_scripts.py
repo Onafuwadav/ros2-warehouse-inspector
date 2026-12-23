@@ -1,0 +1,192 @@
+# Migrations, manage.py, the pretend robot, and names shared with the ROS interfaces
+
+import asyncio
+import contextlib
+import getpass
+import math
+import re
+import socket
+import sys
+import threading
+import time
+
+import httpx2
+import pytest
+import uvicorn
+from conftest import ROBOT_KEYS, run_sql
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+import manage
+import pretend_robot
+from alembic import command
+from app.config import BACKEND_DIR
+from app.main import create_app
+from app.models import DeliveryOutcome, EventLevel, InspectionStatus, Robot, User
+from app.security import check_password, hash_robot_key
+from app.warehouse import load_warehouse
+
+ROS_SRC = BACKEND_DIR.parent / 'ros2_ws' / 'src'
+
+
+# Raises an error if the models have changed without a migration
+def test_migrations_make_the_tables_of_the_models(client, alembic_config):
+    command.check(alembic_config)
+    command.downgrade(alembic_config, 'base')
+    command.upgrade(alembic_config, 'head')
+    command.check(alembic_config)
+
+
+@pytest.mark.parametrize(
+    'path, enum, first',
+    [
+        ('msg/InspectionResult.msg', InspectionStatus, 'OK'),
+        ('action/MoveBox.action', DeliveryOutcome, 'DELIVERED'),
+        ('msg/RunEvent.msg', EventLevel, 'INFO'),
+    ],
+)
+def test_names_are_those_of_the_ros_interfaces(path, enum, first):
+    text = (ROS_SRC / 'inspector_interfaces' / path).read_text()
+    names = re.findall(r'^uint8 (\w+) ?= ?(\d+)', text, re.MULTILINE)
+    assert names[0] == (first, '0')
+    assert [name.lower() for name, _ in names] == list(enum)
+
+
+def run_manage(monkeypatch, settings, *args, passwords=()):
+    answers = iter(passwords)
+    monkeypatch.setattr(getpass, 'getpass', lambda _: next(answers))
+    monkeypatch.setattr(manage, 'Settings', lambda: settings)
+    monkeypatch.setattr(sys, 'argv', ['manage.py', *args])
+    manage.main()
+
+
+def test_users_and_robots_can_be_added(client, settings, monkeypatch, capsys):
+    run_manage(
+        monkeypatch, settings, 'add-user', 'You@example.com', passwords=['long password'] * 2
+    )
+    (password_hash,) = run_sql(
+        settings, select(User.password_hash).filter_by(email='you@example.com')
+    )
+    assert check_password('long password', password_hash[0])
+    run_manage(monkeypatch, settings, 'add-robot', 'waffle')
+    key = capsys.readouterr().out.split()[-1]
+    assert len(key) >= 32
+    assert run_sql(settings, select(Robot.key_hash).filter_by(name='waffle')) == [
+        (hash_robot_key(key),)
+    ]
+
+
+@pytest.mark.parametrize(
+    'args, passwords, reason',
+    [
+        (['add-user', 'you'], [], 'not an email address'),
+        (['add-user', 'you@example.com'], ['short'], 'at least 12'),
+        (['add-user', 'you@example.com'], ['long password', 'long passwort'], 'not the same'),
+        (['add-user', 'ME@example.com'], ['long password'] * 2, 'exists already'),
+        (['add-robot', 'robot_1'], [], 'exists already'),
+        (['add-robot', ''], [], '1 to 64'),
+        (['add-robot', 'a' * 65], [], '1 to 64'),
+    ],
+)
+def test_wrong_users_and_robots_are_refused(
+    client, settings, monkeypatch, args, passwords, reason
+):
+    with pytest.raises(SystemExit, match=reason):
+        run_manage(monkeypatch, settings, *args, passwords=passwords)
+    assert len(run_sql(settings, select(User.id))) == 1
+    assert len(run_sql(settings, select(Robot.id))) == 2
+
+
+def test_health(client, settings):
+    assert client.get('/health').json() == {'status': 'ok'}
+    assert client.get('/ready').json() == {'status': 'ok'}
+    # Nothing listens on port 1
+    offline = settings.model_copy(
+        update={'database_url': type(settings.database_url)('postgresql+asyncpg://localhost:1/a')}
+    )
+    with TestClient(create_app(offline)) as client:
+        assert client.get('/health').status_code == 200
+        assert client.get('/ready').status_code == 503
+
+
+def test_planned_path_goes_around_the_shelves():
+    warehouse = load_warehouse(ROS_SRC / 'inspector_bringup')
+    goal = (9.6, 2.301)
+    path = pretend_robot.plan(warehouse, (9.6, 0.099), goal)
+    assert path[0] == pytest.approx((9.6, 0.099))
+    assert path[-1] == goal
+    assert all(warehouse.fits(*point) for point in path)
+    with pytest.raises(ValueError, match='No path'):
+        pretend_robot.plan(warehouse, (0.0, 0.0), (2.4, 1.2))
+
+
+# Real server with the pretend robot connected to it -> client of its API
+@contextlib.contextmanager
+def serve_robot(client, settings, speed_up):
+    listener = socket.create_server(('127.0.0.1', 0))
+    address = f'127.0.0.1:{listener.getsockname()[1]}'
+    server = uvicorn.Server(uvicorn.Config(create_app(settings), log_level='warning'))
+
+    # Ends when the server does
+    def run_robot():
+        with pytest.raises(SystemExit, match='closed the connection'):
+            asyncio.run(
+                pretend_robot.connect_and_run(f'ws://{address}/ws/robot', ROBOT_KEYS[1], speed_up)
+            )
+
+    threads = [
+        threading.Thread(target=server.run, kwargs={'sockets': [listener]}),
+        threading.Thread(target=run_robot),
+    ]
+    for thread in threads:
+        thread.start()
+    try:
+        with httpx2.Client(base_url=f'http://{address}', headers=client.headers) as api:
+            yield api
+    finally:
+        server.should_exit = True
+        for thread in threads:
+            thread.join()
+
+
+# Waits until robot 1's tasks have these statuses, in the order they were added
+def wait_for(api, *expected):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        statuses = [task['status'] for task in api.get('/robots/1/tasks').json()][::-1]
+        if statuses == list(expected):
+            return
+        time.sleep(0.05)
+    pytest.fail(f'The tasks are {statuses} and not {expected}')
+
+
+def test_pretend_robot_does_its_tasks(client, settings):
+    for task in (
+        {'kind': 'drive', 'x': 9.6, 'y': 2.301},
+        {'kind': 'inspect', 'shelves': ['shelf_A4'], 'laps': 2},
+        {'kind': 'move_box', 'colour': 'red', 'destination': 'loading_bay'},
+    ):
+        client.post('/robots/1/tasks', json=task)
+    with serve_robot(client, settings, 200.0) as api:
+        wait_for(api, 'succeeded', 'succeeded', 'succeeded')
+    moved, inspected, drove = (
+        client.get(f'/runs/{run["id"]}').json() for run in client.get('/runs').json()
+    )
+    assert {run['status'] for run in (moved, inspected, drove)} == {'succeeded'}
+    # At least the straight line
+    assert drove['distance_m'] >= math.dist((0, 0), (9.6, 2.301))
+    assert sum(inspected['inspections'].values()) == 4
+    (delivery,) = client.get(f'/runs/{moved["id"]}/deliveries').json()
+    assert (delivery['outcome'], delivery['destination']) == ('delivered', 'loading_bay')
+
+
+def test_pretend_robot_can_be_stopped(client, settings):
+    for _ in range(2):
+        client.post('/robots/1/tasks', json={'kind': 'inspect'})
+    with serve_robot(client, settings, 1.0) as api:
+        wait_for(api, 'running', 'pending')
+        api.post('/tasks/1/cancel')
+        wait_for(api, 'cancelled', 'running')
+        api.post('/tasks/2/cancel')
+        wait_for(api, 'cancelled', 'cancelled')
+    assert [run['status'] for run in client.get('/runs').json()] == ['cancelled', 'cancelled']
