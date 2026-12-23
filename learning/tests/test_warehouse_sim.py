@@ -119,7 +119,7 @@ def test_robot_slows_down_before_a_wall(room, x, speed, share):
     assert slowed == pytest.approx(np.array(speed) * share, abs=1e-6)
 
 
-# Scanned further away, and turned by a quarter, before it came to 5 cm from the wall
+# Scanned from 10 cm further away, or before a quarter turn, and now 5 cm from the wall
 @pytest.mark.parametrize('scanned_at, moved', [
     ((1.62, 0.0, 0.0), (0.1, 0.0, 0.0)), ((1.72, 0.0, -math.pi / 2), (0.0, 0.0, math.pi / 2))])
 def test_robot_slows_down_by_where_it_is_now(room, scanned_at, moved):

@@ -4,7 +4,8 @@ import math
 
 from demo_files import CONFIG_DIR
 from gymnasium.utils.env_checker import check_env
-from inspector_learning.observation import goal_ahead, MAX_SPEED, OBSERVATION_SIZE, path_ahead
+from inspector_learning.observation import (
+    bin_scan, goal_ahead, MAX_SPEED, OBSERVATION_SIZE, observe, path_ahead)
 import numpy as np
 import pytest
 import warehouse_env
@@ -136,9 +137,10 @@ def test_position_error_misleads_the_robot_only(env):
     observation, reward, _, _, info = env.step(np.zeros(2))
     believed = np.array([2.4, 0.5, 0.0]) + error
     assert env._path == pytest.approx(env._warehouse.plan(believed[:2], (5.0, 0.0)))
+    sectors = bin_scan(env._warehouse.scan((2.4, 0.5, 0.0)))
     ahead = path_ahead(env._path, believed)
     goal = goal_ahead((5.0, 0.0, 0.0), believed)
-    assert observation == pytest.approx(warehouse_env.observe(env._sectors, ahead, goal))
+    assert observation == pytest.approx(observe(sectors, ahead, goal))
     # The shelf begins 0.9 m from the middle of the room, and the robot stood still
     assert info['least_room_m'] == pytest.approx(0.4 - warehouse_env.ROBOT_RADIUS_M)
     assert env._to_go == before
@@ -179,6 +181,21 @@ def test_collision_monitor_stops_the_robot_before_a_shelf(env):
     assert rows[-1][2] and not rows[-1][3] and not rows[-1][4]['is_success']
     assert rows[-1][1] < -warehouse_env.FAILURE_COST
     assert len(rows) * warehouse_env.STEP_S < 10.0
+
+
+# The robot stands at an angle in the map, but what counts is how it moved by its own axes
+def test_collision_monitor_knows_the_motion_since_the_scan(env, monkeypatch):
+    seen = []
+
+    def record(ranges, speed, moved):
+        seen.append(moved)
+        return np.array([0.2, 1.0])
+    monkeypatch.setattr(warehouse_env, 'slow_down', record)
+    begin(env, (0.0, 0.0, 2.0), (5.0, 0.0, 0.0))
+    drive_on(env, (1.0, 1.0), 4)
+    # A new scan comes after every other step
+    step = (0.02 * math.cos(0.05), 0.02 * math.sin(0.05), 0.1)
+    assert np.array(seen) == pytest.approx(np.array([(0.0, 0.0, 0.0), step] * 2))
 
 
 # 5 mm further from the shelf than the robot's radius, where the monitor blocks all motion

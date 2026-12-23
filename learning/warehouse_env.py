@@ -18,7 +18,7 @@ STEP_S = 0.1
 # Every so many steps there is a new laser scan, and a new path
 SCAN_STEPS = 2
 PLAN_STEPS = 10
-# Longest drive before it counts as failed (s), the longest way at top speed takes almost 70 s
+# Longest drive, which then ends without having arrived (s), the longest way takes almost 70 s
 TIME_LIMIT_S = 90.0
 # A drive has failed when the collision monitor holds the robot in place for this long (s)
 STUCK_S = 5.0
@@ -47,7 +47,7 @@ ERROR_TIME_S = 5.0
 # Most steps between a command and the wheels, which stands for all that is late on the robot
 MAX_DELAY_STEPS = 4
 
-# What the robot is paid for: metres nearer, reaching the goal, and touching a box or getting stuck
+# What the robot earns for metres nearer and for the goal, and pays for touching or being stuck
 PROGRESS_REWARD = 1.0
 GOAL_REWARD = 2.0
 FAILURE_COST = 10.0

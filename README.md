@@ -206,11 +206,11 @@ python3 learning/record_demos.py --run-id demo_01 --drives 30 --seed 1
 ```
 `train_rl.py` trains a network further without the simulator running. It takes about 40 minutes on 4 CPU cores, and starts from the network in this repo unless `--start` names yours
 ```bash
-.venv/bin/python learning/train_rl.py --seed 1
+.venv/bin/python learning/train_rl.py --seed 1 --output learning/models/my_network.onnx
 ```
-Then stop navigation and start it again with your own network. Laps only record the file name of the network, so give yours another name with `--output` to compare it with the one in this repo
+Then stop navigation and start it again with your own network. To compare it with the others, start the names of its laps with its file name, here `my_network_`
 ```bash
-ros2 launch inspector_bringup navigation.launch.py controller:=policy model:=learning/models/reinforcement.onnx
+ros2 launch inspector_bringup navigation.launch.py controller:=policy model:=learning/models/my_network.onnx
 ```
 With `controller:=policy` running, `record_demos.py` lets the network drive and records what Nav2 would have done. Take a new seed each time, and give `train_imitation.py` all the recordings at once
 

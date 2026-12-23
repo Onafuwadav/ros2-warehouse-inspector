@@ -185,7 +185,7 @@ class Warehouse:
         return np.minimum(ranges.min(axis=0), LASER_MAX_M)
 
 
-# scan (m), speed (m/s, rad/s), x, y, yaw moved since the scan -> speed after the collision monitor
+# scan (m), speed (m/s, rad/s), x, y, yaw moved since the scan (m, rad) -> speed that Nav2 allows
 # With something closer than MONITOR_RADIUS_M all motion is blocked, also away from it
 def slow_down(ranges: np.ndarray, speed: np.ndarray, moved) -> np.ndarray:
     points = np.stack([ranges * np.cos(BEAMS) + LASER_AHEAD_M, ranges * np.sin(BEAMS)], axis=1)

@@ -8,6 +8,7 @@ import types
 from inspector_learning.observation import MAX_SPEED, OBSERVATION_SIZE
 from inspector_learning.policy import Policy
 import network as net
+import numpy as np
 import pytest
 import torch
 import train_rl
@@ -126,6 +127,22 @@ def test_network_is_let_go_and_checked_in_time(monkeypatch):
 def test_learning_rate_falls_to_zero():
     assert train_rl.learning_rate(1.0) == train_rl.LEARNING_RATE
     assert train_rl.learning_rate(0.0) == train_rl.learning_rate(-0.01) == 0.0
+
+
+# Stand-in for PPO that only looks at how a failure with a large cost would reach it
+def test_large_costs_are_learned_from_in_full(small, monkeypatch, tmp_path):
+    rewards = []
+
+    class LookOnly:
+
+        def __init__(self, policy, robots, **settings):
+            rewards.append(robots.normalize_reward(np.array([-1000.0])))
+
+        def learn(self, steps, callback):
+            pass
+    monkeypatch.setattr(train_rl, 'PPO', LookOnly)
+    train_rl.train(train_rl.IMITATION, 256, 1, tmp_path / 'model.onnx', None)
+    assert rewards[0] == pytest.approx(-1000.0, rel=1e-3)
 
 
 def test_script_trains_on_and_compares(small, monkeypatch, tmp_path, capfd):
