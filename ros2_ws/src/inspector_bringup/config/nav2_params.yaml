@@ -20,7 +20,7 @@
 # - default_server_timeout: 20 -> 200 (a busy computer made drives fail before they started)
 
 # Changes for a steadier position in the narrow gaps
-# - laser_model_type: likelihood_field -> likelihood_field_prob (weighs all laser beams together)
+# - laser_model_type: likelihood_field -> likelihood_field_prob (multiplies beam scores, not adds them)
 # - sigma_hit: 0.2 -> 0.1 m (trusts the laser more)
 # - update_min_d/a: 0.25/0.2 -> 0.1/0.1 (corrects the position more often)
 

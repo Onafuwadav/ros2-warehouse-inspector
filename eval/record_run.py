@@ -4,7 +4,7 @@
 
 # For single run recording:
 #   source ros2_ws/install/setup.bash   (from the repo root)
-#   python3 eval/record_run.py --run-id lap1
+#   python3 eval/record_run.py --run-id lap_01
 #   (in another terminal) ros2 action send_goal --feedback /inspect_shelves \
 #     inspector_interfaces/action/InspectShelves "{shelves: [], laps: 1}"
 #

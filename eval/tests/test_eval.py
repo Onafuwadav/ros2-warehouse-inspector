@@ -278,8 +278,10 @@ def test_nav_success_counts_unfinished_laps(tmp_path, monkeypatch):
     assert ([lap['run'] for lap in metrics['laps']], metrics['unfinished_laps']) == (
         ['blur0_02'], 1)
 
+    write_table(tmp_path / 'blur0_02', 'inspection_results', fields)
+    with pytest.raises(SystemExit, match='blur0_02 has no rows in inspection_results.csv'):
+        nav_success.main()
     (tmp_path / 'blur0_02').rename(tmp_path / 'unfinished_blur0_02')
-    monkeypatch.setattr(sys, 'argv', [*command, '2'])
     with pytest.raises(SystemExit, match='blur0 did not finish any of its 2 laps'):
         nav_success.main()
 
@@ -731,10 +733,9 @@ def test_ending_the_script_cancels_the_patrol(tmp_path, script, ask, code):
     ('echo "Goal was rejected."', 2, 1,
      {'blur2_01': 'old', 'blur2_02': 'old', 'blur4_01': 'old'})])
 def test_sweep_replaces_only_what_it_drove(tmp_path, client, code, laps, left):
-    # The recorder of the lap before has ended, so its number says nothing about this one
-    recorder = RECORDER.replace('exec', 'trap "rm recorder; exit" INT;').replace('30', '30 & wait')
-    client = with_blur(client)
-    assert drive_laps(tmp_path, recorder, client, '[ ! -s recorder ]', SWEEP) == code
+    # The blur is set before every lap, so each lap waits for its own recorder
+    client = with_blur(client).replace('> blur;', '> blur; rm -f recorder;')
+    assert drive_laps(tmp_path, RECORDER, client, '[ ! -s recorder ]', SWEEP) == code
     assert ages(tmp_path, 'blur') == left
     assert len((tmp_path / 'laps').read_text().split()) == laps
     assert float((tmp_path / 'blur').read_text()) == 0

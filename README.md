@@ -79,7 +79,7 @@ flowchart LR
   
 - Parameter speed limits match real TurtleBot3 Waffle specifications (0.26 m/s, 1.82 rad/s)
 - Robot footprint (0.22 m radius) matches the real TurtleBot3 Waffle
-- An EKF joins the speed of the wheels with the turning rate of the gyro, because the wheels slip when the robot turns. AMCL then corrects the rest with the laser and the saved map. With `ekf:=false` the robot drives on the wheels' odometry alone
+- An EKF joins the speed of the wheels with the turning rate of the gyro, because the wheels slip when the robot turns. AMCL then corrects the rest with the laser and the saved map. With `ekf:=false` the odometry comes from the wheels alone, and AMCL still corrects it
 - Gazebo's true pose of the robot is recorded for the results only. No part of the robot uses it
 - The arm is an OpenMANIPULATOR-X on a raised plate, since from its usual place it cannot reach the 0.4 m high cabinet tops
 - Boxes are held by friction between the fingers, not attached to the gripper by the simulator
@@ -390,7 +390,7 @@ _From `eval/compare_controllers.py` at commit `aceaf63`_
 
 This data from `eval/localization_error.py` shows how far the position the robot works out for itself is from its true one in Gazebo. The first two rows start each patrol at the true position and are never corrected: the first counts wheel turns only, the second takes its turning from the gyro. The rest is what Nav2 drives by, which is one of these two with AMCL's corrections from the laser and the map on top
 
-AMCL's new settings matter most. They weigh the whole laser scan together instead of beam by beam, trust the laser more and correct the position after every 10 cm instead of 25 cm, which cuts the error from 7.7 cm to 1.9 cm. The EKF adds little here: AMCL corrects so often that the odometry in between hardly counts. On its own the EKF never gets as far off as the wheels can, but it is not much better on average. That depends on the gyro, whose constant error of 0.3 degrees a minute is an assumption, so a real robot can do better or worse. Patrols take as long as before
+AMCL's new settings matter most. They multiply the scores of the laser beams instead of adding them up, so a position that fits the scan a little better counts for much more. They also trust the laser more, and correct the position after every 10 cm instead of 25 cm, which cuts the error from 7.7 cm to 1.9 cm. The EKF adds little here: AMCL corrects so often that the odometry in between hardly counts. On its own the EKF never gets as far off as the wheels can, but it is not much better on average. That depends on the gyro, whose constant error of 0.3 degrees a minute is an assumption, so a real robot can do better or worse. Patrols take as long as before
 
 <!-- results:localization:start -->
 | Position from | Laps | Unfinished laps | Typical error, RMS (cm) | Worst error (cm) | Error at the end of a lap (cm) | Typical heading error, RMS (degrees) |

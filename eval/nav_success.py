@@ -85,10 +85,13 @@ def main():
     runs = newest_laps(args.laps, args.runs, ('inspection_results',), args.runs_dir)
     rows_by_run = {
         run.name: read_csv(run / 'inspection_results.csv') for run in runs if is_finished(run)}
-    if not any(rows_by_run.values()):
+    if not rows_by_run:
         raise SystemExit(f'{args.laps} did not finish any of its {len(runs)} laps')
+    for name, rows in rows_by_run.items():
+        if not rows:
+            raise SystemExit(f'{name} has no rows in inspection_results.csv, so record it again')
     metrics = compute(rows_by_run)
-    metrics['unfinished_laps'] = len(runs) - len(metrics['laps'])
+    metrics['unfinished_laps'] = len(runs) - len(rows_by_run)
 
     # saves to results/nav_success.json
     out = write_result('nav_success', metadata(__file__, runs), metrics)
