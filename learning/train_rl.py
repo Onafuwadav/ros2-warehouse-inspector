@@ -228,7 +228,7 @@ def main():
     # A new process for each worker, because a copy of this one could hang in PyTorch
     with multiprocessing.get_context('forkserver').Pool(CHECK_WORKERS, ignore_ctrl_c) as workers:
         train(args.start, args.steps, args.seed, args.output, workers)
-        print('Drives through the gaps, with seeds not used for training or choosing:')
+        print('Drives to the other side of the shelves, with seeds not used to train or choose:')
         for error in FINAL_ERRORS_M:
             for name, network in (('before', before), ('after', load(args.output))):
                 score = check(workers, network, FINAL_SEED, position_error_m=error, crossings=True)

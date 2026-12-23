@@ -205,7 +205,7 @@ python3 -m venv --system-site-packages .venv
 python3 learning/record_demos.py --run-id demo_01 --drives 30 --seed 1
 .venv/bin/python learning/train_imitation.py demo_01
 ```
-`train_rl.py` trains a network further without the simulator running. It takes about an hour on 4 CPU cores, and starts from the network in this repo unless `--start` names yours
+`train_rl.py` trains a network further without the simulator running. It takes about an hour on 4 CPU cores, and starts from this repo's `imitation.onnx` unless `--start` names yours
 ```bash
 .venv/bin/python learning/train_rl.py --seed 1 --output learning/models/my_network.onnx
 ```
@@ -357,9 +357,9 @@ _From `eval/delivery_success.py` at commit `ea04951`_
 </details>
 
 <details>
-  <summary>Learned navigation: Nav2 against imitation</summary>
+  <summary>Learned navigation: Nav2 against imitation and reinforcement learning</summary>
 
-This data from `eval/compare_controllers.py` compares Nav2's own controller with a network trained to copy it, over the same patrols in the same simulation, with the camera switched off. Least room is the closest the robot's body came to anything
+This data from `eval/compare_controllers.py` compares Nav2's own controller with a network trained to copy it (imitation), and with that network after it trained on by trial and error (reinforcement learning), over the same patrols in the same simulation, with the camera switched off. Least room is the closest the robot's body came to anything
 
 Both drive the same 33 m per lap at the same speed. The network is faster because it stands or turns on the spot for less than half as long, mostly at the goals, where a simple rule taught it instead of Nav2. It also drives closer to the shelves. Its one missed waypoint was the first goal of the first lap, which Nav2 dropped before the robot had moved. The network was trained in this same warehouse and has not seen another one
 
@@ -424,7 +424,7 @@ This data is from `eval/assistant_eval.py` and shows that the assistant's answer
 - [x] Shelf perception: camera, ArUco detection and pose, focus check and blur fault injection
 - [x] Robot arm that gets boxes from shelves and stocks them, with depth detection, MoveIt 2 and retries
 - [x] AI policy: Imitation learning benchmarked against Nav2
-- [ ] AI policy: Reinforcement learning benchmarked against Nav2 and imitation
+- [x] AI policy: Reinforcement learning benchmarked against Nav2 and imitation
 - [ ] Inspection reporting: discrepancies published live as the robot patrols
 - [ ] FastAPI/PostgreSQL backend API and live React dashboard
 - [ ] Docker, CI and a public demo link

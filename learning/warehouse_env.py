@@ -28,7 +28,7 @@ MOVED = np.array([0.02, 0.02, 0.1])
 # When Nav2 calls a goal reached (m, rad)
 GOAL_M = 0.05
 GOAL_RAD = 0.25
-# Kinds of drives: through a gap to the other side of the shelves, between any two shelves
+# Kinds of drives: to the other side of the shelves, mostly through a gap, or between any two
 CROSSING_SHARE = 0.5
 SHELVES_SHARE = 0.3
 # Room around the goal of all other drives, and around the start of most of them (m)
@@ -42,9 +42,9 @@ NEAR_SHARE = 0.1
 NEAR_M = 0.3
 # Share of all drives that start on the way to somewhere else, like when Nav2 changes its mind
 REROUTED_SHARE = 0.2
-# Spread of the start around that way, and its distance to the shelves (m)
+# Spread of the start around that way, and its distance to the nearest box (m)
 REROUTED_SPREAD_M = 0.15
-REROUTED_M = (0.26, 0.45)
+REROUTED_M = (TIGHT_M[0], 0.45)
 # Spread of the start around a shelf's waypoint (m, rad)
 START_SPREAD = np.array([0.05, 0.05, 0.15])
 # Largest spread (standard deviation) of the error in the robot's own x and y, drawn for each drive
@@ -80,7 +80,7 @@ class WarehouseEnv(gymnasium.Env):
     metadata = {'render_modes': []}
 
     # position_error_m: the same spread for every drive, instead of up to POSITION_ERROR_M
-    # crossings: only drives through the gaps
+    # crossings: only drives to the other side of the shelves
     def __init__(self, position_error_m: float | None = None, crossings: bool = False):
         self.observation_space = gymnasium.spaces.Box(
             -np.inf, np.inf, (OBSERVATION_SIZE,), np.float32)
@@ -111,7 +111,7 @@ class WarehouseEnv(gymnasium.Env):
             if self._warehouse.distance_to_boxes(place)[0] >= TIGHT_M[0]:
                 return np.array([*place, self.np_random.uniform(-math.pi, math.pi)])
 
-    # -> place in or near a gap on the way through it, with any heading
+    # -> place close to a shelf on a way to its other side, with any heading
     def _draw_rerouted(self) -> np.ndarray:
         way = self._warehouse.plan(*(self.np_random.choice(self._stops[side])[:2]
                                      for side in ('aisle', 'wall')))

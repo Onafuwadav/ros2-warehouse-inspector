@@ -86,8 +86,8 @@ def test_drives_differ_and_some_start_in_hard_places(env):
     assert 15 < tight < 45
     assert 10 < near < 35
     assert 25 < len(rerouted) < 55
-    # Some of these stand right between two shelves, which reach from 0.9 m to 1.5 m
-    assert any(0.9 < abs(place[1]) < 1.5 for place in rerouted)
+    # Some of these stand in a gap of a row, which reaches from 1.5 m to 10.5 m in x
+    assert any(1.5 < x < 10.5 and 0.9 < abs(y) < 1.5 for x, y, _ in rerouted)
 
 
 def test_crossings_go_to_the_other_side_of_the_shelves():

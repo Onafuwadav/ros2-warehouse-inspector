@@ -3,7 +3,7 @@
 import math
 
 from inspector_learning.keep_clear import (
-    AHEAD_S, CHOICES, DELAY_S, KEEP_M, keep_clear, MONITOR_POINTS, poses_ahead, room_at, room_kept)
+    AHEAD_S, CHOICES, DELAY_S, keep_clear, KEEP_M, MONITOR_POINTS, poses_ahead, room_at, room_kept)
 import numpy as np
 import pytest
 
