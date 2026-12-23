@@ -3,11 +3,13 @@
 import asyncio
 
 import pytest
+from sqlalchemy import select
 
 from app import tasks
 from app.database import make_engine, make_sessions
 from app.hub import Hub, RobotConnection
 from app.messages import Ready, TaskReport
+from app.models import Task
 from app.schemas import DriveIn
 
 DRIVE = {'kind': 'drive', 'x': 2.4, 'y': 0.1, 'yaw': 1.0}
@@ -170,11 +172,47 @@ def test_changes_to_the_tasks_of_a_robot_wait_for_each_other(
             waiting = asyncio.create_task(change(second, 1))
             done, _ = await asyncio.wait([waiting], timeout=0.2)
             assert not done
+            status = await first.scalar(select(Task.status))
             await first.commit()
             await waiting
+            # Nothing was changed before the wait
+            assert status == 'sent'
         await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_task_sent_by_someone_else_is_not_sent_again(client, settings):
+    class RecordingRobot(RobotConnection):
+        def send(self, message):
+            sent.append(message['task']['id'])
+
+    async def run():
+        engine, hub, robot = make_engine(settings), Hub(), RecordingRobot(None)
+        robot.ready = True
+        hub.add_robot(1, robot)
+        async with make_sessions(engine)() as first, make_sessions(engine)() as second:
+            task = await first.get(Task, 1)
+            assert task.status == 'pending'
+            await first.commit()
+            await tasks.send_next(second, hub, 1)
+            await tasks.send_next(first, hub, 1)
+        await engine.dispose()
+
+    sent = []
+    add_task(client)
+    asyncio.run(run())
+    assert sent == [1]
+
+
+def test_robot_hears_of_no_cancel_before_it_is_ready(client, connect_robot):
+    with connect_robot():
+        add_task(client)
+    with connect_robot(ready=False) as robot:
+        assert client.post('/tasks/1/cancel').json()['status'] == 'cancelling'
+        # Its answer would come after the cancel
+        robot.send('dance')
+        assert robot.waiting == []
 
 
 def test_dashboards_hear_of_every_change_to_a_task(client, connect_robot, connect_dashboard):

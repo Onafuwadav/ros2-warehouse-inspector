@@ -64,7 +64,9 @@ def store(table: type, name: dict[str, str], values: dict[str, Any], new: bool) 
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description='Add users and robots')
+    parser = argparse.ArgumentParser(
+        description='Add users and robots, or give them a new password or key'
+    )
     commands = parser.add_subparsers(dest='command', required=True)
     for command in ('add-user', 'new-password'):
         commands.add_parser(command).add_argument('email')

@@ -4,8 +4,11 @@ import asyncio
 import contextlib
 import getpass
 import math
+import os
 import re
+import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -20,6 +23,7 @@ from sqlalchemy import select
 import manage
 import pretend_robot
 from alembic import command
+from app import main
 from app.config import BACKEND_DIR, Settings
 from app.main import create_app
 from app.models import DeliveryOutcome, EventLevel, InspectionStatus, Robot, User
@@ -144,33 +148,39 @@ def test_planned_path_goes_around_the_shelves():
         pretend_robot.plan(warehouse, (0.0, 0.0), (2.4, 1.2))
 
 
-# Real server with the pretend robot connected to it -> client of its API
+# Real server -> client of its API
 @contextlib.contextmanager
-def serve_robot(client, settings, speed_up):
+def serve(client, settings):
     listener = socket.create_server(('127.0.0.1', 0))
-    address = f'127.0.0.1:{listener.getsockname()[1]}'
     server = uvicorn.Server(uvicorn.Config(create_app(settings), log_level='warning'))
-
-    # Ends when the server does
-    def run_robot():
-        with pytest.raises(SystemExit, match='closed the connection'):
-            asyncio.run(
-                pretend_robot.connect_and_run(f'ws://{address}/ws/robot', ROBOT_KEYS[1], speed_up)
-            )
-
-    threads = [
-        threading.Thread(target=server.run, kwargs={'sockets': [listener]}),
-        threading.Thread(target=run_robot),
-    ]
-    for thread in threads:
-        thread.start()
+    thread = threading.Thread(target=server.run, kwargs={'sockets': [listener]})
+    thread.start()
+    address = f'http://127.0.0.1:{listener.getsockname()[1]}'
     try:
-        with httpx2.Client(base_url=f'http://{address}', headers=client.headers) as api:
+        with httpx2.Client(base_url=address, headers=client.headers) as api:
             yield api
     finally:
         server.should_exit = True
-        for thread in threads:
-            thread.join()
+        thread.join()
+
+
+def robot_url(api):
+    return f'ws://{api.base_url.host}:{api.base_url.port}/ws/robot'
+
+
+# Real server with the pretend robot connected to it -> client of its API
+@contextlib.contextmanager
+def serve_robot(client, settings, speed_up):
+    # Ends when the server does
+    def run_robot(url):
+        with pytest.raises(SystemExit, match='closed the connection'):
+            asyncio.run(pretend_robot.connect_and_run(url, ROBOT_KEYS[1], speed_up))
+
+    with serve(client, settings) as api:
+        thread = threading.Thread(target=run_robot, args=(robot_url(api),))
+        thread.start()
+        yield api
+    thread.join()
 
 
 # Waits until robot 1's tasks have these statuses, in the order they were added
@@ -214,3 +224,53 @@ def test_pretend_robot_can_be_stopped(client, settings):
         api.post('/tasks/2/cancel')
         wait_for(api, 'cancelled', 'cancelled')
     assert [run['status'] for run in client.get('/runs').json()] == ['cancelled', 'cancelled']
+
+
+def test_pretend_robot_ends_with_ctrl_c_during_a_task(client, settings):
+    client.post('/robots/1/tasks', json={'kind': 'inspect'})
+    with serve(client, settings) as api:
+        robot = subprocess.Popen(
+            [sys.executable, BACKEND_DIR / 'pretend_robot.py', '--url', robot_url(api)],
+            env=os.environ | {'ROBOT_KEY': ROBOT_KEYS[1]},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            wait_for(api, 'running')
+            robot.send_signal(signal.SIGINT)
+            out, errors = robot.communicate(timeout=10)
+        finally:
+            robot.kill()
+            robot.wait()
+    assert (robot.returncode, out.splitlines()[-1], errors) == (0, 'Stopped', '')
+    # The task was cut off, and nobody cancelled it
+    assert 'cancelled' not in out
+
+
+@pytest.mark.parametrize(
+    'url, reason',
+    [
+        ('http://localhost', 'Cannot connect'),
+        ('ws://localhost:1', 'Cannot connect'),
+        ('ws://localhost:abc', '--url: Port'),
+        ('ws://localhost:99999', '--url: Port'),
+    ],
+)
+def test_wrong_address_is_explained(monkeypatch, capsys, url, reason):
+    monkeypatch.setenv('ROBOT_KEY', 'key')
+    monkeypatch.setattr(sys, 'argv', ['pretend_robot.py', '--url', url])
+    with pytest.raises(SystemExit) as stopped:
+        pretend_robot.main()
+    assert reason in str(stopped.value) + capsys.readouterr().err
+
+
+def test_server_is_started_with_its_limits(monkeypatch, settings):
+    started = {}
+    changed = settings.model_copy(update={'listen_host': '0.0.0.0', 'port': 1234})
+    monkeypatch.setattr(main, 'Settings', lambda: changed)
+    monkeypatch.setattr(uvicorn, 'run', lambda _, **options: started.update(options))
+    main.main()
+    assert (started['host'], started['port']) == ('0.0.0.0', 1234)
+    # 64 kB per message, and 5 s for connections that do not close
+    assert (started['ws_max_size'], started['timeout_graceful_shutdown']) == (65536, 5)

@@ -173,17 +173,30 @@ def test_slow_connection_is_closed_instead_of_filling_the_memory():
     assert send_late([*messages, {}, {}]) == [(1013, 'Too slow')]
 
 
-# A dashboard that takes nothing must not be kept for ever
-def test_message_that_cannot_be_sent_ends_the_connection(monkeypatch):
-    class StalledSocket:
-        async def send_json(self, _):
-            await asyncio.Event().wait()
+class StalledSocket:
+    async def send_json(self, _):
+        await asyncio.Event().wait()
 
+
+def run_connection(listen):
     async def run():
         connection = Connection(StalledSocket())
         connection.send({})
-        await connection.write()
+        await sockets._run_until_closed(connection, listen)
 
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+# Or else it would be kept for ever
+def test_connection_that_takes_no_messages_is_ended(monkeypatch):
     monkeypatch.setattr(hub_module, 'SEND_TIMEOUT_S', 0.05)
-    with pytest.raises(TimeoutError):
-        asyncio.run(run())
+    run_connection(asyncio.sleep(60))
+
+
+# The database driver raises it too, which must reach the log
+def test_timeout_while_listening_is_not_hidden():
+    async def listen():
+        raise TimeoutError('database')
+
+    with pytest.raises(TimeoutError, match='database'):
+        run_connection(listen())

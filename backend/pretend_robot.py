@@ -14,6 +14,7 @@ import json
 import math
 import os
 import random
+import urllib.parse
 import uuid
 from typing import Any
 
@@ -254,6 +255,11 @@ def main() -> None:
     args = parser.parse_args()
     if args.speed_up <= 0:
         parser.error('--speed-up must be more than 0')
+    try:
+        # Reading the port checks it
+        _ = urllib.parse.urlsplit(args.url).port
+    except ValueError as e:
+        parser.error(f'--url: {e}')
     key = os.environ.get('ROBOT_KEY')
     if not key:
         raise SystemExit('Set ROBOT_KEY to the key of the robot')

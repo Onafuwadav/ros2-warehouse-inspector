@@ -1,12 +1,13 @@
 # What the robot reports: stored once, summed up, and refused if it does not fit
 
+import asyncio
 import uuid
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-from app import telemetry
-from app.hub import QUEUE_SIZE
+from app import sockets, telemetry
+from app.hub import QUEUE_SIZE, RobotConnection
 
 STAMP = '2026-12-23T10:00:00Z'
 RUN = str(uuid.UUID(int=1))
@@ -229,13 +230,33 @@ def test_answer_to_a_message_does_not_repeat_all_of_it(connect_robot):
         assert (answer['type'], len(answer['detail'])) == ('error', 1000)
 
 
+# Messages that are all here at once, then the other side leaves
+class EagerSocket:
+    def __init__(self, count):
+        self.left = count
+        self.sent = []
+
+    async def receive(self):
+        if self.left:
+            self.left -= 1
+            return {'type': 'websocket.receive', 'text': '{}'}
+        await asyncio.sleep(0.05)
+        return {'type': 'websocket.disconnect', 'code': 1000}
+
+    async def send_json(self, message):
+        self.sent.append(message['type'])
+
+
 # The answers must not pile up until the connection counts as too slow
-def test_many_refused_messages_are_all_answered(connect_robot):
-    count = 2 * QUEUE_SIZE
-    with connect_robot() as robot:
-        for seq in range(count):
-            robot.socket.send_json({'type': 'dance', 'seq': seq})
-        assert [robot.socket.receive_json()['seq'] for _ in range(count)] == list(range(count))
+def test_many_refused_messages_are_all_answered():
+    async def run():
+        socket = EagerSocket(2 * QUEUE_SIZE)
+        connection = RobotConnection(socket)
+        listen = sockets._listen_to_robot(socket, 1, connection)
+        await sockets._run_until_closed(connection, listen)
+        return socket.sent
+
+    assert asyncio.run(run()) == ['error'] * 2 * QUEUE_SIZE
 
 
 def test_runs_that_never_ended_are_given_up(client, connect_robot):

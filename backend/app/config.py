@@ -17,8 +17,9 @@ class Settings(BaseSettings):
     database_url: SecretStr
     # Whoever knows it can log in as anyone, so there is no default
     jwt_secret: Annotated[SecretStr, Field(min_length=32)]
-    # Address the backend listens on, 0.0.0.0 makes it reachable from other computers
-    host: str = '127.0.0.1'
+    # 0.0.0.0 makes the backend reachable from other computers
+    # Not called host, since some shells set HOST to the name of the computer
+    listen_host: str = '127.0.0.1'
     port: int = 8000
     token_minutes: Annotated[int, Field(gt=0)] = 60
     # Web pages that may use the API, as a JSON list

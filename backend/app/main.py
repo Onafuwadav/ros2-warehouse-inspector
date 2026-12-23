@@ -79,7 +79,7 @@ def main() -> None:
     settings = Settings()
     uvicorn.run(
         create_app(settings),
-        host=settings.host,
+        host=settings.listen_host,
         port=settings.port,
         # Largest WebSocket message (bytes), and how long a connection may hold up the end (s)
         ws_max_size=2**16,

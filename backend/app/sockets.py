@@ -175,7 +175,8 @@ async def _receive_text(socket: WebSocket) -> str:
 
 # Listens and sends until either ends, which is when the connection is closed
 async def _run_until_closed(connection: Connection, listen: Coroutine) -> None:
-    both = [asyncio.create_task(listen), asyncio.create_task(connection.write())]
+    write = asyncio.create_task(connection.write())
+    both = [asyncio.create_task(listen), write]
     try:
         await asyncio.wait(both, return_when=asyncio.FIRST_COMPLETED)
     finally:
@@ -184,6 +185,7 @@ async def _run_until_closed(connection: Connection, listen: Coroutine) -> None:
         await asyncio.wait(both)
     for task in both:
         error = None if task.cancelled() else task.exception()
-        # The other side has gone, or has stopped to listen
-        if error is not None and not isinstance(error, WebSocketDisconnect | TimeoutError):
+        # The other side has gone, or takes no more messages
+        ignored = WebSocketDisconnect | TimeoutError if task is write else WebSocketDisconnect
+        if error is not None and not isinstance(error, ignored):
             raise error

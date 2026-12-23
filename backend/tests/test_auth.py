@@ -62,6 +62,15 @@ def test_only_two_passwords_are_checked_at_the_same_time(client, monkeypatch):
     assert max(most) == 2
 
 
+# Or else a few slow logins would keep every other route waiting
+def test_no_database_connection_is_held_while_a_password_is_checked(client, monkeypatch):
+    pool = client.app.state.sessions.kw['bind'].pool
+    held = []
+    monkeypatch.setattr(auth, 'check_password', lambda *_: held.append(pool.checkedout()))
+    log_in(client)
+    assert held == [0]
+
+
 def make_token(settings, secret=None, **claims):
     claims = {'sub': '1', 'exp': dt.datetime.now(dt.UTC) + dt.timedelta(minutes=5)} | claims
     claims = {name: value for name, value in claims.items() if value is not None}

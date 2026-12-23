@@ -9,7 +9,7 @@
 
 # Only after "ready" the backend sends work:
 #   {"type": "task", "task": {TaskOut}}
-#   {"type": "cancel_task", "task_id": 3}
+#   {"type": "cancel_task", "task_id": 3}          may come twice for the same task
 
 import uuid
 from typing import Annotated, Literal
