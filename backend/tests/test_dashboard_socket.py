@@ -8,9 +8,9 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 from test_robot_socket import EVENT, POSE, RUN, start_run
 
+from app import hub as hub_module
 from app import sockets
-from app.config import Settings
-from app.hub import QUEUE_SIZE, Connection
+from app.hub import QUEUE_SIZE, Connection, Hub
 from app.security import make_token
 
 
@@ -22,7 +22,19 @@ def receive_until_closed(socket):
     return messages, closed.value.reason
 
 
-@pytest.mark.parametrize('text', ['', 'hello', '[]', '{}', '{"token": 1}', '{"token": "a.b.c"}'])
+@pytest.mark.parametrize(
+    'text',
+    [
+        '',
+        'hello',
+        '[]',
+        '{}',
+        '{"token": 1}',
+        '{"token": "a.b.c"}',
+        '{"token": "\\ud800"}',
+        '[' * 10**5,
+    ],
+)
 def test_dashboard_has_to_log_in(client, connect_robot, text):
     with connect_robot(), client.websocket_connect('/ws/dashboard') as socket:
         socket.send_text(text)
@@ -39,6 +51,11 @@ def test_dashboard_that_never_logs_in_is_closed(client, monkeypatch):
     monkeypatch.setattr(sockets, 'LOGIN_TIMEOUT_S', 0.05)
     with client.websocket_connect('/ws/dashboard') as socket:
         assert receive_until_closed(socket) == ([], 'Not logged in')
+
+
+def test_dashboard_may_leave_before_it_logs_in(client):
+    with client.websocket_connect('/ws/dashboard'):
+        pass
 
 
 def test_connection_ends_when_the_login_expires(client, settings, connect_dashboard, monkeypatch):
@@ -89,6 +106,42 @@ def test_new_dashboard_is_told_where_the_robots_are(connect_robot, connect_dashb
             ]
 
 
+def test_position_of_a_robot_that_left_is_forgotten(connect_robot, connect_dashboard):
+    with connect_robot() as robot:
+        robot.send('pose', run_id=None, data=POSE)
+    with connect_robot() as robot, connect_dashboard() as socket:
+        assert socket.receive_json() == {'type': 'robot', 'robot_id': 1, 'online': True}
+        robot.send('pose', run_id=None, data=POSE | {'x': 3.0})
+        assert socket.receive_json()['data']['x'] == 3.0
+
+
+def test_dashboards_hear_of_lost_runs(connect_robot, connect_dashboard):
+    with connect_robot() as robot:
+        start_run(robot)
+        with connect_dashboard() as socket:
+            robot.send('ready', run_id=None, task_id=None)
+            assert socket.receive_json()['type'] == 'robot'
+            assert socket.receive_json()['run']['status'] == 'lost'
+
+
+def test_nothing_is_sent_to_a_dashboard_that_left():
+    async def run():
+        hub, socket = Hub(), RecordingSocket()
+        connection = Connection(socket)
+        hub.add_dashboard(connection)
+        hub.broadcast({'number': 1})
+        hub.remove_dashboard(connection)
+        hub.broadcast({'number': 2})
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(connection.write(), 0.1)
+        connection.close(1000, 'Done')
+        connection.send({'number': 3})
+        await connection.write()
+        return socket.sent
+
+    assert asyncio.run(run()) == [{'type': 'logged_in'}, {'number': 1}, (1000, 'Done')]
+
+
 class RecordingSocket:
     def __init__(self):
         self.sent = []
@@ -120,6 +173,17 @@ def test_slow_connection_is_closed_instead_of_filling_the_memory():
     assert send_late([*messages, {}, {}]) == [(1013, 'Too slow')]
 
 
-def test_short_token_secret_is_refused(monkeypatch):
-    with pytest.raises(ValueError, match='jwt_secret'):
-        Settings(_env_file=None, database_url='postgresql+asyncpg://localhost', jwt_secret='short')
+# A dashboard that takes nothing must not be kept for ever
+def test_message_that_cannot_be_sent_ends_the_connection(monkeypatch):
+    class StalledSocket:
+        async def send_json(self, _):
+            await asyncio.Event().wait()
+
+    async def run():
+        connection = Connection(StalledSocket())
+        connection.send({})
+        await connection.write()
+
+    monkeypatch.setattr(hub_module, 'SEND_TIMEOUT_S', 0.05)
+    with pytest.raises(TimeoutError):
+        asyncio.run(run())

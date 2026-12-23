@@ -1,8 +1,10 @@
 # WebSockets: /ws/robot for the robot, and /ws/dashboard for live data in the browser
 
-# The robot's messages are described in app/messages.py. The dashboard logs in with its first
-# message, {"type": "login", "token": "..."}, so that the token is in no address or log
-# Then it only listens, and gets {"type": "logged_in"} and everything that happens:
+# The robot's messages are described in app/messages.py
+
+# The dashboard sends {"type": "login", "token": "..."} first, so the token is in no address or log
+
+# It is answered with {"type": "logged_in"} and then hears everything that happens:
 #   {"type": "robot", "robot_id": 1, "online": true}
 #   {"type": "task", "task": {TaskOut}} and {"type": "run", "run": {RunOut}}
 #   {"type": "pose", "robot_id": 1, "run_id": "...", "data": {PoseData}}, the same way for
@@ -21,7 +23,7 @@ from sqlalchemy import func, select, update
 from app import tasks, telemetry
 from app.hub import Connection, RobotConnection
 from app.messages import FromRobot, Ready, RunEnd, RunStart, TaskReport
-from app.models import Robot, User
+from app.models import TEXT_LENGTH, Robot, User
 from app.security import Token, hash_robot_key, read_token
 
 LOGIN_TIMEOUT_S = 10
@@ -69,9 +71,12 @@ async def _listen_to_robot(socket: WebSocket, robot_id: int, connection: RobotCo
             await _handle(socket.app.state, robot_id, connection, message)
         except ValueError as e:
             detail = _describe(e) if isinstance(e, ValidationError) else str(e)
-            connection.send({'type': 'error', 'seq': _find_seq(text), 'detail': detail})
+            error = {'type': 'error', 'seq': _find_seq(text), 'detail': detail[:TEXT_LENGTH]}
+            connection.send(error)
         else:
             connection.send({'type': 'ack', 'seq': message.seq})
+        # Lets the answer out before the next message, which may already be here
+        await asyncio.sleep(0)
 
 
 # message of the robot -> stored and passed on
@@ -104,17 +109,21 @@ def _describe(error: ValidationError) -> str:
 def _find_seq(text: str) -> int | None:
     try:
         message = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     seq = message.get('seq') if isinstance(message, dict) else None
-    return seq if isinstance(seq, int) else None
+    # True and False are also of class int
+    return seq if type(seq) is int else None
 
 
 @router.websocket('/ws/dashboard')
 async def dashboard_socket(socket: WebSocket) -> None:
     state = socket.app.state
     await socket.accept()
-    token = await _log_in(socket)
+    try:
+        token = await _log_in(socket)
+    except WebSocketDisconnect:
+        return
     if token is None:
         await socket.close(status.WS_1008_POLICY_VIOLATION, 'Not logged in')
         return
@@ -127,11 +136,12 @@ async def dashboard_socket(socket: WebSocket) -> None:
 
 
 # first message of a dashboard -> its token, None if it is not valid or did not come in time
+# Raises WebSocketDisconnect if the dashboard goes away first
 async def _log_in(socket: WebSocket) -> Token | None:
     try:
         async with asyncio.timeout(LOGIN_TIMEOUT_S):
             message = json.loads(await _receive_text(socket))
-    except (TimeoutError, ValueError):
+    except (TimeoutError, ValueError, RecursionError):
         return None
     if not isinstance(message, dict) or not isinstance(message.get('token'), str):
         return None
@@ -171,7 +181,9 @@ async def _run_until_closed(connection: Connection, listen: Coroutine) -> None:
     finally:
         for task in both:
             task.cancel()
-        results = await asyncio.gather(*both, return_exceptions=True)
-    for result in results:
-        if isinstance(result, Exception) and not isinstance(result, WebSocketDisconnect):
-            raise result
+        await asyncio.wait(both)
+    for task in both:
+        error = None if task.cancelled() else task.exception()
+        # The other side has gone, or has stopped to listen
+        if error is not None and not isinstance(error, WebSocketDisconnect | TimeoutError):
+            raise error

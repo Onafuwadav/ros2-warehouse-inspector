@@ -20,7 +20,7 @@ from sqlalchemy import select
 import manage
 import pretend_robot
 from alembic import command
-from app.config import BACKEND_DIR
+from app.config import BACKEND_DIR, Settings
 from app.main import create_app
 from app.models import DeliveryOutcome, EventLevel, InspectionStatus, Robot, User
 from app.security import check_password, hash_robot_key
@@ -52,6 +52,12 @@ def test_names_are_those_of_the_ros_interfaces(path, enum, first):
     assert [name.lower() for name, _ in names] == list(enum)
 
 
+def test_wrong_settings_are_refused_without_showing_them():
+    with pytest.raises(ValueError, match='jwt_secret') as refused:
+        Settings(_env_file=None, database_url='postgresql+asyncpg://localhost', jwt_secret='short')
+    assert 'short' not in str(refused.value).replace('too_short', '')
+
+
 def run_manage(monkeypatch, settings, *args, passwords=()):
     answers = iter(passwords)
     monkeypatch.setattr(getpass, 'getpass', lambda _: next(answers))
@@ -76,25 +82,43 @@ def test_users_and_robots_can_be_added(client, settings, monkeypatch, capsys):
     ]
 
 
+def test_password_and_key_can_be_replaced(client, settings, monkeypatch, capsys):
+    run_manage(
+        monkeypatch, settings, 'new-password', 'Me@example.com', passwords=['new password'] * 2
+    )
+    login = {'email': 'me@example.com', 'password': 'new password'}
+    assert client.post('/auth/login', json=login).status_code == 200
+    run_manage(monkeypatch, settings, 'new-key', 'robot_1')
+    key = capsys.readouterr().out.split()[-1]
+    hashes = run_sql(settings, select(Robot.key_hash).order_by(Robot.id))
+    assert hashes == [(hash_robot_key(key),), (hash_robot_key(ROBOT_KEYS[2]),)]
+
+
 @pytest.mark.parametrize(
     'args, passwords, reason',
     [
         (['add-user', 'you'], [], 'not an email address'),
-        (['add-user', 'you@example.com'], ['short'], 'at least 12'),
+        (['add-user', '@' * 321], [], 'not an email address'),
+        (['add-user', 'you@example.com'], ['short'], '12 to 200 characters'),
+        (['add-user', 'you@example.com'], ['a' * 201], '12 to 200 characters'),
         (['add-user', 'you@example.com'], ['long password', 'long passwort'], 'not the same'),
-        (['add-user', 'ME@example.com'], ['long password'] * 2, 'exists already'),
+        (['add-user', 'ME@example.com'], ['long password'] * 2, "'me@example.com' exists already"),
+        (['new-password', 'you@example.com'], ['long password'] * 2, "no 'you@example.com'"),
         (['add-robot', 'robot_1'], [], 'exists already'),
         (['add-robot', ''], [], '1 to 64'),
         (['add-robot', 'a' * 65], [], '1 to 64'),
+        (['new-key', 'robot_3'], [], "no 'robot_3'"),
     ],
 )
 def test_wrong_users_and_robots_are_refused(
-    client, settings, monkeypatch, args, passwords, reason
+    client, settings, monkeypatch, capsys, args, passwords, reason
 ):
-    with pytest.raises(SystemExit, match=reason):
+    tables = select(User.email, User.password_hash), select(Robot.name, Robot.key_hash)
+    before = [run_sql(settings, table) for table in tables]
+    with pytest.raises(SystemExit) as stopped:
         run_manage(monkeypatch, settings, *args, passwords=passwords)
-    assert len(run_sql(settings, select(User.id))) == 1
-    assert len(run_sql(settings, select(Robot.id))) == 2
+    assert reason in str(stopped.value) + capsys.readouterr().err
+    assert [run_sql(settings, table) for table in tables] == before
 
 
 def test_health(client, settings):

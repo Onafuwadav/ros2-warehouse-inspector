@@ -18,7 +18,7 @@ import uuid
 from typing import Any
 
 from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import ConnectionClosed, InvalidHandshake
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidURI
 
 from app.config import BACKEND_DIR
 from app.warehouse import Warehouse, load_warehouse
@@ -147,6 +147,9 @@ class PretendRobot:
         try:
             await work
         except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                # This program is ending, and not only the task
+                raise
             status = 'cancelled'
         except ValueError as e:
             status, detail = 'failed', str(e)
@@ -238,7 +241,7 @@ async def connect_and_run(url: str, key: str, speed_up: float) -> None:
         async with connect(url, additional_headers={'X-Robot-Key': key}) as socket:
             print('Connected, waiting for tasks')
             await PretendRobot(socket, warehouse, speed_up).run()
-    except* (OSError, InvalidHandshake) as e:
+    except* (OSError, InvalidHandshake, InvalidURI) as e:
         raise SystemExit(f'Cannot connect to {url}: {e.exceptions[0]}') from e
     except* ConnectionClosed as e:
         raise SystemExit('The backend closed the connection') from e

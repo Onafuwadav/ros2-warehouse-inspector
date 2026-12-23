@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import func, select, update
+from sqlalchemy import Float, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -100,17 +100,15 @@ async def store(session: AsyncSession, hub: Hub, robot_id: int, report: Report) 
 
 # run and how many markers a patrol looks at -> the run with its distance and results
 async def summarise(session: AsyncSession, run: Run, markers_total: int) -> RunSummary:
-    in_order = {'partition_by': Pose.run_id, 'order_by': Pose.seq}
-    steps = (
-        select(
-            (Pose.x - func.lag(Pose.x).over(**in_order)).label('x'),
-            (Pose.y - func.lag(Pose.y).over(**in_order)).label('y'),
-        )
-        .where(Pose.run_id == run.id)
-        .subquery()
+    here = func.point(Pose.x, Pose.y)
+    before = func.point(
+        func.lag(Pose.x).over(order_by=Pose.seq), func.lag(Pose.y).over(order_by=Pose.seq)
     )
-    length = func.sqrt(steps.c.x * steps.c.x + steps.c.y * steps.c.y)
-    distance = await session.scalar(select(func.coalesce(func.sum(length), 0.0)))
+    # Distance between two points in Postgres, which cannot underflow like squares can
+    steps = select(here.op('<->', return_type=Float)(before).label('m')).where(
+        Pose.run_id == run.id
+    )
+    distance = await session.scalar(select(func.coalesce(func.sum(steps.subquery().c.m), 0.0)))
     counts = await session.execute(
         select(Inspection.status, func.count())
         .where(Inspection.run_id == run.id)

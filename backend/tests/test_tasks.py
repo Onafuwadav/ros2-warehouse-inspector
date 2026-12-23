@@ -1,10 +1,18 @@
 # Tasks: what is refused, and the queue that gives a robot one at a time
 
-import threading
+import asyncio
 
 import pytest
 
+from app import tasks
+from app.database import make_engine, make_sessions
+from app.hub import Hub, RobotConnection
+from app.messages import Ready, TaskReport
+from app.schemas import DriveIn
+
 DRIVE = {'kind': 'drive', 'x': 2.4, 'y': 0.1, 'yaw': 1.0}
+REPORT = TaskReport(type='task_status', seq=1, task_id=1, status='running')
+READY = Ready(type='ready', seq=1, run_id=None, task_id=None)
 
 
 def add_task(client, robot_id=1, **task):
@@ -93,10 +101,14 @@ def test_impossible_task_is_refused(client, task, reason):
     assert client.get('/robots/1/tasks').json() == []
 
 
-def test_not_a_number_is_refused(client):
-    body = '{"kind": "drive", "x": NaN, "y": 0}'
-    answer = client.post('/robots/1/tasks', content=body)
+# The answer must not repeat them, since JSON cannot hold them
+@pytest.mark.parametrize('number', ['NaN', '1e999'])
+def test_not_a_number_is_refused(client, number):
+    body = f'{{"kind": "drive", "x": {number}, "y": 0}}'
+    headers = {'Content-Type': 'application/json'}
+    answer = client.post('/robots/1/tasks', content=body, headers=headers)
     assert answer.status_code == 422
+    assert 'finite number' in answer.text
 
 
 def test_unknown_robot_or_task_is_not_found(client):
@@ -134,14 +146,54 @@ def test_robot_gets_nothing_before_it_is_ready(client, connect_robot):
         assert robot.receive()['task']['id'] == 1
 
 
-def test_tasks_added_at_the_same_time_are_sent_one_by_one(client, connect_robot):
+# Or else two changes at the same time could both find the robot free
+@pytest.mark.parametrize(
+    'change',
+    [
+        lambda session, user: tasks.send_next(session, Hub(), 1),
+        lambda session, user: tasks.cancel_task(session, Hub(), 1),
+        lambda session, user: tasks.add_task(session, Hub(), 1, user, DriveIn(**DRIVE)),
+        lambda session, user: tasks.store_status(session, Hub(), 1, REPORT),
+        lambda session, user: tasks.resume(session, Hub(), 1, RobotConnection(None), READY),
+    ],
+)
+def test_changes_to_the_tasks_of_a_robot_wait_for_each_other(
+    client, connect_robot, settings, change
+):
     with connect_robot():
-        threads = [threading.Thread(target=add_task, args=(client,)) for _ in range(8)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        assert sorted(list_statuses(client)) == ['pending'] * 7 + ['sent']
+        assert add_task(client)['status'] == 'sent'
+
+    async def run():
+        engine = make_engine(settings)
+        async with make_sessions(engine)() as first, make_sessions(engine)() as second:
+            await tasks.lock_robot(first, 1)
+            waiting = asyncio.create_task(change(second, 1))
+            done, _ = await asyncio.wait([waiting], timeout=0.2)
+            assert not done
+            await first.commit()
+            await waiting
+        await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_dashboards_hear_of_every_change_to_a_task(client, connect_robot, connect_dashboard):
+    def hear():
+        while (message := dashboard.receive_json())['type'] != 'task':
+            pass
+        return message['task']['id'], message['task']['status']
+
+    with connect_dashboard() as dashboard:
+        add_task(client)
+        assert hear() == (1, 'pending')
+        with connect_robot() as robot:
+            assert hear() == (1, 'sent')
+            robot.send('task_status', task_id=1, status='running')
+            assert hear() == (1, 'running')
+            client.post('/tasks/1/cancel')
+            assert hear() == (1, 'cancelling')
+        with connect_robot():
+            assert hear() == (1, 'cancelled')
 
 
 def test_waiting_task_is_cancelled_at_once(client):
@@ -159,6 +211,7 @@ def test_running_task_is_cancelled_by_the_robot(client, connect_robot):
         assert robot.receive() == {'type': 'cancel_task', 'task_id': 1}
         # The robot had started the task before it heard of this
         robot.send('task_status', task_id=1, status='running')
+        assert robot.receive() == {'type': 'cancel_task', 'task_id': 1}
         assert list_statuses(client) == ['cancelling', 'pending']
         robot.send('task_status', task_id=1, status='cancelled')
         assert list_statuses(client) == ['cancelled', 'sent']
@@ -190,13 +243,18 @@ def test_tasks_go_on_after_a_lost_connection(
         robot.send('ready', run_id=None, task_id=1 if still_on_it else None)
         assert [waiting['type'] for waiting in robot.waiting] == ([message] if message else [])
         assert list_statuses(client) == [status]
+        detail = client.get('/robots/1/tasks').json()[0]['detail']
+        assert detail == (
+            'The robot restarted before the task ended' if status == 'failed' else ''
+        )
 
 
 def test_task_reports_that_do_not_fit_are_refused(client, connect_robot):
     add_task(client)
     add_task(client, robot_id=2)
-    with connect_robot(ready=False) as robot:
-        # Not sent yet, another robot's, and unknown
+    with connect_robot(2) as other, connect_robot(ready=False) as robot:
+        assert other.receive()['task']['id'] == 2
+        # Not sent yet, sent to another robot, and unknown
         for task_id in (1, 2, 3):
             answer = robot.send('task_status', task_id=task_id, status='running')
             assert answer['detail'] == f'Task {task_id} was not sent to this robot'

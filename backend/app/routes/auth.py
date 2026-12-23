@@ -1,7 +1,7 @@
 # Login, there is no sign-up because users are added with backend/manage.py
 
-from fastapi import APIRouter, HTTPException, status
-from fastapi.concurrency import run_in_threadpool
+import anyio
+from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy import select
 
 from app.dependencies import SessionDep, SettingsDep, UserDep
@@ -13,11 +13,17 @@ router = APIRouter(prefix='/auth', tags=['auth'])
 
 
 @router.post('/login')
-async def log_in(data: LoginIn, session: SessionDep, settings: SettingsDep) -> TokenOut:
+async def log_in(
+    request: Request, data: LoginIn, session: SessionDep, settings: SettingsDep
+) -> TokenOut:
     user = await session.scalar(select(User).where(User.email == data.email.lower()))
-    # The check takes long on purpose, so it must not hold up everything else
-    correct = await run_in_threadpool(
-        check_password, data.password, user.password_hash if user else None
+    # The check is slow on purpose, so it must not hold a database connection or anything else up
+    await session.commit()
+    correct = await anyio.to_thread.run_sync(
+        check_password,
+        data.password,
+        user.password_hash if user else None,
+        limiter=request.app.state.password_checks,
     )
     if not correct:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, 'Wrong email or password')

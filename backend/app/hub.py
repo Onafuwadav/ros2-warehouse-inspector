@@ -7,8 +7,9 @@ from typing import Any
 
 from fastapi import WebSocket, status
 
-# Messages that may wait for a slow connection before it is closed
+# Messages that may wait for a slow connection, and how long one may take to send (s)
 QUEUE_SIZE = 500
+SEND_TIMEOUT_S = 20
 
 
 class Connection:
@@ -35,9 +36,11 @@ class Connection:
         self._queue.put_nowait((code, reason))
 
     # Sends what is queued until close() is called
+    # Raises TimeoutError if the other side does not take a message
     async def write(self) -> None:
         while isinstance(message := await self._queue.get(), dict):
-            await self._socket.send_json(message)
+            async with asyncio.timeout(SEND_TIMEOUT_S):
+                await self._socket.send_json(message)
         await self._socket.close(*message)
 
 

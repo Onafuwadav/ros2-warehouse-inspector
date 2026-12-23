@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat
 
 from app.models import (
+    EMAIL_LENGTH,
     NAME_LENGTH,
     TEXT_LENGTH,
     DeliveryOutcome,
@@ -16,6 +17,9 @@ from app.models import (
     RunStatus,
     TaskStatus,
 )
+
+# Hashing takes longer for longer passwords
+LONGEST_PASSWORD = 200
 
 
 def without_nul(text: str) -> str:
@@ -30,6 +34,8 @@ Text = Annotated[str, Field(max_length=TEXT_LENGTH), AfterValidator(without_nul)
 # Largest numbers that fit the integer and bigint columns
 Int = Annotated[int, Field(ge=0, lt=2**31)]
 BigInt = Annotated[int, Field(ge=0, lt=2**63)]
+# Position in the map frame (m), far more than any building needs
+Coordinate = Annotated[FiniteFloat, Field(ge=-1e6, le=1e6)]
 # Real time, a stamp from the simulation's clock would be in 1970
 Stamp = Annotated[
     AwareDatetime,
@@ -48,9 +54,8 @@ class Output(BaseModel):
 
 
 class LoginIn(Input):
-    email: Annotated[str, Field(max_length=320), AfterValidator(without_nul)]
-    # Bounded, because hashing takes longer for longer passwords
-    password: Annotated[str, Field(max_length=200)]
+    email: Annotated[str, Field(max_length=EMAIL_LENGTH), AfterValidator(without_nul)]
+    password: Annotated[str, Field(max_length=LONGEST_PASSWORD)]
 
 
 class TokenOut(BaseModel):
@@ -99,8 +104,8 @@ class WarehouseOut(BaseModel):
 # Drive to a position in the map frame (m, rad)
 class DriveIn(Input):
     kind: Literal[Kind.DRIVE]
-    x: FiniteFloat
-    y: FiniteFloat
+    x: Coordinate
+    y: Coordinate
     yaw: FiniteFloat = 0.0
 
 
@@ -162,8 +167,8 @@ class ReportData(BaseModel):
 
 
 class PoseData(ReportData):
-    x: FiniteFloat
-    y: FiniteFloat
+    x: Coordinate
+    y: Coordinate
     yaw: FiniteFloat
     linear: FiniteFloat
     angular: FiniteFloat

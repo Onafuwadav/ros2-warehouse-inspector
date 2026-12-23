@@ -1,13 +1,17 @@
 # Web app of the backend
 
 # Usage from backend/, the API is then described at http://localhost:8000/docs:
-#   uvicorn --factory app.main:create_app
+#   python -m app.main
 
 import contextlib
 from collections.abc import AsyncIterator
 
-from fastapi import FastAPI, HTTPException, status
+import anyio
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -36,6 +40,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.sessions = make_sessions(engine)
     app.state.hub = Hub()
     app.state.warehouse = load_warehouse(settings.bringup_dir)
+    # Each check takes 64 MB, so only a few may run at the same time
+    app.state.password_checks = anyio.CapacityLimiter(2)
+    app.add_exception_handler(RequestValidationError, describe_errors)
     # The login is a header and not a cookie, so other sites cannot use it
     app.add_middleware(
         CORSMiddleware,
@@ -50,6 +57,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
+# Leaves out the wrong input, which JSON cannot hold if it is not a number or not valid text
+async def describe_errors(_: Request, error: RequestValidationError) -> JSONResponse:
+    detail = [{key: e[key] for key in ('type', 'loc', 'msg')} for e in error.errors()]
+    return JSONResponse({'detail': detail}, status.HTTP_422_UNPROCESSABLE_CONTENT)
+
+
 async def check_health() -> dict[str, str]:
     return {'status': 'ok'}
 
@@ -60,3 +73,19 @@ async def check_database(session: SessionDep) -> dict[str, str]:
     except (SQLAlchemyError, OSError) as e:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, 'No database') from e
     return {'status': 'ok'}
+
+
+def main() -> None:
+    settings = Settings()
+    uvicorn.run(
+        create_app(settings),
+        host=settings.host,
+        port=settings.port,
+        # Largest WebSocket message (bytes), and how long a connection may hold up the end (s)
+        ws_max_size=2**16,
+        timeout_graceful_shutdown=5,
+    )
+
+
+if __name__ == '__main__':
+    main()

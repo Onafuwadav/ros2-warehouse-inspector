@@ -76,6 +76,18 @@ def test_other_images_are_refused(tmp_path: pathlib.Path, content):
         read_pgm(tmp_path / 'map.pgm')
 
 
+@pytest.mark.parametrize(
+    'old, new', [('trinary', 'scale'), ('negate: 0', 'negate: 1'), ('-4.586, 0]', '-4.586, 1]')]
+)
+def test_other_kinds_of_map_are_refused(tmp_path: pathlib.Path, old, new):
+    about = (BRINGUP / 'maps' / 'warehouse.yaml').read_text()
+    assert old in about
+    (tmp_path / 'maps').mkdir()
+    (tmp_path / 'maps' / 'warehouse.yaml').write_text(about.replace(old, new))
+    with pytest.raises(ValueError, match='trinary'):
+        load_warehouse(tmp_path)
+
+
 # Pixels may hold the byte that also ends a line
 def test_pixels_that_look_like_line_ends_are_kept(tmp_path: pathlib.Path):
     (tmp_path / 'map.pgm').write_bytes(b'P5\n3 1\n255\n\n\xfe\n')

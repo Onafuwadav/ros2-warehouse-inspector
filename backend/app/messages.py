@@ -5,6 +5,8 @@
 #   {"type": "error", "seq": 7, "detail": "..."}   will never be accepted, so drop it
 # After a lost connection it sends what is unanswered again in the same order, then "ready"
 
+# seq must not start again during a run, or new reports would look like ones sent twice
+
 # Only after "ready" the backend sends work:
 #   {"type": "task", "task": {TaskOut}}
 #   {"type": "cancel_task", "task_id": 3}

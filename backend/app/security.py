@@ -50,7 +50,7 @@ def read_token(token: str, settings: Settings) -> Token | None:
             algorithms=[ALGORITHM],
             options={'require': ['sub', 'exp']},
         )
-    except jwt.InvalidTokenError:
+    except (jwt.InvalidTokenError, UnicodeError):
         return None
     return Token(int(claims['sub']), dt.datetime.fromtimestamp(claims['exp'], dt.UTC))
 

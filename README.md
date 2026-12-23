@@ -127,7 +127,7 @@ flowchart LR
     ros-jazzy-robot-localization
   ```
   
-- For the backend: Python 3.12, and Docker Engine with the Compose plugin for its database
+- For the backend: Python 3.12 with `sudo apt install python3-venv`, and Docker Engine with the Compose plugin for its database
 
 <!-- M7:
 - Node.js 20+ to run the dashboard outside of Docker
@@ -211,15 +211,15 @@ python manage.py add-robot waffle_1
 ```
 Then start it:
 ```bash
-uvicorn --factory app.main:create_app
+python -m app.main
 ```
-Every route is described and can be tried at <http://localhost:8000/docs>. Until the robot is connected to it, a pretend robot drives along the saved map and does the tasks it gets. What it finds is made up. In a second terminal, with the key that `add-robot` printed:
+Every route is described and can be tried at <http://localhost:8000/docs>. First send your email and password to `/auth/login` there, and paste the `access_token` from the answer under "Authorize". Until the robot is connected to it, a pretend robot drives along the saved map and does the tasks it gets. What it finds is made up. In a second terminal, with the key that `add-robot` printed:
 ```bash
 cd backend
 source .venv/bin/activate
 ROBOT_KEY=... python pretend_robot.py --speed-up 5
 ```
-A task drives to a place on the map, inspects shelves or moves a box:
+Tasks are sent to `/robots/{robot_id}/tasks`, where the first robot has id 1. They drive to a place on the map, inspect shelves or move a box:
 ```json
 {"kind": "drive", "x": 4.8, "y": 0.0, "yaw": 0.0}
 {"kind": "inspect", "shelves": ["shelf_B1", "shelf_A1"], "laps": 1}

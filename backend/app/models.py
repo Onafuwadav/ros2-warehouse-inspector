@@ -15,6 +15,7 @@ from sqlalchemy.orm import Mapped, declared_attr, mapped_column
 from app.database import Base
 
 # Longest texts that are stored, in characters
+EMAIL_LENGTH = 320
 NAME_LENGTH = 64
 TEXT_LENGTH = 1000
 
@@ -87,7 +88,7 @@ class User(Base):
     __tablename__ = 'users'
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    email: Mapped[str] = mapped_column(String(320), unique=True)
+    email: Mapped[str] = mapped_column(String(EMAIL_LENGTH), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[dt.datetime] = time_column(server_default=func.now())
 
@@ -137,8 +138,8 @@ class Run(Base):
 
 # Columns of everything the robot reports during a run
 # seq counts the robot's messages, so one that is sent twice is stored once
-# The run comes first in the primary key, so that all reports of a run are found fast
 class Report:
+    # First in the primary key, so that all reports of a run are found fast
     @declared_attr
     def run_id(cls) -> Mapped[uuid.UUID]:
         return mapped_column(

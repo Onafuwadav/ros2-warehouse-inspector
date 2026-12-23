@@ -103,12 +103,17 @@ async def cancel_task(session: AsyncSession, hub: Hub, task_id: int) -> Task:
     else:
         raise HTTPException(status.HTTP_409_CONFLICT, f'The task has already {task.status}')
     await session.commit()
-    robot = hub.robot(robot_id)
-    # A robot that is not ready is told when it is
-    if task.status == TaskStatus.CANCELLING and robot is not None and robot.ready:
-        robot.send({'type': 'cancel_task', 'task_id': task.id})
+    if task.status == TaskStatus.CANCELLING:
+        _send_cancel(hub, task)
     _tell_dashboards(hub, task)
     return task
+
+
+# Tells the robot to stop, or leaves it to resume() if the robot is not ready
+def _send_cancel(hub: Hub, task: Task) -> None:
+    robot = hub.robot(task.robot_id)
+    if robot is not None and robot.ready:
+        robot.send({'type': 'cancel_task', 'task_id': task.id})
 
 
 # Stores how a task goes, and sends the next one once it has ended
@@ -125,8 +130,10 @@ async def store_status(session: AsyncSession, hub: Hub, robot_id: int, report: T
         if report.status == TaskStatus.RUNNING:
             return
         raise ValueError(f'Task {task.id} has already {task.status}')
-    # A robot that starts a task just as it is cancelled is still told to stop
     if report.status == TaskStatus.RUNNING and task.status == TaskStatus.CANCELLING:
+        # The robot may have heard of the cancel before it had the task
+        await session.commit()
+        _send_cancel(hub, task)
         return
     task.status = report.status
     task.detail = report.detail

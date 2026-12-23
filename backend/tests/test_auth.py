@@ -1,6 +1,9 @@
 # Login, and that nothing works without it
 
 import datetime as dt
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import jwt
 import pytest
@@ -8,6 +11,7 @@ from conftest import PASSWORD, run_sql
 from sqlalchemy import delete
 
 from app.models import User
+from app.routes import auth
 
 OPEN_PATHS = {'/auth/login', '/health', '/ready'}
 
@@ -30,6 +34,32 @@ def test_wrong_password_and_unknown_user_look_the_same(client):
     answers = [log_in(client, password='wrong'), log_in(client, email='you@example.com')]
     assert [answer.status_code for answer in answers] == [401, 401]
     assert answers[0].json() == answers[1].json()
+
+
+# Text that cannot be encoded, and a password that takes long to hash
+@pytest.mark.parametrize('login', [{'email': '\ud800'}, {'password': 'a' * 201}, {'email': None}])
+def test_impossible_login_is_refused(client, login):
+    body = json.dumps({'email': 'me@example.com', 'password': PASSWORD} | login)
+    headers = {'Content-Type': 'application/json'}
+    assert client.post('/auth/login', content=body, headers=headers).status_code == 422
+
+
+# Each of them takes 64 MB
+def test_only_two_passwords_are_checked_at_the_same_time(client, monkeypatch):
+    running, most = [], []
+
+    def check_slowly(*_):
+        running.append(1)
+        most.append(len(running))
+        time.sleep(0.05)
+        running.pop()
+        return False
+
+    monkeypatch.setattr(auth, 'check_password', check_slowly)
+    with ThreadPoolExecutor(8) as pool:
+        answers = list(pool.map(lambda _: log_in(client).status_code, range(8)))
+    assert answers == [401] * 8
+    assert max(most) == 2
 
 
 def make_token(settings, secret=None, **claims):
@@ -65,6 +95,12 @@ def test_token_of_a_deleted_user_is_refused(client, settings):
     assert client.get('/auth/me').status_code == 200
     run_sql(settings, delete(User))
     assert client.get('/auth/me').status_code == 401
+
+
+def test_only_the_allowed_web_pages_may_use_the_api(client):
+    for origin, allowed in (('http://localhost:5173', True), ('http://example.com', False)):
+        answer = client.get('/auth/me', headers={'Origin': origin})
+        assert (answer.headers.get('access-control-allow-origin') == origin) is allowed
 
 
 def test_every_other_route_needs_a_login(client):

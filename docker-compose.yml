@@ -13,7 +13,7 @@ services:
     ports: ["127.0.0.1:5432:5432"]
     volumes: ["db-data:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD", "pg_isready", "--username", "inspector"]
+      test: ["CMD", "pg_isready", "--host", "localhost", "--username", "inspector"]
       interval: 2s
       retries: 15
 

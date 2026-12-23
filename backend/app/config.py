@@ -10,12 +10,16 @@ BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=BACKEND_DIR / '.env')
+    # Errors must not show the values, since some of them are secret
+    model_config = SettingsConfigDict(env_file=BACKEND_DIR / '.env', hide_input_in_errors=True)
 
     # For example postgresql+asyncpg://user:password@host:5432/name
     database_url: SecretStr
     # Whoever knows it can log in as anyone, so there is no default
     jwt_secret: Annotated[SecretStr, Field(min_length=32)]
+    # Address the backend listens on, 0.0.0.0 makes it reachable from other computers
+    host: str = '127.0.0.1'
+    port: int = 8000
     token_minutes: Annotated[int, Field(gt=0)] = 60
     # Web pages that may use the API, as a JSON list
     cors_origins: list[str] = ['http://localhost:5173']

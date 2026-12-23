@@ -6,6 +6,7 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 
 from app import telemetry
+from app.hub import QUEUE_SIZE
 
 STAMP = '2026-12-23T10:00:00Z'
 RUN = str(uuid.UUID(int=1))
@@ -86,6 +87,16 @@ def test_run_is_stored_and_summed_up(client, connect_robot):
         'markers_read': 2,
         'markers_total': 16,
     }
+
+
+# Their squares are too large or too small for the database
+def test_distance_between_far_and_close_positions(client, connect_robot):
+    with connect_robot() as robot:
+        start_run(robot)
+        for x in (1e-170, 0.0, -1e6, 1e6):
+            assert robot.send('pose', run_id=RUN, data=POSE | {'x': x})['type'] == 'ack'
+        assert robot.send('pose', run_id=RUN, data=POSE | {'x': 1e200})['type'] == 'error'
+    assert get_run(client)['distance_m'] == pytest.approx(3e6)
 
 
 def test_run_without_reports_has_a_summary(client, connect_robot):
@@ -198,7 +209,10 @@ def test_message_that_does_not_fit_is_refused(client, connect_robot, message, de
     assert len(client.get('/runs').json()) == 2
 
 
-@pytest.mark.parametrize('text', ['', 'hello', '[]', '7', '{"type": "pose"}', '{"seq": "a"}'])
+@pytest.mark.parametrize(
+    'text',
+    ['', 'hello', '[]', '7', '{"type": "pose"}', '{"seq": "a"}', '{"seq": true}', '[' * 10**5],
+)
 def test_text_that_is_no_message_is_refused(connect_robot, text):
     with connect_robot() as robot:
         robot.socket.send_text(text)
@@ -207,6 +221,21 @@ def test_text_that_is_no_message_is_refused(connect_robot, text):
         robot.socket.send_bytes(b'\xff')
         assert robot.socket.receive_json()['type'] == 'error'
         assert robot.send('pose', run_id=None, data=POSE)['type'] == 'ack'
+
+
+def test_answer_to_a_message_does_not_repeat_all_of_it(connect_robot):
+    with connect_robot() as robot:
+        answer = robot.send('pose', run_id=None, data=POSE, **{'a' * 5000: 1})
+        assert (answer['type'], len(answer['detail'])) == ('error', 1000)
+
+
+# The answers must not pile up until the connection counts as too slow
+def test_many_refused_messages_are_all_answered(connect_robot):
+    count = 2 * QUEUE_SIZE
+    with connect_robot() as robot:
+        for seq in range(count):
+            robot.socket.send_json({'type': 'dance', 'seq': seq})
+        assert [robot.socket.receive_json()['seq'] for _ in range(count)] == list(range(count))
 
 
 def test_runs_that_never_ended_are_given_up(client, connect_robot):
