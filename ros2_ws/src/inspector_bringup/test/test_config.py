@@ -6,12 +6,14 @@ import pathlib
 import subprocess
 import xml.etree.ElementTree as ElementTree
 
+from ament_index_python.packages import get_package_share_directory
 from inspector_learning.observation import MAX_SPEED
 from launch import LaunchContext
 from launch.actions import IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.utilities import perform_substitutions
+from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
 from launch_ros.actions import Node
+from launch_ros.utilities import evaluate_parameters
 import pytest
 import yaml
 
@@ -113,15 +115,21 @@ def test_boxes_start_in_different_slots_and_known_colours():
     assert {box['colour'] for box in stock['boxes']} <= set(stock['colours'])
 
 
-# launch arguments -> Nav2's parameters from navigation.launch.py, and if policy_node starts
-def navigation(**arguments) -> tuple:
-    source = PythonLaunchDescriptionSource(str(PKG / 'launch' / 'navigation.launch.py'))
+# launch file and arguments -> what it starts, and the context with its arguments set
+def open_launch_file(name: str, arguments: dict) -> tuple:
+    source = PythonLaunchDescriptionSource(str(PKG / 'launch' / name))
     context = LaunchContext()
     entities = source.get_launch_description(context).entities
     for entity in entities:
         if hasattr(entity, 'default_value'):
             context.launch_configurations[entity.name] = arguments.get(
                 entity.name, perform_substitutions(context, entity.default_value))
+    return entities, context
+
+
+# launch arguments -> Nav2's parameters from navigation.launch.py, and if policy_node starts
+def navigation(**arguments) -> tuple:
+    entities, context = open_launch_file('navigation.launch.py', arguments)
     # The simulation is wrapped in a group, so Nav2 is the only launch file at the top
     nav2, = (e for e in entities if isinstance(e, IncludeLaunchDescription))
     params_file = perform_substitutions(
@@ -152,3 +160,61 @@ def test_policy_drives_within_nav2s_limits():
     assert list(MAX_SPEED) == [smoother['max_velocity'][0], smoother['max_velocity'][2]]
     assert policy['policy_node']['ros__parameters']['max_accel'] == [
         smoother['max_accel'][0], smoother['max_accel'][2]]
+
+
+# launch arguments -> robot model from warehouse.launch.py, and the parameters of its ekf_node
+def simulation(**arguments) -> tuple:
+    entities, context = open_launch_file('warehouse.launch.py', arguments)
+    models = [dict(e.launch_arguments).get('robot_sdf') for e in entities
+              if isinstance(e, IncludeLaunchDescription)]
+    model, = filter(None, models)
+    command = ['xacro', *perform_substitutions(
+        context, normalize_to_list_of_substitutions(model)).split()]
+    robot = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    ekf, = (e for e in entities if isinstance(e, Node) and e.node_executable == 'ekf_node')
+    params = {}
+    for source in evaluate_parameters(context, ekf._Node__parameters):
+        if isinstance(source, pathlib.Path):
+            source = yaml.safe_load(source.read_text())['ekf_filter_node']['ros__parameters']
+        params |= source
+    return ElementTree.fromstring(robot), params
+
+
+# Two nodes that both say where the robot is in odom would make it jump between the two
+@pytest.mark.parametrize('arguments, filter_places_robot', [
+    ({}, True), ({'ekf': 'false'}, False), ({'arm': 'true'}, True)])
+def test_one_node_places_the_robot_in_odom(arguments, filter_places_robot):
+    robot, ekf = simulation(**arguments)
+    wheels, = (p for p in robot.iter('plugin') if p.get('name') == 'gz::sim::systems::DiffDrive')
+    sim_config = pathlib.Path(get_package_share_directory('nav2_minimal_tb3_sim')) / 'configs'
+    bridged = {topic.get('topic_name') for topic in yaml.safe_load(
+        (sim_config / 'turtlebot3_waffle_bridge.yaml').read_text())}
+    assert 'tf' in bridged
+    assert ekf['publish_tf'] is filter_places_robot
+    assert (wheels.findtext('tf_topic').strip('/') in bridged) is not filter_places_robot
+    # Both fill the same place in the chain from the map to the robot
+    amcl = load('nav2_params.yaml')['amcl']['ros__parameters']
+    assert (wheels.findtext('frame_id'), wheels.findtext('child_frame_id')) == (
+        ekf['odom_frame'], ekf['base_link_frame']) == (
+        amcl['odom_frame_id'], amcl['base_frame_id'])
+    assert ekf['world_frame'] == ekf['odom_frame']
+    assert ekf['use_sim_time'] is True
+
+
+def test_true_pose_leaves_gazebo_under_the_bridged_name():
+    robot, _ = simulation()
+    truth, = (p for p in robot.iter('plugin')
+              if p.get('name') == 'gz::sim::systems::OdometryPublisher')
+    bridge, = load('ground_truth_bridge.yaml')
+    assert truth.findtext('odom_topic').strip('/') == bridge['gz_topic_name'].strip('/')
+    assert truth.findtext('robot_base_frame') == 'base_footprint'
+
+
+# Turning counted from both would let the slipping wheels pull the gyro off
+def test_filter_takes_speed_from_the_wheels_and_turning_from_the_gyro():
+    ekf = load('ekf.yaml')['ekf_filter_node']['ros__parameters']
+    names = ('x', 'y', 'z', 'roll', 'pitch', 'yaw', 'vx', 'vy', 'vz', 'vroll', 'vpitch', 'vyaw',
+             'ax', 'ay', 'az')
+    used = {source: [name for name, use in zip(names, ekf[f'{source}_config'], strict=True) if use]
+            for source in ('odom0', 'imu0')}
+    assert used == {'odom0': ['vx', 'vy'], 'imu0': ['vyaw']}
