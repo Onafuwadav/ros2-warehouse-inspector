@@ -2,7 +2,7 @@
 
 import { type FormEvent, useState } from 'react'
 import { logIn } from '../backend'
-import { Problem } from '../parts'
+import { Problem, SlowStart } from '../parts'
 
 interface Props {
   backendUrl: string
@@ -40,6 +40,7 @@ export function LoginPage({ backendUrl, hasExpired, onToken }: Props) {
         <input name="password" type="password" autoComplete="current-password" required />
       </label>
       <Problem>{error}</Problem>
+      {isBusy && <SlowStart />}
       <button type="submit" className="primary" disabled={isBusy}>
         Log in
       </button>

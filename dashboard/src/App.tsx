@@ -7,7 +7,7 @@ import { LivePage } from './pages/LivePage'
 import { LoginPage } from './pages/LoginPage'
 import { RunPage } from './pages/RunPage'
 import { RunsPage } from './pages/RunsPage'
-import { Problem, useLoaded } from './parts'
+import { Problem, SlowStart, useLoaded } from './parts'
 import type { Source } from './types'
 
 // Gone when the browser tab is closed
@@ -95,7 +95,12 @@ function Pages({ source, onLogOut }: { source: Source; onLogOut?: () => void }) 
           </p>
         )}
         <Problem onRetry={retry}>{error}</Problem>
-        {!value && !error && <p className="quiet">Loading the warehouse</p>}
+        {!value && !error && (
+          <>
+            <p className="quiet">Loading the warehouse</p>
+            <SlowStart />
+          </>
+        )}
         {value && robot === undefined && (
           <p className="quiet">There is no robot yet. Add one with backend/manage.py.</p>
         )}

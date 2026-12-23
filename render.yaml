@@ -1,0 +1,31 @@
+# Hosts the backend on Render for free, with its database somewhere else
+
+# Usage: open https://render.com/deploy?repo= followed by the address of this repo,
+# then paste the address of the database
+
+services:
+  - type: web
+    name: warehouse-inspector
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: backend/Dockerfile
+    dockerContext: .
+    # A push to main goes online by itself, but only once every workflow that ran for it has passed
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - backend/**
+        - ros2_ws/src/inspector_bringup/config/**
+        - ros2_ws/src/inspector_bringup/maps/**
+        - .dockerignore
+    # Not /ready, which would keep the database awake and use up its free hours
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      # The dashboard on GitHub Pages, without its folder
+      - key: CORS_ORIGINS
+        value: '["https://onafuwadav.github.io"]'

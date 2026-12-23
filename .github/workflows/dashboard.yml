@@ -1,4 +1,4 @@
-# Dashboard CI lints, tests and builds the web page
+# Dashboard CI lints, tests and builds the web page, and puts it on GitHub Pages from main
 
 name: Dashboard
 
@@ -12,9 +12,13 @@ on:
     paths: *paths
   workflow_dispatch: {}
 
+# Only a pull request cancels its older run, since Render waits for every run on main
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
@@ -36,5 +40,48 @@ jobs:
         run: npm run lint
       - name: Test
         run: npm test
+      # The demo is the main page. With the variable BACKEND_URL set in the settings of the repo,
+      # the dashboard of that backend is built too, into the folder live
       - name: Build
-        run: npm run build
+        env:
+          BASE_PATH: /${{ github.event.repository.name }}
+          VITE_BACKEND_URL: ${{ vars.BACKEND_URL }}
+        run: |
+          VITE_DEMO=true npm run build
+          if [ -n "$VITE_BACKEND_URL" ]; then
+            BASE_PATH="$BASE_PATH/live" npm run build -- --outDir dist/live
+          fi
+      - name: Keep the page for deploy
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dashboard/dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build-and-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    # One after the other, without leaving any out
+    concurrency:
+      group: pages
+      queue: max
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # A slow or repeated run of an older commit must not replace a newer page
+      - id: newer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" \
+            --jq '[.files[].filename | select(startswith("dashboard/"))] | length')
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+      - id: deploy
+        if: steps.newer.outputs.count == '0'
+        uses: actions/deploy-pages@v5
