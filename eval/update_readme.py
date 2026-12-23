@@ -76,12 +76,13 @@ LEARNING_COLS = [
     ('least_room_cm', 'Least room around the robot (cm)'),
 ]
 
-# How the README names the controllers of eval/compare_controllers.py
+# How the README names the controllers that eval/record_run.py records
 CONTROLLER_NAMES = {
     'nav2': 'Nav2', 'imitation': 'Imitation', 'reinforcement': 'Reinforcement learning'}
 
 LOCALIZATION_COLS = [
-    ('setup', 'Patrols with'),
+    ('setup', 'Localisation'),
+    ('controller', 'Driven by'),
     ('laps', 'Laps'),
     ('unfinished_laps', 'Unfinished laps'),
     ('wheels', 'Wheels alone, RMS error (cm)'),
@@ -93,10 +94,10 @@ LOCALIZATION_COLS = [
 
 # How the README names the setups of eval/localization_error.py
 SETUP_NAMES = {
-    'untuned': "Nav2 driving, AMCL's old settings, no EKF",
-    'wheels': "Nav2 driving, AMCL's new settings, no EKF",
-    'tuned': "**Nav2 driving, AMCL's new settings and the EKF**",
-    'network': "**Trained network driving, AMCL's new settings and the EKF**",
+    'untuned': "AMCL's old settings, no EKF",
+    'wheels': "AMCL's new settings, no EKF",
+    'tuned': "**AMCL's new settings and the EKF**",
+    'network': "**AMCL's new settings and the EKF**",
 }
 
 # How the README names the scenarios of eval/run_deliveries.py
@@ -155,7 +156,9 @@ def learning_body(metrics: dict) -> str:
 
 def localization_body(metrics: dict) -> str:
     return table([dict(
-        r, setup=SETUP_NAMES.get(r['setup'], r['setup']), wheels=r['wheel_odom']['rms_cm'],
+        r, setup=SETUP_NAMES.get(r['setup'], r['setup']),
+        controller=CONTROLLER_NAMES.get(r['controller'], r['controller']),
+        wheels=r['wheel_odom']['rms_cm'],
         ekf=r['ekf_odom']['rms_cm'], nav2=r['nav2_pose']['rms_cm'],
         nav2_max=r['nav2_pose']['max_cm'], nav2_heading=r['nav2_pose']['rms_heading_deg'])
         for r in metrics['setups']], LOCALIZATION_COLS)

@@ -16,7 +16,7 @@ import numpy as np
 
 ODOMETRY = ('wheel_odom', 'ekf_odom')
 SOURCES = (*ODOMETRY, 'nav2_pose')
-TABLES = (*SOURCES, 'ground_truth')
+POSE_TABLES = (*SOURCES, 'ground_truth')
 
 
 # angles (rad) -> the same angles between -pi and pi
@@ -67,7 +67,7 @@ def errors(estimated: np.ndarray, true: np.ndarray) -> dict:
 # folder of a lap and spawn pose -> errors of each estimate in it
 # Raises SystemExit if a table is empty, or if its poses are from another time than the true ones
 def lap_errors(lap: pathlib.Path, spawn: dict) -> dict:
-    tables = {name: read_csv(lap / f'{name}.csv') for name in TABLES}
+    tables = {name: read_csv(lap / f'{name}.csv') for name in POSE_TABLES}
     for name, rows in tables.items():
         if not rows:
             raise SystemExit(f'{lap.name} has no poses in {name}.csv, so record it again')
@@ -83,6 +83,16 @@ def lap_errors(lap: pathlib.Path, spawn: dict) -> dict:
             in_world = np.stack(map_to_world(*estimated.T, spawn), axis=1)
         lap_result[name] = errors(in_world, true)
     return lap_result
+
+
+# finished laps of one setup -> name of the controller that drove them
+# Raises SystemExit unless one controller drove them all
+def driver(laps: list) -> str:
+    drivers = {row['controller'] for lap in laps for row in read_csv(lap / 'controller.csv')}
+    if len(drivers) != 1:
+        names = ' and '.join(sorted(drivers)) or 'none'
+        raise SystemExit(f'{laps[0].name} to {laps[-1].name} need one driver, not {names}')
+    return drivers.pop()
 
 
 # errors of one pose source in every finished lap -> one summary, all laps count the same
@@ -110,14 +120,15 @@ def main():
     spawn = load_spawn_pose()
     all_runs, summaries, table = [], [], []
     for setup in args.setups:
-        runs = newest_laps(setup, args.runs, TABLES, args.runs_dir)
+        runs = newest_laps(setup, args.runs, (*POSE_TABLES, 'controller'), args.runs_dir)
         finished = [run for run in runs if is_finished(run)]
         if not finished:
             raise SystemExit(f'{setup} did not finish any of its {len(runs)} laps')
         all_runs += runs
         laps = [lap_errors(run, spawn) for run in finished]
         summaries.append({
-            'setup': setup, 'laps': len(laps), 'unfinished_laps': len(runs) - len(laps),
+            'setup': setup, 'controller': driver(finished), 'laps': len(laps),
+            'unfinished_laps': len(runs) - len(laps),
             **{source: summarise([lap[source] for lap in laps]) for source in SOURCES}})
         table += [{'run': run.name, 'source': source, **result}
                   for run, lap in zip(finished, laps) for source, result in lap.items()]

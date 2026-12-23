@@ -549,21 +549,23 @@ def test_pose_errors():
         'rms_heading_deg': pytest.approx(3.371, abs=0.001)}
 
 
-# folder and how far Nav2 thinks it is off to the side (m) -> lap from spawn 2 m ahead
+# folder, how far Nav2 thinks it is off to the side (m) and who drives -> lap 2 m ahead of spawn
 # The wheels say 1.9 m and the filter 2 m
-def write_poses(run, offset):
+def write_poses(run, offset, controller='nav2'):
     fields = ('stamp', 'x', 'y', 'yaw')
     spawn = common.load_spawn_pose()
     for name, x, y, way in (('ground_truth', spawn['x'], spawn['y'], 2), ('ekf_odom', 7, 0, 2),
                             ('wheel_odom', 7, 0, 1.9), ('nav2_pose', 0, offset, 2)):
         write_table(run, name, fields, pose_rows((0, x, y, 0), (10, x + way, y, 0)))
+    rows = [{'stamp': 5, 'controller': controller}]
+    write_table(run, 'controller', ('stamp', 'controller'), rows)
 
 
 def test_localisation_summary(tmp_path, monkeypatch, capsys):
     for order, (name, offset) in enumerate((
             ('new_01', 0.01), ('unfinished_old_01', 0.8), ('old_02', 0.3), ('new_02', 0.07),
             ('unfinished_new_03', 0.8), ('new_slow_01', 0.9))):
-        write_poses(tmp_path / name, offset)
+        write_poses(tmp_path / name, offset, 'imitation' if 'new' in name else 'nav2')
         os.utime(tmp_path / name / 'wheel_odom.csv', (order, order))
     monkeypatch.setattr(common, 'RESULTS_DIR', tmp_path / 'results')
     monkeypatch.setattr(sys, 'argv', [
@@ -573,9 +575,10 @@ def test_localisation_summary(tmp_path, monkeypatch, capsys):
     wheels = {'rms_cm': 7.1, 'max_cm': 10.0, 'mean_end_cm': 10.0, 'rms_heading_deg': 0.0}
     ekf = {'rms_cm': 0.0, 'max_cm': 0.0, 'mean_end_cm': 0.0, 'rms_heading_deg': 0.0}
     assert metrics['setups'] == [
-        {'setup': setup, 'laps': 1, 'unfinished_laps': 1, 'wheel_odom': wheels, 'ekf_odom': ekf,
+        {'setup': setup, 'controller': controller, 'laps': 1, 'unfinished_laps': 1,
+         'wheel_odom': wheels, 'ekf_odom': ekf,
          'nav2_pose': {'rms_cm': off, 'max_cm': off, 'mean_end_cm': off, 'rms_heading_deg': 0.0}}
-        for setup, off in (('old', 30.0), ('new', 7.0))]
+        for setup, controller, off in (('old', 'nav2', 30.0), ('new', 'imitation', 7.0))]
     table = common.read_csv(tmp_path / 'results' / 'localization_error.csv')
     assert [(row['run'], row['source']) for row in table[2:5]] == [
         ('old_02', 'nav2_pose'), ('new_02', 'wheel_odom'), ('new_02', 'ekf_odom')]
@@ -612,6 +615,18 @@ def test_poses_that_cannot_be_compared_are_refused(
     with pytest.raises(SystemExit) as stopped:
         localization_error.main()
     assert reason in str(stopped.value) + capsys.readouterr().err
+
+
+@pytest.mark.parametrize('second, reason', [
+    ('imitation', 'lap_01 to lap_02 need one driver, not imitation and nav2'),
+    (None, 'lap_01 to lap_02 need one driver, not none')])
+def test_laps_of_one_setup_need_one_driver(tmp_path, second, reason):
+    laps = [tmp_path / 'lap_01', tmp_path / 'lap_02']
+    for lap, controller in zip(laps, ('nav2', second)):
+        rows = [{'stamp': 5, 'controller': controller}] if second else []
+        write_table(lap, 'controller', ('stamp', 'controller'), rows)
+    with pytest.raises(SystemExit, match=reason):
+        localization_error.driver(laps)
 
 
 # process id -> True until it has ended, even if nothing has cleared it from the process list yet
@@ -1194,8 +1209,9 @@ def test_every_summary_fits_its_readme_table(tmp_path):
     assert '| **All** | 4 | 50.0 | 33.3 | 100.0 | 1.5 | 2.0 | 1 |' in text
 
     errors = {'rms_cm': 1.9, 'max_cm': 4.9, 'rms_heading_deg': 0.2}
-    setup = {'setup': 'untuned', 'laps': 5, 'unfinished_laps': 1, 'wheel_odom': {'rms_cm': 13.5},
-             'ekf_odom': {'rms_cm': 12.7}, 'nav2_pose': errors}
-    text = update_readme.localization_body({'setups': [setup, dict(setup, setup='other')]})
-    assert 'old settings, no EKF | 5 | 1 | 13.5 | 12.7 | 1.9 | 4.9 | 0.2 |' in text
-    assert '| other | 5 | 1 |' in text
+    setup = {'setup': 'untuned', 'controller': 'nav2', 'laps': 5, 'unfinished_laps': 1,
+             'wheel_odom': {'rms_cm': 13.5}, 'ekf_odom': {'rms_cm': 12.7}, 'nav2_pose': errors}
+    text = update_readme.localization_body({
+        'setups': [setup, dict(setup, setup='other', controller='new')]})
+    assert 'old settings, no EKF | Nav2 | 5 | 1 | 13.5 | 12.7 | 1.9 | 4.9 | 0.2 |' in text
+    assert '| other | new | 5 | 1 |' in text
