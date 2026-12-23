@@ -150,8 +150,7 @@ def test_robot_and_costs_are_those_of_nav2():
     monitor = settings['collision_monitor']['ros__parameters']['FootprintApproach']
     assert monitor['time_before_collision'] == warehouse_sim.MONITOR_AHEAD_S
     assert monitor['simulation_time_step'] == warehouse_sim.MONITOR_STEP_S
-    assert monitor['min_points'] == warehouse_sim.MONITOR_POINTS == keep_clear.POINTS
-    assert keep_clear.CIRCLE_M == warehouse_sim.MONITOR_RADIUS_M
+    assert monitor['min_points'] == warehouse_sim.MONITOR_POINTS
 
 
 ROBOT_FILE = (

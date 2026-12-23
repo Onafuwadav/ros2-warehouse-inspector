@@ -59,11 +59,18 @@ def test_the_same_seed_gives_the_same_drive(env):
 
 def test_drives_differ_and_some_start_in_hard_places(env):
     errors, delays, tight, near = set(), set(), 0, 0
-    rerouted = []
+    drawn, rerouted = [], []
     draw = env._draw_rerouted
-    env._draw_rerouted = lambda: rerouted.append(draw()) or rerouted[-1]
+
+    def record():
+        drawn.append(draw())
+        return drawn[-1]
+    env._draw_rerouted = record
     for seed in range(200):
+        drawn.clear()
         env.reset(seed=seed)
+        if drawn and np.array_equal(drawn[-1], env.drive.start):
+            rerouted.append(env.drive.start)
         at_start, at_goal = env._warehouse.distance_to_boxes([env.drive.start[:2],
                                                               env.drive.goal[:2]])
         assert at_start >= warehouse_env.TIGHT_M[0] and at_goal >= warehouse_env.CLEARANCE_M
@@ -228,11 +235,45 @@ def test_robot_that_stands_still_is_stuck(env, action):
 # Straight at a shelf, whatever the network wants, the collision monitor never gets to block it
 @pytest.mark.parametrize('delay_steps', [0, warehouse_env.MAX_DELAY_STEPS])
 @pytest.mark.parametrize('turning', [0.0, 0.4, -0.4])
-def test_robot_keeps_clear_of_a_shelf(env, delay_steps, turning):
+def test_robot_keeps_clear_of_a_shelf(env, monkeypatch, delay_steps, turning):
+    blocked = []
+
+    def watch(ranges, speed, moved):
+        slowed = warehouse_sim.slow_down(ranges, speed, moved)
+        blocked.append(speed.any() and not slowed.any())
+        return slowed
+    monkeypatch.setattr(warehouse_env, 'slow_down', watch)
     begin(env, (2.4, 0.4, math.pi / 2), (2.4, 2.3, 0.0), delay_steps=delay_steps)
     rows = drive_on(env, (1.0, turning), 300)
-    assert (rows[-1][4]['least_room_m']
-            > warehouse_sim.MONITOR_RADIUS_M - warehouse_env.ROBOT_RADIUS_M)
+    assert len(blocked) == len(rows) and not any(blocked)
+    # It did come near the shelf
+    assert 0.0 < rows[-1][4]['least_room_m'] < 0.15
+
+
+def test_rule_gets_the_points_as_seen_now_and_the_last_command(env, monkeypatch):
+    seen = []
+
+    def record(points, wanted, last, max_accel):
+        seen.append((points, wanted, last, max_accel))
+        return wanted
+    monkeypatch.setattr(warehouse_env, 'keep_clear', record)
+    begin(env, (0.0, 0.0, 2.0), (5.0, 0.0, 0.0))
+    ranges, poses = env._ranges, []
+    for _ in range(2):
+        poses.append(env._pose.copy())
+        env.step(np.array([1.0, 0.5]))
+    # Both steps use the scan from the start, whose points stay where they are in the map
+    angles = 2.0 + warehouse_sim.BEAMS
+    laser = warehouse_sim.LASER_AHEAD_M * np.exp(2.0j)
+    in_map = laser + ranges * np.exp(1j * angles)
+    for (points, wanted, _, max_accel), (x, y, yaw) in zip(seen, poses, strict=True):
+        found = complex(x, y) + (points[:, 0] + 1j * points[:, 1]) * np.exp(1j * yaw)
+        assert np.abs(found - in_map).max() < 1e-9
+        assert wanted == pytest.approx(MAX_SPEED * (1.0, 0.5))
+        assert np.array_equal(max_accel, env._max_accel)
+    assert poses[1][2] > poses[0][2]
+    # 2.5 m/s2 and 3.2 rad/s2 for a tenth of a second
+    assert [list(last) for _, _, last, _ in seen] == [[0.0, 0.0], pytest.approx([0.25, 0.32])]
 
 
 # Steers along a line beside the middle of the gap, as with an error in its own position

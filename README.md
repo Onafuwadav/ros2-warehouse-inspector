@@ -88,7 +88,7 @@ flowchart LR
 - The network sees the laser scan, the next 1.5 m of the path and the goal. It runs in OpenCV, so the robot needs no machine learning library
 - It learned from Nav2's own drives, then from drives where it steered itself while Nav2 showed what it would have done. Two simple rules teach it where Nav2 hesitates: before narrow gaps, and on the last 30 cm to a goal
 - That network then learned on by trial and error (PPO), in a fast flat copy of the warehouse made from the Gazebo world file. It is rewarded for getting closer to its goal, and pays for time and for coming close to things. Its position error and the delay of its commands vary from drive to drive, so that what it learns also works in Gazebo
-- A rule checks every command of the network against the laser scan. If it would take the robot within 4 cm of where Nav2's collision monitor blocks all motion, the nearest command that keeps clear is used instead, or the one that keeps the most room
+- A rule checks every command of the network against the laser scan. If it would leave less than 4 cm of room around the robot's body, or to where Nav2's collision monitor blocks all motion, the nearest command that keeps clear is used instead, or the one that keeps the most room
 </details>
 
 <details>

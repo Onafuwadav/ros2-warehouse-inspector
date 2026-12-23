@@ -7,6 +7,7 @@ import pathlib
 import xml.etree.ElementTree as ElementTree
 
 from demo_files import CONFIG_DIR, REPO_ROOT
+from inspector_learning.keep_clear import MONITOR_POINTS, MONITOR_RADIUS_M
 from inspector_learning.observation import to_robot
 import numpy as np
 from scipy.ndimage import uniform_filter1d
@@ -37,9 +38,7 @@ KEPT_ROUTES = 64
 # Steps to neighbour cells, the knight's moves keep a path from zigzagging
 MOVES = ((0, 1), (1, 0), (1, 1), (1, -1), (1, 2), (2, 1), (1, -2), (2, -1))
 
-# Nav2's collision monitor: radius of the robot (m), points that count, and time ahead (s)
-MONITOR_RADIUS_M = 0.23
-MONITOR_POINTS = 6
+# How far ahead Nav2's collision monitor looks, and in what steps (s)
 MONITOR_AHEAD_S = 1.2
 MONITOR_STEP_S = 0.1
 

@@ -1,7 +1,7 @@
 # Changes a command that would take the robot so close to something that it could get stuck there
 
 # Nav2's collision monitor sees the robot as a circle, and blocks all motion, even backing away,
-# once POINTS points of the laser are inside it. None of Nav2's recoveries gets it out of there
+# once enough points of the laser are inside it. None of Nav2's recoveries gets it out of there
 
 import itertools
 
@@ -9,9 +9,9 @@ from inspector_learning.observation import MAX_SPEED
 from inspector_learning.policy import limit_change
 import numpy as np
 
-POINTS = 6
-# Radius of that circle around base_footprint (m)
-CIRCLE_M = 0.23
+# Number of those points, and radius of that circle around base_footprint (m)
+MONITOR_POINTS = 6
+MONITOR_RADIUS_M = 0.23
 # Middle of the robot's body, whose rear corners stick out of the circle (m)
 BODY_MIDDLE_M = np.array([-0.064, 0.0])
 # Half the length of the body, and half its width with the wheels (m)
@@ -20,7 +20,7 @@ HALF_BODY_M = np.array([0.1325, 0.153])
 KEEP_M = 0.04
 # A command that leaves this much less room than the best one still counts as equally good (m)
 SAME_ROOM_M = 0.005
-# Time until a command reaches the wheels, and for how long its way is followed after that (s)
+# Time until a command reaches the wheels, for how long its way is followed then, and in steps (s)
 DELAY_S = 0.2
 AHEAD_S = 0.8
 STEP_S = 0.1
@@ -49,16 +49,17 @@ def poses_ahead(commands: np.ndarray, last: np.ndarray, max_accel) -> np.ndarray
 
 # points around the robot (k x 2, m) and poses (n x 3; m, rad) -> room around it in each pose (m)
 def room_at(points: np.ndarray, poses: np.ndarray) -> np.ndarray:
-    if len(points) < POINTS:
+    if len(points) < MONITOR_POINTS:
         return np.full(len(poses), np.inf)
     away = points[None] - poses[:, None, :2]
     cos, sin = np.cos(poses[:, 2:]), np.sin(poses[:, 2:])
     seen = np.stack([cos * away[..., 0] + sin * away[..., 1],
                      cos * away[..., 1] - sin * away[..., 0]], axis=2)
     outside = np.maximum(np.abs(seen - BODY_MIDDLE_M) - HALF_BODY_M, 0.0)
-    room = np.minimum(np.linalg.norm(outside, axis=2), np.linalg.norm(seen, axis=2) - CIRCLE_M)
+    room = np.minimum(
+        np.linalg.norm(outside, axis=2), np.linalg.norm(seen, axis=2) - MONITOR_RADIUS_M)
     # Fewer points than that can be noise, and do not block the robot
-    return np.partition(room, POINTS - 1, axis=1)[:, POINTS - 1]
+    return np.partition(room, MONITOR_POINTS - 1, axis=1)[:, MONITOR_POINTS - 1]
 
 
 # points and commands as above -> least room on the way of each command, and room at its end (m)

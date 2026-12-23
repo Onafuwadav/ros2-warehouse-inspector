@@ -152,6 +152,23 @@ def test_network_cannot_drive_the_robot_into_a_wall(node):
     assert node.asked and node.sent[0][0] < 0.0
 
 
+def test_rule_gets_the_last_command_and_the_limits(node, monkeypatch):
+    node._max_accel = np.array([1.0, 1.0])
+    seen = []
+
+    def record(points, wanted, last, max_accel):
+        seen.append((len(points), tuple(wanted), tuple(last), tuple(max_accel)))
+        return wanted
+    monkeypatch.setattr(policy_node, 'keep_clear', record)
+    set_following(node, GoalStatus.STATUS_EXECUTING)
+    feed(node)
+    for _ in range(2):
+        node._drive()
+        node.time_s += 0.02
+    assert node.sent[0][0] == pytest.approx(0.1)
+    assert seen == [(360, (0.13, 0.0), last, (1.0, 1.0)) for last in ((0.0, 0.0), node.sent[0])]
+
+
 @pytest.mark.parametrize('statuses', [(), (GoalStatus.STATUS_ABORTED,)])
 def test_nav2_drives_during_recoveries(node, statuses):
     set_following(node, *statuses)
@@ -176,6 +193,16 @@ def test_old_or_missing_inputs_stop_the_robot(node, change, reason):
         node._inputs._tf.clear()
     change(node)
     assert reason in node._inputs.read()
+    node._drive()
+    assert node.sent == [(0.0, 0.0)]
+    assert node.asked == []
+
+
+def test_unknown_place_of_the_laser_stops_the_robot(node):
+    set_following(node, GoalStatus.STATUS_EXECUTING)
+    feed(node)
+    node._inputs._scan.header.frame_id = 'elsewhere'
+    assert not isinstance(node._inputs.read(), str)
     node._drive()
     assert node.sent == [(0.0, 0.0)]
     assert node.asked == []

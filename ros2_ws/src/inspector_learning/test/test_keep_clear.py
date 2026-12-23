@@ -3,7 +3,7 @@
 import math
 
 from inspector_learning.keep_clear import (
-    AHEAD_S, CHOICES, DELAY_S, KEEP_M, keep_clear, POINTS, poses_ahead, room_at, room_kept)
+    AHEAD_S, CHOICES, DELAY_S, KEEP_M, keep_clear, MONITOR_POINTS, poses_ahead, room_at, room_kept)
 import numpy as np
 import pytest
 
@@ -65,12 +65,12 @@ def test_poses_ahead(command, last):
     # Behind a rear corner, which is outside of the circle, and the same turned to the left
     ((-0.2265, 0.193), (0.0, 0.0, 0.0), 0.05), ((-0.193, -0.2265), (0.0, 0.0, math.pi / 2), 0.05)])
 def test_room_around_the_robot(point, pose, room):
-    points = np.array([point] * POINTS)
+    points = np.array([point] * MONITOR_POINTS)
     assert room_at(points, np.array([pose]))[0] == pytest.approx(room, abs=1e-4)
 
 
 def test_room_counts_from_the_sixth_point():
-    points = np.array([(0.3 + 0.1 * i, 0.0) for i in range(POINTS)])
+    points = np.array([(0.3 + 0.1 * i, 0.0) for i in range(MONITOR_POINTS)])
     assert room_at(points, HERE) == pytest.approx([0.8 - 0.23])
     assert room_at(points[1:], HERE) == np.inf
     assert room_at(np.empty((0, 2)), HERE) == np.inf
@@ -78,7 +78,7 @@ def test_room_counts_from_the_sixth_point():
 
 # Something thin beside the way is passed in between, and must not be missed
 def test_way_there_counts_too():
-    post = np.array([(0.104, 0.28)] * POINTS)
+    post = np.array([(0.104, 0.28)] * MONITOR_POINTS)
     assert room_at(post, np.array([(0.26, 0.0, 0.0)]))[0] > 0.09
     assert room_of(post, AHEAD) == pytest.approx(0.05, abs=1e-3)
 
