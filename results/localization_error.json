@@ -1,8 +1,8 @@
 {
   "meta": {
     "script": "eval/localization_error.py",
-    "git_sha": "cfb93e9",
-    "generated_utc": "2026-12-23T13:04:30+00:00",
+    "git_sha": "b1b83a9",
+    "generated_utc": "2026-12-23T13:07:23+00:00",
     "environment": "simulation",
     "runs": [
       "eval/runs/untuned_01",

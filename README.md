@@ -402,7 +402,7 @@ The EKF matters most when the reinforcement learning network drives, where the w
 | **AMCL's new settings and the EKF** | Nav2 | 5 | 0 | 11.6 | 12.1 | 1.9 | 4.9 | 0.15 |
 | **AMCL's new settings and the EKF** | Reinforcement learning | 5 | 0 | 72.1 | 14.9 | 2.0 | 6.0 | 0.22 |
 
-_From `eval/localization_error.py` at commit `cfb93e9`_
+_From `eval/localization_error.py` at commit `b1b83a9`_
 <!-- results:localization:end -->
 
 </details>
