@@ -36,7 +36,7 @@ def generate_launch_description():
                               description='What follows the path: Nav2 or the trained network'),
         DeclareLaunchArgument(
             'model',
-            default_value=os.path.join(learning_dir, 'models', 'imitation.onnx'),
+            default_value=os.path.join(learning_dir, 'models', 'reinforcement.onnx'),
             description='Network that drives with controller:=policy'),
         DeclareLaunchArgument('slam', default_value='False',
                               description='True = map live with slam_toolbox instead of AMCL'),

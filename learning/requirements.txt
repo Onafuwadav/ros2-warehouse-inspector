@@ -1,10 +1,14 @@
 # For training only, the robot runs the finished model with OpenCV
 # numpy 1 because the robot's version of OpenCV needs it
 numpy<2
+gymnasium<2
 onnx<2
+protobuf
 # The same version as on the robot, so that a model it cannot read fails here
 opencv-python-headless==4.6.0.66
 pytest
 pyyaml
+scipy
+stable-baselines3<3
 # Later versions may drop the exporter whose files the robot's OpenCV can read
 torch<2.16

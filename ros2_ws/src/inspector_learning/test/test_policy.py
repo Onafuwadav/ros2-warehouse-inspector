@@ -9,7 +9,8 @@ from inspector_learning.policy import limit_change, Policy
 import numpy as np
 import pytest
 
-MODEL = pathlib.Path(__file__).resolve().parents[1] / 'models' / 'imitation.onnx'
+MODELS = pathlib.Path(__file__).resolve().parents[1] / 'models'
+MODEL = MODELS / 'reinforcement.onnx'
 
 
 # function: numbers -> policy whose network always answers them
@@ -69,12 +70,13 @@ def test_numbers_that_are_not_finite_are_refused(policy_that_says, bad):
         policy_that_says(0.0, 0.0).act(odd)
 
 
-def test_installed_model_drives_along_a_clear_straight_path():
+@pytest.mark.parametrize('name', ['imitation.onnx', 'reinforcement.onnx'])
+def test_installed_models_drive_along_a_clear_straight_path(name):
     clear = np.zeros(OBSERVATION_SIZE, dtype=np.float32)
     clear[:36] = 0.2 / 3.5
     clear[36:54:2] = np.array([0, 1, 2, 3, 4, 6, 8, 10, 15]) / 15
     clear[54] = 1.0
-    forward, turning = Policy(MODEL).act(clear)
+    forward, turning = Policy(MODELS / name).act(clear)
     assert forward > 0.8 * MAX_SPEED[0]
     assert abs(turning) < 0.1 * MAX_SPEED[1]
 

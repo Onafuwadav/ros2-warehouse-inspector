@@ -8,8 +8,10 @@ import json
 import math
 import os
 import pathlib
+import signal
 import subprocess
 import sys
+import time
 import types
 
 import capture_frames
@@ -28,6 +30,8 @@ import numpy as np
 import perception_latency
 import pytest
 import rclpy
+from rclpy.executors import SingleThreadedExecutor
+from rclpy.parameter import Parameter
 import record_run
 import run_deliveries
 from sensor_msgs.msg import LaserScan
@@ -277,7 +281,7 @@ def test_sha_is_dirty_for_code_but_not_for_results(tmp_path):
 
 # Real messages through the recorder, so a renamed CSV column breaks the scripts that read it
 @pytest.mark.parametrize('listeners, controller', [
-    (['rosbag2'], 'nav2'), (['rosbag2', 'collision_monitor'], 'policy')])
+    (['rosbag2'], 'nav2'), (['rosbag2', 'collision_monitor'], 'imitation')])
 def test_results_scripts_read_what_the_recorder_writes(
         tmp_path, monkeypatch, listeners, controller):
     monkeypatch.setattr(compare_controllers, 'load_waypoints', lambda: [{}])
@@ -286,7 +290,17 @@ def test_results_scripts_read_what_the_recorder_writes(
     # The collision monitor only listens to this topic while a network drives
     recorder.get_subscriptions_info_by_topic = {'/cmd_vel_policy': [
         types.SimpleNamespace(node_name=name) for name in listeners]}.get
+    driver = rclpy.create_node('policy_node', parameter_overrides=[
+        Parameter('model', value='some/folder/imitation.onnx')])
+    driver.declare_parameter('model', '')
+    executor = SingleThreadedExecutor()
+    executor.add_node(recorder)
+    executor.add_node(driver)
     try:
+        deadline = time.monotonic() + 10.0
+        while recorder._network != 'imitation' and time.monotonic() < deadline:
+            recorder._ask_for_network()
+            executor.spin_once(timeout_sec=0.1)
         result = InspectionResult(shelf='shelf_A1', dwell_time_s=0.5, marker_position_error_m=0.03)
         result.header.stamp.sec = 7
         recorder._on_result(result)
@@ -300,6 +314,7 @@ def test_results_scripts_read_what_the_recorder_writes(
     finally:
         recorder.close()
         recorder.destroy_node()
+        driver.destroy_node()
         rclpy.shutdown()
 
     (sigma, runs), = detection_rate.group_runs(tmp_path).items()
@@ -311,6 +326,24 @@ def test_results_scripts_read_what_the_recorder_writes(
     assert lap.odometry[0]['x'] == '1.5'
     stages = perception_latency.compute(runs, 10.0)['stages']
     assert [stage['mean_ms'] for stage in stages] == [5.0, 1.0, 2.0]
+
+
+def test_ctrl_c_lets_the_recorder_finish_a_message(tmp_path, monkeypatch):
+    finished = []
+
+    def message(self, timeout_sec):
+        os.kill(os.getpid(), signal.SIGINT)
+        finished.append(timeout_sec)
+    monkeypatch.setattr(record_run, 'RUNS_DIR', tmp_path)
+    monkeypatch.setattr(record_run.SingleThreadedExecutor, 'spin_once', message)
+    monkeypatch.setattr(sys, 'argv', ['record_run.py', '--run-id', 'lap1'])
+    before = signal.getsignal(signal.SIGINT)
+    try:
+        record_run.main()
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert len(finished) == 1
+    assert (tmp_path / 'lap1' / 'room.csv').read_text().startswith('stamp')
 
 
 # 8 beams 45 degrees apart starting straight ahead, all 3 m long except the given one
@@ -383,7 +416,7 @@ def compare(tmp_path, monkeypatch):
         for order, name in enumerate(names):
             lap = tmp_path / 'runs' / name
             lap.mkdir(parents=True)
-            drives = controller or ('nav2' if 'nav2' in name else 'policy')
+            drives = controller or ('nav2' if 'nav2' in name else 'imitation')
             (lap / 'controller.csv').write_text(f'stamp,controller\n10,{drives}\n')
             (lap / 'inspection_results.csv').write_text(f'stamp,status,dwell_s\n{results}')
             (lap / 'room.csv').write_text(f'stamp,room_m\n{room}')
@@ -416,6 +449,7 @@ def test_unfinished_laps_count_among_the_newest(compare):
     (['nav2_01'], {}, 'imitation has 0 laps, not 1'),
     (['nav2_01', 'unfinished_imitation_01'], {}, 'did not finish any of its 1 laps'),
     (['nav2_01', 'imitation_01'], {'controller': 'nav2'}, 'imitation_01 was driven by nav2'),
+    (['nav2_01', 'imitation_01'], {'controller': 'reinforcement'}, 'nav2_01 was driven by rein'),
     (['nav2_01', 'unfinished_imitation_01'], {'controller': 'nav2'}, 'imitation_01 was driven by'),
     (['nav2_01', 'imitation_01'], {'results': '10,0,1\n'}, 'nav2_01 has 1 of 2 waypoints'),
     (['nav2_01', 'imitation_01'], {'room': ''}, 'nav2_01 has no laser scans'),

@@ -87,6 +87,8 @@ flowchart LR
 - A trained network can take over the steering from Nav2's local controller. Nav2 still plans the path, checks the goal and handles recoveries
 - The network sees the laser scan, the next 1.5 m of the path and the goal. It runs in OpenCV, so the robot needs no machine learning library
 - It learned from Nav2's own drives, then from drives where it steered itself while Nav2 showed what it would have done. Two simple rules teach it where Nav2 hesitates: before narrow gaps, and on the last 30 cm to a goal
+- That network then learned on by trial and error (PPO), in a fast flat copy of the warehouse made from the Gazebo world file. It is rewarded for getting closer to its goal, and pays for time and for coming close to things. Its position error and the delay of its commands vary from drive to drive, so that what it learns also works in Gazebo
+- A rule checks every command of the network against the laser scan. If it would leave less than 4 cm of room around the robot's body, or to where Nav2's collision monitor blocks all motion, the nearest command that keeps clear is used instead, or the one that keeps the most room
 </details>
 
 <details>
@@ -203,9 +205,13 @@ python3 -m venv --system-site-packages .venv
 python3 learning/record_demos.py --run-id demo_01 --drives 30 --seed 1
 .venv/bin/python learning/train_imitation.py demo_01
 ```
-Then stop navigation and start it again with your own network
+`train_rl.py` trains a network further without the simulator running. It takes about an hour on 4 CPU cores, and starts from this repo's `imitation.onnx` unless `--start` names yours
 ```bash
-ros2 launch inspector_bringup navigation.launch.py controller:=policy model:=learning/models/imitation.onnx
+.venv/bin/python learning/train_rl.py --seed 1 --output learning/models/my_network.onnx
+```
+Then stop navigation and start it again with your own network. To compare it with the others, start the names of its laps with its file name, here `my_network_`
+```bash
+ros2 launch inspector_bringup navigation.launch.py controller:=policy model:=learning/models/my_network.onnx
 ```
 With `controller:=policy` running, `record_demos.py` lets the network drive and records what Nav2 would have done. Take a new seed each time, and give `train_imitation.py` all the recordings at once
 
@@ -230,10 +236,11 @@ python3 eval/run_deliveries.py --run-id deliveries_01 --trials 30
 python3 eval/delivery_success.py
 bash eval/run_laps.sh 10 nav2_
 bash eval/run_laps.sh 10 imitation_
-python3 eval/compare_controllers.py nav2 imitation --runs 10
+bash eval/run_laps.sh 10 reinforcement_
+python3 eval/compare_controllers.py nav2 imitation reinforcement --runs 10
 python3 eval/update_readme.py
 ```
-The laps and sweeps need the simulation, Nav2 and the inspection nodes running. Start navigation with `camera:=false` for the `nav2_` laps, then again with `camera:=false controller:=policy` for the `imitation_` laps, both without the arm. `capture_frames.py` moves the robot itself, so stop everything and start only `warehouse.launch.py` for it. The deliveries need the robot started with its arm, as in [Move boxes with the arm](#move-boxes-with-the-arm)
+The laps and sweeps need the simulation, Nav2 and the inspection nodes running. Start navigation with `camera:=false` and without the arm for the last three sets of laps: as it is for `nav2_`, with `controller:=policy model:=ros2_ws/src/inspector_learning/models/imitation.onnx` for `imitation_`, and with `controller:=policy` for `reinforcement_`. `capture_frames.py` moves the robot itself, so stop everything and start only `warehouse.launch.py` for it. The deliveries need the robot started with its arm, as in [Move boxes with the arm](#move-boxes-with-the-arm)
 
 ## Results
 
@@ -350,19 +357,20 @@ _From `eval/delivery_success.py` at commit `ea04951`_
 </details>
 
 <details>
-  <summary>Learned navigation: Nav2 against imitation</summary>
+  <summary>Learned navigation: Nav2 against imitation and reinforcement learning</summary>
 
-This data from `eval/compare_controllers.py` compares Nav2's own controller with a network trained to copy it, over the same patrols in the same simulation, with the camera switched off. Least room is the closest the robot's body came to anything
+This data from `eval/compare_controllers.py` compares Nav2's own controller with a network trained to copy it (imitation), and with that network after it trained on by trial and error (reinforcement learning), over the same patrols in the same simulation, with the camera switched off. Least room is the closest the robot's body came to anything
 
-Both drive the same 33 m per lap at the same speed. The network is faster because it stands or turns on the spot for less than half as long, mostly at the goals, where a simple rule taught it instead of Nav2. It also drives closer to the shelves. Its one missed waypoint was the first goal of the first lap, which Nav2 dropped before the robot had moved. The network was trained in this same warehouse and has not seen another one
+All three drive with the same top speed over the same goals, 33 to 35 m per lap. The networks are faster because they stand or turn on the spot for less time, which reinforcement learning cut from 70 s to 18 s per lap. Its laps are 36% shorter than Nav2's and 18% shorter than those of imitation. The price is less room: it came as close as 6 cm to a shelf, in a narrow gap between two of them. Both networks drive with the rule from the design notes that keeps them clear of things, and Nav2 drives without it. They were trained in this same warehouse and have not seen another one
 
 <!-- results:learning:start -->
 | Controller | Laps | Unfinished laps | Success rate (%) | Mean lap (s) | Mean time to goal (s) | Worst time to goal (s) | Standing or turning per lap (s) | Collisions | Least room around the robot (cm) |
 |---|---|---|---|---|---|---|---|---|---|
 | Nav2 | 10 | 0 | 100.0 | 374.1 | 19.9 | 45.9 | 149.9 | 0 | 10.9 |
-| Imitation | 10 | 0 | 99.4 | 290.8 | 14.3 | 33.8 | 69.5 | 0 | 7.3 |
+| Imitation | 10 | 0 | 100.0 | 290.2 | 14.3 | 34.2 | 70.1 | 0 | 9.3 |
+| Reinforcement learning | 10 | 0 | 100.0 | 237.9 | 10.8 | 27.3 | 17.5 | 0 | 6.3 |
 
-_From `eval/compare_controllers.py` at commit `220b184`_
+_From `eval/compare_controllers.py` at commit `aceaf63`_
 <!-- results:learning:end -->
 
 </details>
@@ -417,7 +425,7 @@ This data is from `eval/assistant_eval.py` and shows that the assistant's answer
 - [x] Shelf perception: camera, ArUco detection and pose, focus check and blur fault injection
 - [x] Robot arm that gets boxes from shelves and stocks them, with depth detection, MoveIt 2 and retries
 - [x] AI policy: Imitation learning benchmarked against Nav2
-- [ ] AI policy: Reinforcement learning benchmarked against Nav2 and imitation
+- [x] AI policy: Reinforcement learning benchmarked against Nav2 and imitation
 - [ ] Inspection reporting: discrepancies published live as the robot patrols
 - [ ] FastAPI/PostgreSQL backend API and live React dashboard
 - [ ] Docker, CI and a public demo link
