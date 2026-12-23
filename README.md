@@ -361,15 +361,16 @@ _From `eval/delivery_success.py` at commit `ea04951`_
 
 This data from `eval/compare_controllers.py` compares Nav2's own controller with a network trained to copy it (imitation), and with that network after it trained on by trial and error (reinforcement learning), over the same patrols in the same simulation, with the camera switched off. Least room is the closest the robot's body came to anything
 
-Both drive the same 33 m per lap at the same speed. The network is faster because it stands or turns on the spot for less than half as long, mostly at the goals, where a simple rule taught it instead of Nav2. It also drives closer to the shelves. Its one missed waypoint was the first goal of the first lap, which Nav2 dropped before the robot had moved. The network was trained in this same warehouse and has not seen another one
+All three drive with the same top speed over the same goals, 33 to 35 m per lap. The networks are faster because they stand or turn on the spot for less time, which reinforcement learning cut from 70 s to 18 s per lap. Its laps are 36% shorter than Nav2's and 18% shorter than those of imitation. The price is less room: it came as close as 6 cm to a shelf, in a narrow gap between two of them. Both networks drive with the rule from the design notes that keeps them clear of things, and Nav2 drives without it. They were trained in this same warehouse and have not seen another one
 
 <!-- results:learning:start -->
 | Controller | Laps | Unfinished laps | Success rate (%) | Mean lap (s) | Mean time to goal (s) | Worst time to goal (s) | Standing or turning per lap (s) | Collisions | Least room around the robot (cm) |
 |---|---|---|---|---|---|---|---|---|---|
 | Nav2 | 10 | 0 | 100.0 | 374.1 | 19.9 | 45.9 | 149.9 | 0 | 10.9 |
-| Imitation | 10 | 0 | 99.4 | 290.8 | 14.3 | 33.8 | 69.5 | 0 | 7.3 |
+| Imitation | 10 | 0 | 100.0 | 290.2 | 14.3 | 34.2 | 70.1 | 0 | 9.3 |
+| Reinforcement learning | 10 | 0 | 100.0 | 237.9 | 10.8 | 27.3 | 17.5 | 0 | 6.3 |
 
-_From `eval/compare_controllers.py` at commit `220b184`_
+_From `eval/compare_controllers.py` at commit `aceaf63`_
 <!-- results:learning:end -->
 
 </details>
