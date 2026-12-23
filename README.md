@@ -246,13 +246,13 @@ bash eval/run_all.sh localisation controllers
 |---|---|
 | `patrols` | 10 patrols with a sharp camera and 2 at each blur strength |
 | `focus` | Camera frames around every inspection pose |
-| `localisation` | 5 patrols each with AMCL's old settings and no EKF, with only the EKF left out, as the robot drives now, and with the trained network |
+| `localisation` | 5 patrols each with AMCL's old settings and no EKF, with only the EKF left out, as the robot drives now, and with the reinforcement learning network |
 | `controllers` | 10 patrols each with Nav2, imitation and reinforcement learning |
 | `deliveries` | 30 box deliveries with the arm |
 
 ## Results
 
-All numbers below come from simulation runs of the scripts in `eval/`, then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from. The patrol, detection, latency and localisation tables were measured without the arm. The box deliveries and the learned navigation were measured before the EKF and AMCL's new settings. Checks since then, 10 deliveries and 5 patrols with the network, were as good and as fast
+All numbers below come from simulation runs of the scripts in `eval/`, then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from. The patrol, detection, latency and localisation tables were measured without the arm. The box deliveries and the learned navigation were measured before the EKF and AMCL's new settings. Checks since then, 10 deliveries and 5 patrols with the reinforcement learning network, were as good and as fast
 
 <details>
   <summary>Navigation over 10 laps</summary>
@@ -308,18 +308,18 @@ This data from `eval/focus_vs_blur.py` is evidence for the chosen focus threshol
 <!-- results:focus:start -->
 | Blur strength (px) | Mean score | Min score | Max score | Markers read (%) | Below threshold (%) |
 |---|---|---|---|---|---|
-| 0.0 | 5517.5 | 3345.5 | 8292.8 | 100.0 | 0.0 |
-| 1.0 | 2882.4 | 1628.0 | 4426.8 | 100.0 | 3.1 |
-| 2.0 | 1578.1 | 880.2 | 2454.9 | 100.0 | 55.2 |
-| 3.0 | 1033.2 | 591.2 | 1609.6 | 100.0 | 100.0 |
-| 4.0 | 743.7 | 443.9 | 1146.5 | 100.0 | 100.0 |
-| 5.0 | 562.0 | 351.2 | 851.7 | 97.9 | 100.0 |
-| 6.0 | 437.2 | 285.0 | 649.0 | 89.6 | 100.0 |
-| 8.0 | 282.8 | 188.2 | 400.6 | 64.6 | 100.0 |
+| 0.0 | 5519.8 | 3365.3 | 8307.4 | 100.0 | 0.0 |
+| 1.0 | 2882.9 | 1634.7 | 4431.3 | 100.0 | 3.1 |
+| 2.0 | 1578.2 | 882.4 | 2455.4 | 100.0 | 55.2 |
+| 3.0 | 1033.2 | 591.5 | 1609.7 | 100.0 | 100.0 |
+| 4.0 | 743.7 | 443.7 | 1146.2 | 100.0 | 100.0 |
+| 5.0 | 562.0 | 351.0 | 851.4 | 94.8 | 100.0 |
+| 6.0 | 437.2 | 284.9 | 648.8 | 89.6 | 100.0 |
+| 8.0 | 282.8 | 188.0 | 400.5 | 55.2 | 100.0 |
 
 Each row uses the same 96 frames. The robot reports BLURRY below a score of 1700
 
-_From `eval/focus_vs_blur.py` at commit `e84fc58`_
+_From `eval/focus_vs_blur.py` at commit `ccbd8e4`_
 <!-- results:focus:end -->
 
 </details>
@@ -392,7 +392,7 @@ This data from `eval/localization_error.py` shows how far the position the robot
 
 AMCL's new settings cut the error of the position Nav2 uses from 7.7 cm to 1.9 cm. They multiply the scores of the laser beams instead of adding them up, so a position that fits the scan a little better counts for much more. They also trust the laser more, and correct the position after every 10 cm instead of 25 cm
 
-The EKF matters most with the trained network, where the wheels alone get much further off, 72 cm against 15 cm with the gyro. While Nav2 drives the two are about level. AMCL makes up for either of them. The gyro's constant error of 0.3 degrees a minute is an assumption, so a real robot can do better or worse
+The EKF matters most when the reinforcement learning network drives, where the wheels alone get much further off, 72 cm against 15 cm with the gyro. While Nav2 drives the two are about level, and AMCL makes up for either of them. The network was not measured without the EKF. The gyro's constant error of 0.3 degrees a minute is an assumption, so a real robot can do better or worse
 
 <!-- results:localization:start -->
 | Patrols with | Laps | Unfinished laps | Wheels alone, RMS error (cm) | Wheels and gyro (EKF), RMS error (cm) | Position Nav2 uses, RMS error (cm) | Position Nav2 uses, worst error (cm) | Heading Nav2 uses, RMS error (degrees) |
