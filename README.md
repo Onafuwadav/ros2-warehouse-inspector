@@ -246,13 +246,13 @@ bash eval/run_all.sh localisation controllers
 |---|---|
 | `patrols` | 10 patrols with a sharp camera and 2 at each blur strength |
 | `focus` | Camera frames around every inspection pose |
-| `localisation` | 5 patrols each with AMCL's old settings and no EKF, with only the EKF left out, and as the robot drives now |
+| `localisation` | 5 patrols each with AMCL's old settings and no EKF, with only the EKF left out, as the robot drives now, and with the trained network |
 | `controllers` | 10 patrols each with Nav2, imitation and reinforcement learning |
 | `deliveries` | 30 box deliveries with the arm |
 
 ## Results
 
-All numbers below come from simulation runs of the scripts in `eval/`, then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from. The patrol, detection, latency and localisation tables were measured without the arm. The box deliveries and the learned navigation were measured before the EKF and AMCL's new settings
+All numbers below come from simulation runs of the scripts in `eval/`, then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from. The patrol, detection, latency and localisation tables were measured without the arm. The box deliveries and the learned navigation were measured before the EKF and AMCL's new settings. Checks since then, 10 deliveries and 5 patrols with the network, were as good and as fast
 
 <details>
   <summary>Navigation over 10 laps</summary>
@@ -388,20 +388,21 @@ _From `eval/compare_controllers.py` at commit `aceaf63`_
 <details>
   <summary>Localisation error against the true position</summary>
 
-This data from `eval/localization_error.py` shows how far the position the robot works out for itself is from its true one in Gazebo. The first two rows start each patrol at the true position and are never corrected: the first counts wheel turns only, the second takes its turning from the gyro. The rest is what Nav2 drives by, which is one of these two with AMCL's corrections from the laser and the map on top
+This data from `eval/localization_error.py` shows how far the position the robot works out for itself is from its true one in Gazebo. Every patrol records three estimates. The wheels alone and the EKF start at the true position and are never corrected. The position Nav2 uses is one of these two, with AMCL's corrections from the laser and the map on top
 
-AMCL's new settings matter most. They multiply the scores of the laser beams instead of adding them up, so a position that fits the scan a little better counts for much more. They also trust the laser more, and correct the position after every 10 cm instead of 25 cm, which cuts the error from 7.7 cm to 1.9 cm. The EKF adds little here: AMCL corrects so often that the odometry in between hardly counts. On its own the EKF never gets as far off as the wheels can, but it is not much better on average. That depends on the gyro, whose constant error of 0.3 degrees a minute is an assumption, so a real robot can do better or worse. Patrols take as long as before
+AMCL's new settings cut the error of the position Nav2 uses from 7.7 cm to 1.9 cm. They multiply the scores of the laser beams instead of adding them up, so a position that fits the scan a little better counts for much more. They also trust the laser more, and correct the position after every 10 cm instead of 25 cm
+
+The EKF matters most with the trained network, where the wheels alone get much further off, 72 cm against 15 cm with the gyro. While Nav2 drives the two are about level. AMCL makes up for either of them. The gyro's constant error of 0.3 degrees a minute is an assumption, so a real robot can do better or worse
 
 <!-- results:localization:start -->
-| Position from | Laps | Unfinished laps | Typical error, RMS (cm) | Worst error (cm) | Error at the end of a lap (cm) | Typical heading error, RMS (degrees) |
-|---|---|---|---|---|---|---|
-| Wheels alone | 15 | 0 | 13.5 | 44.9 | 20.7 | 1.57 |
-| Wheels and gyro (EKF) | 15 | 0 | 12.7 | 28.1 | 22.1 | 1.47 |
-| AMCL with its old settings, on the wheels alone | 5 | 0 | 7.7 | 22.9 | 3.9 | 1.12 |
-| AMCL with its new settings, on the wheels alone | 5 | 0 | 1.9 | 5.4 | 1.6 | 0.16 |
-| **AMCL with its new settings, on the EKF: as the robot drives now** | 5 | 0 | 1.9 | 4.9 | 1.5 | 0.15 |
+| Patrols with | Laps | Unfinished laps | Wheels alone, RMS error (cm) | Wheels and gyro (EKF), RMS error (cm) | Position Nav2 uses, RMS error (cm) | Position Nav2 uses, worst error (cm) | Heading Nav2 uses, RMS error (degrees) |
+|---|---|---|---|---|---|---|---|
+| Nav2 driving, AMCL's old settings, no EKF | 5 | 0 | 16.1 | 13.8 | 7.7 | 22.9 | 1.12 |
+| Nav2 driving, AMCL's new settings, no EKF | 5 | 0 | 12.5 | 12.0 | 1.9 | 5.4 | 0.16 |
+| **Nav2 driving, AMCL's new settings and the EKF** | 5 | 0 | 11.6 | 12.1 | 1.9 | 4.9 | 0.15 |
+| **Trained network driving, AMCL's new settings and the EKF** | 5 | 0 | 72.1 | 14.9 | 2.0 | 6.0 | 0.22 |
 
-_From `eval/localization_error.py` at commit `ddbdfb8`_
+_From `eval/localization_error.py` at commit `8fbc129`_
 <!-- results:localization:end -->
 
 </details>

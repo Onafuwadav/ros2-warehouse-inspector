@@ -1,8 +1,8 @@
 {
   "meta": {
     "script": "eval/localization_error.py",
-    "git_sha": "ddbdfb8",
-    "generated_utc": "2026-12-23T10:01:39+00:00",
+    "git_sha": "8fbc129",
+    "generated_utc": "2026-12-23T12:57:53+00:00",
     "environment": "simulation",
     "runs": [
       "eval/runs/untuned_01",
@@ -19,55 +19,107 @@
       "eval/runs/tuned_02",
       "eval/runs/tuned_03",
       "eval/runs/tuned_04",
-      "eval/runs/tuned_05"
+      "eval/runs/tuned_05",
+      "eval/runs/network_01",
+      "eval/runs/network_02",
+      "eval/runs/network_03",
+      "eval/runs/network_04",
+      "eval/runs/network_05"
     ]
   },
   "metrics": {
-    "sources": [
+    "setups": [
       {
-        "source": "wheel_odom",
-        "laps": 15,
-        "unfinished_laps": 0,
-        "rms_cm": 13.5,
-        "max_cm": 44.9,
-        "mean_end_cm": 20.7,
-        "rms_heading_deg": 1.57
-      },
-      {
-        "source": "ekf_odom",
-        "laps": 15,
-        "unfinished_laps": 0,
-        "rms_cm": 12.7,
-        "max_cm": 28.1,
-        "mean_end_cm": 22.1,
-        "rms_heading_deg": 1.47
-      },
-      {
-        "source": "untuned",
+        "setup": "untuned",
         "laps": 5,
         "unfinished_laps": 0,
-        "rms_cm": 7.7,
-        "max_cm": 22.9,
-        "mean_end_cm": 3.9,
-        "rms_heading_deg": 1.12
+        "wheel_odom": {
+          "rms_cm": 16.1,
+          "max_cm": 44.9,
+          "mean_end_cm": 25.2,
+          "rms_heading_deg": 2.0
+        },
+        "ekf_odom": {
+          "rms_cm": 13.8,
+          "max_cm": 28.1,
+          "mean_end_cm": 24.6,
+          "rms_heading_deg": 1.46
+        },
+        "nav2_pose": {
+          "rms_cm": 7.7,
+          "max_cm": 22.9,
+          "mean_end_cm": 3.9,
+          "rms_heading_deg": 1.12
+        }
       },
       {
-        "source": "wheels",
+        "setup": "wheels",
         "laps": 5,
         "unfinished_laps": 0,
-        "rms_cm": 1.9,
-        "max_cm": 5.4,
-        "mean_end_cm": 1.6,
-        "rms_heading_deg": 0.16
+        "wheel_odom": {
+          "rms_cm": 12.5,
+          "max_cm": 26.6,
+          "mean_end_cm": 17.6,
+          "rms_heading_deg": 1.35
+        },
+        "ekf_odom": {
+          "rms_cm": 12.0,
+          "max_cm": 25.8,
+          "mean_end_cm": 21.5,
+          "rms_heading_deg": 1.45
+        },
+        "nav2_pose": {
+          "rms_cm": 1.9,
+          "max_cm": 5.4,
+          "mean_end_cm": 1.6,
+          "rms_heading_deg": 0.16
+        }
       },
       {
-        "source": "tuned",
+        "setup": "tuned",
         "laps": 5,
         "unfinished_laps": 0,
-        "rms_cm": 1.9,
-        "max_cm": 4.9,
-        "mean_end_cm": 1.5,
-        "rms_heading_deg": 0.15
+        "wheel_odom": {
+          "rms_cm": 11.6,
+          "max_cm": 23.8,
+          "mean_end_cm": 19.2,
+          "rms_heading_deg": 1.26
+        },
+        "ekf_odom": {
+          "rms_cm": 12.1,
+          "max_cm": 24.0,
+          "mean_end_cm": 20.3,
+          "rms_heading_deg": 1.5
+        },
+        "nav2_pose": {
+          "rms_cm": 1.9,
+          "max_cm": 4.9,
+          "mean_end_cm": 1.5,
+          "rms_heading_deg": 0.15
+        }
+      },
+      {
+        "setup": "network",
+        "laps": 5,
+        "unfinished_laps": 0,
+        "wheel_odom": {
+          "rms_cm": 72.1,
+          "max_cm": 162.1,
+          "mean_end_cm": 98.1,
+          "rms_heading_deg": 10.74
+        },
+        "ekf_odom": {
+          "rms_cm": 14.9,
+          "max_cm": 30.8,
+          "mean_end_cm": 27.0,
+          "rms_heading_deg": 0.9
+        },
+        "nav2_pose": {
+          "rms_cm": 2.0,
+          "max_cm": 6.0,
+          "mean_end_cm": 1.8,
+          "rms_heading_deg": 0.22
+        }
       }
     ]
   }
