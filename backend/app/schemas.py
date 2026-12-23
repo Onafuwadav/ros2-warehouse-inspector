@@ -1,0 +1,201 @@
+# JSON that the REST routes take and return, some of it also goes over the WebSockets
+
+import datetime as dt
+import uuid
+from typing import Annotated, Any, Literal
+
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat
+
+from app.models import (
+    EMAIL_LENGTH,
+    NAME_LENGTH,
+    TEXT_LENGTH,
+    DeliveryOutcome,
+    EventLevel,
+    InspectionStatus,
+    Kind,
+    RunStatus,
+    TaskStatus,
+)
+
+# Hashing takes longer for longer passwords
+LONGEST_PASSWORD = 200
+
+
+def without_nul(text: str) -> str:
+    if '\0' in text:
+        raise ValueError('text must not hold a NUL character')
+    return text
+
+
+# Postgres cannot store NUL characters
+Name = Annotated[str, Field(min_length=1, max_length=NAME_LENGTH), AfterValidator(without_nul)]
+Text = Annotated[str, Field(max_length=TEXT_LENGTH), AfterValidator(without_nul)]
+# Largest numbers that fit the integer and bigint columns
+Int = Annotated[int, Field(ge=0, lt=2**31)]
+BigInt = Annotated[int, Field(ge=0, lt=2**63)]
+# Position in the map frame (m), far more than any building needs
+Coordinate = Annotated[FiniteFloat, Field(ge=-1e6, le=1e6)]
+# Real time, a stamp from the simulation's clock would be in 1970
+Stamp = Annotated[
+    AwareDatetime,
+    Field(ge=dt.datetime(2020, 1, 1, tzinfo=dt.UTC), lt=dt.datetime(2100, 1, 1, tzinfo=dt.UTC)),
+]
+
+
+# Input, where a misspelled field is an error instead of being ignored
+class Input(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+# Output, which can be made from a database row
+class Output(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class LoginIn(Input):
+    email: Annotated[str, Field(max_length=EMAIL_LENGTH), AfterValidator(without_nul)]
+    password: Annotated[str, Field(max_length=LONGEST_PASSWORD)]
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: Literal['bearer'] = 'bearer'
+    expires_at: dt.datetime
+
+
+class UserOut(Output):
+    id: int
+    email: str
+
+
+class RobotOut(BaseModel):
+    id: int
+    name: str
+    online: bool
+    last_seen_at: dt.datetime | None
+
+
+# Position in the map frame (m), and heading (rad)
+class PlaceOut(BaseModel):
+    x: float
+    y: float
+    yaw: float
+
+
+class StationOut(PlaceOut):
+    name: str
+
+
+# One side of a shelf that a patrol visits, and where the robot stands to look at it
+class WaypointOut(PlaceOut):
+    shelf: str
+    side: str
+    marker_id: int
+
+
+class WarehouseOut(BaseModel):
+    shelves: list[str]
+    waypoints: list[WaypointOut]
+    stations: list[StationOut]
+    colours: list[str]
+
+
+# Drive to a position in the map frame (m, rad)
+class DriveIn(Input):
+    kind: Literal[Kind.DRIVE]
+    x: Coordinate
+    y: Coordinate
+    yaw: FiniteFloat = 0.0
+
+
+# Inspect shelves in this order, or all of them if the list is empty
+class InspectIn(Input):
+    kind: Literal[Kind.INSPECT]
+    shelves: Annotated[list[Name], Field(max_length=100)] = []
+    laps: Annotated[int, Field(ge=1, le=100)] = 1
+
+
+# Fetch a box from the first source that has one, or search every shelf if there are none
+class MoveBoxIn(Input):
+    kind: Literal[Kind.MOVE_BOX]
+    colour: Name
+    sources: Annotated[list[Name], Field(max_length=100)] = []
+    destination: Name
+
+
+TaskIn = Annotated[DriveIn | InspectIn | MoveBoxIn, Field(discriminator='kind')]
+
+
+class TaskOut(Output):
+    id: int
+    robot_id: int
+    created_by: int | None
+    kind: Kind
+    params: dict[str, Any]
+    status: TaskStatus
+    detail: str
+    created_at: dt.datetime
+    updated_at: dt.datetime
+
+
+class RunOut(Output):
+    id: uuid.UUID
+    robot_id: int
+    task_id: int | None
+    kind: Kind
+    status: RunStatus
+    started_at: dt.datetime
+    ended_at: dt.datetime | None
+
+
+class RunSummary(RunOut):
+    # Length of the path between the stored positions (m)
+    distance_m: float
+    # How many inspections ended with each status, those that never happened are left out
+    inspections: dict[InspectionStatus, int]
+    # Markers that were read at least once, out of all on the patrol route
+    markers_read: int
+    markers_total: int
+
+
+# Fields that the robot reports and the dashboard gets back, one class per table of app/models.py
+class ReportData(BaseModel):
+    model_config = ConfigDict(extra='forbid', from_attributes=True)
+
+    stamp: Stamp
+
+
+class PoseData(ReportData):
+    x: Coordinate
+    y: Coordinate
+    yaw: FiniteFloat
+    linear: FiniteFloat
+    angular: FiniteFloat
+
+
+class InspectionData(ReportData):
+    shelf: Name
+    expected_marker: Int
+    observed_marker: Int | None
+    status: InspectionStatus
+    focus_score: Annotated[FiniteFloat, Field(ge=0)]
+    marker_error_m: Annotated[FiniteFloat, Field(ge=0)] | None
+    dwell_s: Annotated[FiniteFloat, Field(ge=0)]
+
+
+class DeliveryData(ReportData):
+    colour: Name
+    source: Name | None
+    destination: Name
+    outcome: DeliveryOutcome
+    message: Text
+    pick_attempts: Int
+    duration_s: Annotated[FiniteFloat, Field(ge=0)]
+
+
+class EventData(ReportData):
+    level: EventLevel
+    source: Name
+    code: Name
+    message: Text

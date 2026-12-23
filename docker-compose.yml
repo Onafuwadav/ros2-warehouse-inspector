@@ -1,0 +1,21 @@
+# Database of the backend, for running it on this computer
+
+# Usage:
+#   docker compose up -d --wait db
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: inspector
+      POSTGRES_PASSWORD: inspector
+    # Only reachable from this computer, since the password is public
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["db-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host", "localhost", "--username", "inspector"]
+      interval: 2s
+      retries: 15
+
+volumes:
+  db-data:

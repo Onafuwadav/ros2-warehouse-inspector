@@ -1,0 +1,52 @@
+# Dependencies of the backend, and settings of its linter and tests
+
+# Usage from backend/:
+#   pip install -e ".[dev]"
+
+[project]
+name = "inspector-backend"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "alembic~=1.20",
+    "asyncpg~=0.32",
+    "fastapi~=0.168",
+    "pwdlib[argon2]~=0.4",
+    "pydantic-settings~=2.16",
+    "pyjwt~=2.15",
+    "pyyaml~=6.0",
+    "sqlalchemy[asyncio]~=2.1",
+    "uvicorn[standard]~=0.58",
+    "websockets~=17.4",
+]
+
+[project.optional-dependencies]
+dev = ["httpx2~=2.18", "pytest~=9.2", "pytest-timeout~=2.4", "ruff~=0.17"]
+
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.ruff]
+line-length = 99
+target-version = "py312"
+
+[tool.ruff.lint]
+# Style, unused code, import order, likely bugs, old syntax, blocking calls in async code
+select = ["E", "W", "F", "I", "B", "UP", "ASYNC"]
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.pytest.ini_options]
+# In a terminal with ROS sourced pytest would load these too, but they need packages from outside
+addopts = "-p no:launch_testing -p no:launch_ros"
+testpaths = ["tests"]
+pythonpath = ["."]
+# Seconds, a WebSocket test that waits for a message that never comes would hang
+timeout = 60
+# Or else a failed check in a thread would only be a warning
+filterwarnings = ["error::pytest.PytestUnhandledThreadExceptionWarning"]
