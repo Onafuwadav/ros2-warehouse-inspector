@@ -94,7 +94,20 @@ class WaypointOut(PlaceOut):
     marker_id: int
 
 
+# The robot's saved map, drawn from its lower left corner at x and y in the map frame (m)
+class MapOut(BaseModel):
+    width: int
+    height: int
+    # Size of a pixel (m)
+    resolution: float
+    x: float
+    y: float
+    # Brightness of each pixel, row by row from the top, in base64
+    pixels: str
+
+
 class WarehouseOut(BaseModel):
+    map: MapOut
     shelves: list[str]
     waypoints: list[WaypointOut]
     stations: list[StationOut]

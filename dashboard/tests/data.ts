@@ -1,0 +1,137 @@
+// Made-up warehouse, runs and data source for the tests
+
+import { vi } from 'vitest'
+import type { Recording } from '../src/demo'
+import type { LiveMessage, Pose, Run, RunSummary, Source, Task, Warehouse } from '../src/types'
+
+// Rows of pixels from the top, # is a wall and . is free
+export function encode(rows: string[]): string {
+  return btoa(rows.join('').replaceAll('#', '\0').replaceAll('.', '\xfe'))
+}
+
+// 6 x 4 m with walls all around, whose lower left corner is at -1, -2
+export const warehouse: Warehouse = {
+  map: {
+    width: 6,
+    height: 4,
+    resolution: 1,
+    x: -1,
+    y: -2,
+    pixels: encode(['######', '#....#', '#....#', '######']),
+  },
+  shelves: ['shelf_A1', 'shelf_B1'],
+  waypoints: [
+    { shelf: 'shelf_A1', side: 'aisle', marker_id: 0, x: 1, y: 0, yaw: Math.PI / 2 },
+    { shelf: 'shelf_B1', side: 'aisle', marker_id: 4, x: 1, y: 0, yaw: -Math.PI / 2 },
+  ],
+  stations: [
+    { name: 'shelf_A1', x: 1, y: 0.5, yaw: Math.PI / 2 },
+    { name: 'loading_bay', x: 0, y: 0, yaw: Math.PI },
+  ],
+  colours: ['red', 'green'],
+}
+
+// Seconds after noon -> stamp
+export const stamp = (seconds: number) =>
+  new Date(Date.UTC(2026, 0, 1, 12, 0, 0) + 1000 * seconds).toISOString()
+
+export const makePose = (seconds: number, x: number): Pose => ({
+  stamp: stamp(seconds),
+  x,
+  y: 0,
+  yaw: 0,
+  linear: 0.2,
+  angular: 0,
+})
+
+export const makeRun = (fields: Partial<Run> = {}): Run => ({
+  id: 'run-1',
+  robot_id: 1,
+  task_id: null,
+  kind: 'inspect',
+  status: 'running',
+  started_at: stamp(0),
+  ended_at: null,
+  ...fields,
+})
+
+export const makeTask = (fields: Partial<Task> = {}): Task => ({
+  id: 1,
+  robot_id: 1,
+  kind: 'inspect',
+  params: { shelves: [], laps: 1 },
+  status: 'pending',
+  detail: '',
+  created_by: 1,
+  created_at: stamp(0),
+  updated_at: stamp(0),
+  ...fields,
+})
+
+export const makeInspection = (seconds: number, marker: number) => ({
+  stamp: stamp(seconds),
+  shelf: marker < 4 ? 'shelf_A1' : 'shelf_B1',
+  expected_marker: marker,
+  observed_marker: marker,
+  status: 'ok' as const,
+  focus_score: 4000,
+  marker_error_m: 0.021,
+  dwell_s: 1,
+})
+
+export function makeRecording(id: string, start: number, seconds: number): Recording {
+  const run: RunSummary = {
+    ...makeRun({ id, status: 'succeeded', started_at: stamp(start), ended_at: stamp(start + seconds) }),
+    distance_m: 12.34,
+    inspections: { ok: 1 },
+    markers_read: 1,
+    markers_total: 2,
+  }
+  return {
+    run,
+    poses: [makePose(start + 1, 1), makePose(start + 3, 3)],
+    inspections: [makeInspection(start + 2, 0)],
+    deliveries: [],
+    events: [
+      {
+        stamp: stamp(start),
+        level: 'info',
+        source: 'mission_node',
+        code: 'MISSION_STARTED',
+        message: 'Go',
+      },
+    ],
+  }
+}
+
+// Source whose messages the test sends itself
+export function makeSource(fields: Partial<Source> = {}) {
+  const listeners = new Set<(message: LiveMessage) => void>()
+  const losers = new Set<() => void>()
+  const source: Source = {
+    readOnly: null,
+    getWarehouse: async () => warehouse,
+    getRobots: async () => [{ id: 1, name: 'waffle_1', online: true, last_seen_at: null }],
+    getTasks: async () => [],
+    getRuns: async () => [],
+    getRun: async () => makeRecording('run-1', 0, 4).run,
+    getReports: async () => makeRecording('run-1', 0, 4),
+    addTask: vi.fn(async () => makeTask()),
+    cancelTask: vi.fn(async () => makeTask({ status: 'cancelled' })),
+    listen: (onMessage, onLost) => {
+      listeners.add(onMessage)
+      losers.add(onLost)
+      return () => {
+        listeners.delete(onMessage)
+        losers.delete(onLost)
+      }
+    },
+    ...fields,
+  }
+  return {
+    source,
+    listeners,
+    send: (message: LiveMessage) => listeners.forEach((listener) => listener(message)),
+    lose: () => losers.forEach((loser) => loser()),
+  }
+}

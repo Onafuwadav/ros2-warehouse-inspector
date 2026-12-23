@@ -1,0 +1,486 @@
+/* Look of the dashboard, light or dark as the computer is set */
+
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f4f5f7, #111214);
+  --panel: light-dark(#ffffff, #191919);
+  --line: light-dark(#e0e2e6, #303030);
+  /* Of fields and marks, which must stand out from the panel */
+  --edge: light-dark(#868b94, #747880);
+  --text: light-dark(#191919, #efefef);
+  --quiet: light-dark(#5c6068, #a2a5ab);
+  --accent: light-dark(#1b6fce, #56a2f3);
+  --walls: light-dark(#474b52, #b4b8bf);
+  --good: #0aac23;
+  --warning: #fbb315;
+  --serious: #f18a59;
+  --critical: #dc3c3d;
+  font: 15px/1.45 system-ui, sans-serif;
+  color: var(--text);
+  background: var(--page);
+}
+
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+p,
+dl,
+dd,
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+}
+ul,
+ol {
+  list-style: none;
+}
+h1 {
+  font-size: 1.05rem;
+}
+h2 {
+  font-size: 1rem;
+}
+h2::first-letter {
+  text-transform: uppercase;
+}
+a {
+  color: var(--accent);
+}
+small {
+  display: block;
+  color: var(--quiet);
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.25rem;
+  padding: 0.6rem 1.25rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+nav {
+  display: flex;
+  gap: 1rem;
+  margin-right: auto;
+}
+nav a {
+  padding: 0.35rem 0;
+  color: var(--quiet);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+nav a[aria-current] {
+  color: var(--text);
+  border-color: var(--accent);
+}
+main {
+  display: grid;
+  gap: 1rem;
+  max-width: 88rem;
+  margin: 0 auto;
+  padding: 1rem 1.25rem;
+}
+
+.panel {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+  min-width: 0;
+  padding: 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+.live {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22rem;
+  grid-template-rows: auto 1fr;
+  gap: 1rem;
+  align-items: start;
+}
+.live .map-panel {
+  grid-row: span 2;
+}
+.run {
+  display: grid;
+  gap: 1rem;
+}
+.run .map {
+  max-width: 60rem;
+}
+@media (max-width: 60rem) {
+  .live {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  main {
+    padding: 0.75rem;
+  }
+}
+
+.login {
+  max-width: 22rem;
+  margin: 15vh auto 0;
+}
+
+.quiet,
+.hint {
+  color: var(--quiet);
+}
+.notice {
+  color: var(--quiet);
+}
+.problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--critical);
+  background: color-mix(in srgb, var(--critical) 10%, transparent);
+}
+.line,
+.readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+.line a::first-letter {
+  text-transform: uppercase;
+}
+.readout {
+  justify-content: space-between;
+}
+.figures {
+  font-variant-numeric: tabular-nums;
+}
+dl.figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2.5rem;
+}
+dl.figures dt {
+  color: var(--quiet);
+  font-size: 0.85rem;
+}
+dl.figures dd {
+  font-size: 1.15rem;
+}
+.dot::before {
+  content: '';
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-right: 0.45rem;
+  border: 2px solid var(--quiet);
+  border-radius: 50%;
+}
+.dot.on::before {
+  border-color: var(--good);
+  background: var(--good);
+}
+
+.pill {
+  --tone: var(--quiet);
+  display: inline-block;
+  padding: 0.05rem 0.55rem;
+  border-radius: 1rem;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--tone) 18%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent);
+}
+.pill.active {
+  --tone: var(--accent);
+}
+.good {
+  --tone: var(--good);
+}
+.warning {
+  --tone: var(--warning);
+}
+.serious {
+  --tone: var(--serious);
+}
+.critical {
+  --tone: var(--critical);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th {
+  color: var(--quiet);
+  font-size: 0.85rem;
+  font-weight: 500;
+  text-align: left;
+}
+th,
+td {
+  padding: 0.35rem 0.75rem 0.35rem 0;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+td:last-child:not(.number) {
+  white-space: normal;
+}
+.number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+label {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+input,
+select,
+button {
+  min-height: 2.25rem;
+  padding: 0.3rem 0.6rem;
+  font: inherit;
+  font-size: 0.95rem;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+input,
+select {
+  width: 100%;
+}
+header select {
+  width: auto;
+}
+button {
+  cursor: pointer;
+}
+button.primary {
+  color: light-dark(#ffffff, #111214);
+  background: var(--accent);
+  border-color: transparent;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.task-form {
+  display: grid;
+  gap: 0.75rem;
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+  gap: 0.6rem;
+}
+.choices {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+.choices label {
+  position: relative;
+  padding: 0.4rem;
+  font-size: 0.9rem;
+  text-align: center;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.choices input {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  opacity: 0;
+}
+.choices label:has(:checked) {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.choices label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+.tasks li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--line);
+}
+.tasks li > :first-child {
+  flex: 1;
+}
+.tasks button {
+  min-height: 1.9rem;
+  padding: 0.1rem 0.6rem;
+  font-size: 0.85rem;
+}
+
+.events,
+.scroll {
+  max-height: 18rem;
+  overflow-y: auto;
+}
+.events {
+  font-size: 0.9rem;
+}
+.events li {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.25rem 0 0.25rem 0.5rem;
+  border-left: 3px solid transparent;
+}
+.events .warn {
+  border-color: var(--warning);
+}
+.events .error {
+  border-color: var(--critical);
+}
+.events time {
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.events b {
+  font-weight: 600;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.1rem;
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+.sign {
+  display: inline-grid;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 50%;
+  font-weight: 700;
+  line-height: 1;
+  color: #000000;
+  background: var(--tone);
+}
+
+.map {
+  display: block;
+  width: 100%;
+}
+.map.pickable {
+  cursor: crosshair;
+}
+.walls {
+  fill: var(--walls);
+}
+.map text {
+  fill: var(--quiet);
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+  user-select: none;
+}
+.map .name {
+  font-size: 0.3px;
+}
+.map .name.small {
+  font-size: 0.2px;
+  text-anchor: start;
+}
+.path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-opacity: 0.6;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.mark circle {
+  r: 0.15px;
+  fill: var(--tone, var(--edge));
+  stroke: var(--panel);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.map .mark text {
+  fill: #000000;
+  font-size: 0.22px;
+  font-weight: 700;
+}
+.mark.none circle {
+  r: 0.07px;
+}
+.robot circle {
+  fill: var(--accent);
+  stroke: var(--panel);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.robot path {
+  fill: var(--panel);
+}
+.goal circle {
+  fill: var(--panel);
+}
+.goal circle,
+.goal line {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+  vector-effect: non-scaling-stroke;
+}
+.goal path {
+  fill: var(--accent);
+}
+.handle {
+  r: 0.35px;
+  fill: transparent;
+  cursor: grab;
+}
+/* Large enough for a finger to turn the goal */
+@media (pointer: coarse) {
+  .handle {
+    r: 0.8px;
+  }
+}
+/* The same map is only a third as wide on a phone */
+@media (max-width: 40rem) {
+  header {
+    gap: 0.5rem 0.75rem;
+    padding: 0.6rem 0.75rem;
+  }
+  .map .name {
+    font-size: 0.6px;
+  }
+  .map .name.small {
+    font-size: 0.32px;
+  }
+  .mark circle {
+    r: 0.33px;
+  }
+  .mark.none circle {
+    r: 0.12px;
+  }
+  .map .mark text {
+    font-size: 0.5px;
+  }
+  .robot > *,
+  .goal g > * {
+    transform: scale(1.6);
+  }
+}

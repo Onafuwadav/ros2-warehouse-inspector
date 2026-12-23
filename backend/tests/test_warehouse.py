@@ -1,5 +1,6 @@
 # The saved map, and that the robot's own places in it are free
 
+import base64
 import pathlib
 
 import pytest
@@ -92,3 +93,20 @@ def test_other_kinds_of_map_are_refused(tmp_path: pathlib.Path, old, new):
 def test_pixels_that_look_like_line_ends_are_kept(tmp_path: pathlib.Path):
     (tmp_path / 'map.pgm').write_bytes(b'P5\n3 1\n255\n\n\xfe\n')
     assert read_pgm(tmp_path / 'map.pgm') == (3, 1, b'\n\xfe\n')
+
+
+def test_warehouse_of_the_api_is_the_one_of_the_robot(client):
+    described = client.get('/warehouse').json()
+    warehouse = load_warehouse(BRINGUP)
+    assert base64.b64decode(described['map'].pop('pixels')) == warehouse.pixels
+    assert described['map'] == {
+        'width': 282,
+        'height': 183,
+        'resolution': 0.05,
+        'x': -1.047,
+        'y': -4.586,
+    }
+    assert described['shelves'][0] == 'shelf_A1'
+    assert len(described['waypoints']) == 16
+    assert {'loading_bay', 'offloading_bay'} < {place['name'] for place in described['stations']}
+    assert 'red' in described['colours']

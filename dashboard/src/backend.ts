@@ -1,0 +1,164 @@
+// Data from the backend over HTTP and its WebSocket
+
+import type {
+  LiveMessage,
+  Reports,
+  Robot,
+  Run,
+  RunSummary,
+  Source,
+  Task,
+  TaskRequest,
+  Warehouse,
+} from './types'
+
+// Most rows that the backend sends at once
+const PAGE_SIZE = 5000
+// Waits between two tries to connect (ms), twice as long after each one that failed
+const FIRST_WAIT_MS = 1000
+const LONGEST_WAIT_MS = 30000
+// The backend closes with this code when the login is not valid any more
+const POLICY_VIOLATION = 1008
+
+// Error of the backend, in words that can be shown
+export class BackendError extends Error {}
+
+// Response that is not OK -> why, in the backend's words if it gave some
+async function describe(response: Response): Promise<string> {
+  const body: unknown = await response.json().catch(() => null)
+  const detail = (body as { detail?: unknown } | null)?.detail
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) {
+    return detail.map((e: { loc: string[]; msg: string }) => `${e.loc.at(-1)}: ${e.msg}`).join('; ')
+  }
+  return `The backend answered with ${response.status}`
+}
+
+// Throws BackendError if the backend cannot be reached
+async function request(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init)
+  } catch {
+    throw new BackendError('The backend cannot be reached')
+  }
+}
+
+// Throws BackendError if the response is a refusal, or if it does not come from the backend
+async function read<Answer>(response: Response): Promise<Answer> {
+  if (!response.ok) throw new BackendError(await describe(response))
+  try {
+    return (await response.json()) as Answer
+  } catch {
+    throw new BackendError('This is not the answer of the backend, its address may be wrong')
+  }
+}
+
+// email and password -> token
+// Throws BackendError if they are wrong
+export async function logIn(url: string, email: string, password: string): Promise<string> {
+  const response = await request(`${url}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  })
+  return (await read<{ access_token: string }>(response)).access_token
+}
+
+export class Backend implements Source {
+  readOnly = null
+
+  // onLoggedOut is called when the token is not valid any more
+  constructor(
+    private url: string,
+    private token: string,
+    private onLoggedOut: () => void,
+  ) {}
+
+  getWarehouse = () => this.call<Warehouse>('/warehouse')
+  getRobots = () => this.call<Robot[]>('/robots')
+  getTasks = async (robotId: number) => {
+    const path = `/robots/${robotId}/tasks`
+    const [last, open] = await Promise.all([
+      this.call<Task[]>(`${path}?limit=20`),
+      this.getAll<Task>(path, { only_open: 'true' }),
+    ])
+    const known = new Set(last.map(({ id }) => id))
+    return [...last, ...open.filter(({ id }) => !known.has(id))]
+  }
+  getRuns = (robotId: number, limit: number) =>
+    this.call<Run[]>(`/runs?robot_id=${robotId}&limit=${Math.min(limit, PAGE_SIZE)}`)
+  // The id comes from the address of the page, so it can be anything
+  getRun = (runId: string) => this.call<RunSummary>(`/runs/${encodeURIComponent(runId)}`)
+  addTask = (robotId: number, task: TaskRequest) =>
+    this.call<Task>(`/robots/${robotId}/tasks`, task)
+  cancelTask = (taskId: number) => this.call<Task>(`/tasks/${taskId}/cancel`, {})
+
+  async getReports(runId: string): Promise<Reports> {
+    const path = `/runs/${encodeURIComponent(runId)}`
+    const [poses, inspections, deliveries, events] = await Promise.all([
+      this.getAll<Reports['poses'][number]>(`${path}/poses`),
+      this.getAll<Reports['inspections'][number]>(`${path}/inspections`),
+      this.getAll<Reports['deliveries'][number]>(`${path}/deliveries`),
+      this.getAll<Reports['events'][number]>(`${path}/events`),
+    ])
+    return { poses, inspections, deliveries, events }
+  }
+
+  listen(onMessage: (message: LiveMessage) => void, onLost: () => void): () => void {
+    let socket: WebSocket
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let wait = FIRST_WAIT_MS
+    let stopped = false
+    const connect = () => {
+      socket = new WebSocket(`${this.url.replace(/^http/, 'ws')}/ws/dashboard`)
+      socket.onopen = () => socket.send(JSON.stringify({ type: 'login', token: this.token }))
+      socket.onmessage = (event) => {
+        wait = FIRST_WAIT_MS
+        onMessage(JSON.parse(event.data as string) as LiveMessage)
+      }
+      socket.onclose = (event) => {
+        if (stopped) return
+        onLost()
+        if (event.code === POLICY_VIOLATION) {
+          this.onLoggedOut()
+          return
+        }
+        timer = setTimeout(connect, wait)
+        wait = Math.min(2 * wait, LONGEST_WAIT_MS)
+      }
+    }
+    connect()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      socket.close()
+    }
+  }
+
+  // All rows, however many there are
+  private async getAll<Row>(path: string, filter: Record<string, string> = {}): Promise<Row[]> {
+    const rows: Row[] = []
+    for (;;) {
+      const query = new URLSearchParams({
+        ...filter,
+        limit: String(PAGE_SIZE),
+        offset: String(rows.length),
+      })
+      const page = await this.call<Row[]>(`${path}?${query}`)
+      rows.push(...page)
+      if (page.length < PAGE_SIZE) return rows
+    }
+  }
+
+  // path, and what to post if anything -> answer
+  // Throws BackendError if there is none, or if it is a refusal
+  private async call<Answer>(path: string, body?: object): Promise<Answer> {
+    const response = await request(this.url + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
+      body: body && JSON.stringify(body),
+    })
+    if (response.status === 401) this.onLoggedOut()
+    return read(response)
+  }
+}

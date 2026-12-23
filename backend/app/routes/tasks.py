@@ -39,12 +39,18 @@ async def add_task(
     return TaskOut.model_validate(await tasks.add_task(session, hub, robot_id, user.id, data))
 
 
-# Newest first
+# Newest first, and only those that have not ended if only_open is true
 @router.get('/robots/{robot_id}/tasks', response_model=list[TaskOut])
 async def list_tasks(
-    robot_id: Id, session: SessionDep, limit: Limit = 50, offset: Offset = 0
+    robot_id: Id,
+    session: SessionDep,
+    only_open: bool = False,
+    limit: Limit = 50,
+    offset: Offset = 0,
 ) -> list[Task]:
     query = select(Task).where(Task.robot_id == robot_id).order_by(Task.id.desc())
+    if only_open:
+        query = query.where(Task.status.in_(tasks.OPEN))
     return list(await session.scalars(query.limit(limit).offset(offset)))
 
 
