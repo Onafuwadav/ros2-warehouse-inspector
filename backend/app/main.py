@@ -25,7 +25,7 @@ from app.warehouse import load_warehouse
 
 
 # settings, by default from the environment -> app
-# Raises ValueError or OSError if a setting or a file of the warehouse is missing or wrong
+# Raises ValueError, ArgumentError or OSError if a setting or a file of the warehouse is wrong
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     engine = make_engine(settings)
