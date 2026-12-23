@@ -129,10 +129,10 @@ def test_learning_rate_falls_to_zero():
     assert train_rl.learning_rate(0.0) == train_rl.learning_rate(-0.01) == 0.0
 
 
-# Stand-in for PPO that only looks at how a failure with a large cost would reach it
 def test_large_costs_are_learned_from_in_full(small, monkeypatch, tmp_path):
     rewards = []
 
+    # Stand-in for PPO that only looks at how a failure with a large cost would reach it
     class LookOnly:
 
         def __init__(self, policy, robots, **settings):

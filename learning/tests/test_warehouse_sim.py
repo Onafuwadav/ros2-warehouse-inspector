@@ -154,9 +154,28 @@ def test_robot_and_costs_are_those_of_nav2():
     assert keep_clear.CIRCLE_M == warehouse_sim.MONITOR_RADIUS_M
 
 
+ROBOT_FILE = (
+    REPO_ROOT / 'ros2_ws' / 'src' / 'inspector_bringup' / 'urdf' / 'inspector_waffle.sdf.xacro')
+
+
+# collision with this name on the robot -> its place and its shape
+def collision(name):
+    found = next(c for c in ElementTree.parse(ROBOT_FILE).iter('collision')
+                 if c.get('name') == name)
+    return [float(v) for v in found.find('pose').text.split()], found.find('geometry')
+
+
+def test_body_is_the_one_of_the_robot():
+    place, shape = collision('base_collision')
+    length = float(shape.find('box/size').text.split()[0])
+    assert keep_clear.BODY_MIDDLE_M == pytest.approx(place[:2])
+    wheel, shape = collision('wheel_left_collision')
+    outside = wheel[1] + float(shape.find('cylinder/length').text) / 2
+    assert keep_clear.HALF_BODY_M == pytest.approx((length / 2, outside))
+
+
 def test_laser_is_the_one_on_the_robot():
-    robot = ElementTree.parse(REPO_ROOT / 'ros2_ws' / 'src' / 'inspector_bringup' / 'urdf'
-                              / 'inspector_waffle.sdf.xacro')
+    robot = ElementTree.parse(ROBOT_FILE)
     laser = next(s for s in robot.iter('sensor') if s.get('name') == 'hls_lfcd_lds')
     beams, first, last, largest, noise = (float(next(laser.iter(name)).text) for name in (
         'samples', 'min_angle', 'max_angle', 'max', 'stddev'))

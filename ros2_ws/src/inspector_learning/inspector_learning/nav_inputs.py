@@ -1,6 +1,6 @@
 # Collects what Nav2 and the robot publish into the inputs of the policy
 
-# Subscribes: scan, plan, follow_path/_action/status, and TF from plan and laser to the robot
+# Subscribes: scan, plan, follow_path/_action/status, and TF of the robot, laser and odometry
 
 import math
 from typing import NamedTuple
@@ -87,18 +87,25 @@ class NavInputs:
             path=path_ahead(self._path, pose),
             goal=goal_ahead((end.position.x, end.position.y, yaw_of(end.orientation)), pose))
 
-    # -> points of the last laser scan as seen by the robot (n x 2, m), or why there are none
+    # -> points of the last laser scan as the robot sees them now (n x 2, m), or why there are none
+    # Does not check how old the scan is, which read() does
     def points(self) -> np.ndarray | str:
         scan = self._scan
         if scan is None:
             return 'no recent laser scan'
         try:
-            tf = self._tf.lookup_transform('base_footprint', scan.header.frame_id, Time())
+            newest = Time.from_msg(self._tf.lookup_transform(
+                'odom', 'base_footprint', Time()).header.stamp)
+            # A scan can arrive before the position that belongs to it
+            scanned = min(Time.from_msg(scan.header.stamp), newest)
+            tf = self._tf.lookup_transform_full(
+                'base_footprint', newest, scan.header.frame_id, scanned, 'odom')
         except TransformException as e:
             return f'no laser position: {e}'
         ranges = np.asarray(scan.ranges, dtype=float)
         angles = (scan.angle_min + scan.angle_increment * np.arange(len(ranges))
                   + yaw_of(tf.transform.rotation))
-        hit = np.isfinite(ranges)
+        # As in Nav2's collision monitor
+        hit = (ranges >= scan.range_min) & (ranges <= scan.range_max)
         around = ranges[hit, None] * np.stack([np.cos(angles[hit]), np.sin(angles[hit])], axis=1)
         return around + (tf.transform.translation.x, tf.transform.translation.y)

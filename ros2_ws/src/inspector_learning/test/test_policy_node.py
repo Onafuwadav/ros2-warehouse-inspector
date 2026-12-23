@@ -53,12 +53,22 @@ def set_following(node, *statuses):
         status_list=[GoalStatus(status=status) for status in statuses]))
 
 
+# frames, and where the second one is in the first (m, rad) -> transform without a time
+def transform(parent, child, x=0.0, yaw=0.0):
+    tf = TransformStamped()
+    tf.header.frame_id, tf.child_frame_id = parent, child
+    tf.transform.translation.x = x
+    tf.transform.rotation.z, tf.transform.rotation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+    return tf
+
+
 # Hands the node everything it needs, with a laser scan and robot position this old (s)
 def feed(node, scan_age_s=0.0, position_age_s=0.0):
     def stamp(age_s):
         return (node.get_clock().now() - rclpy.duration.Duration(seconds=age_s)).to_msg()
     node._nav2_time = node.get_clock().now()
-    scan = LaserScan(ranges=[1.0] * 360, angle_increment=math.radians(1.0))
+    scan = LaserScan(
+        ranges=[1.0] * 360, angle_increment=math.radians(1.0), range_min=0.12, range_max=20.0)
     scan.header.stamp, scan.header.frame_id = stamp(scan_age_s), 'base_scan'
     path = Path()
     path.header.frame_id = 'map'
@@ -66,17 +76,15 @@ def feed(node, scan_age_s=0.0, position_age_s=0.0):
         pose = PoseStamped()
         pose.pose.position.x = 0.05 * i
         path.poses.append(pose)
-    tf = TransformStamped()
-    tf.header.stamp, tf.header.frame_id, tf.child_frame_id = (
-        stamp(position_age_s), 'map', 'base_footprint')
-    tf.transform.rotation.w = 1.0
+    tf = transform('odom', 'base_footprint')
+    tf.header.stamp = stamp(position_age_s)
     node._inputs._on_scan(scan)
     node._inputs._on_plan(path)
     node._inputs._tf.set_transform(tf, 'test')
-    laser = TransformStamped()
-    laser.header.frame_id, laser.child_frame_id = 'base_footprint', 'base_scan'
-    laser.transform.translation.x, laser.transform.rotation.w = -0.1, 1.0
-    node._inputs._tf.set_transform_static(laser, 'test')
+    # The laser looks backwards from 10 cm behind the robot's middle
+    node._inputs._tf.set_transform_static(
+        transform('base_footprint', 'base_scan', -0.1, yaw=math.pi), 'test')
+    node._inputs._tf.set_transform_static(transform('map', 'odom'), 'test')
 
 
 def twist(x):
@@ -102,22 +110,46 @@ def test_network_drives_while_nav2_follows_a_path(node):
 def test_laser_points_are_those_around_the_robot(node):
     assert node._inputs.points() == 'no recent laser scan'
     feed(node)
-    node._inputs._scan.ranges = [2.0, math.inf, -math.inf, math.nan] + [1.0] * 356
+    node._inputs._scan.ranges = [2.0, math.inf, -math.inf, math.nan, 0.0, 20.5] + [1.0] * 354
+    node._inputs._scan.angle_min = math.pi / 2
     points = node._inputs.points()
-    assert len(points) == 357
-    # Straight ahead and to the left, from a laser 10 cm behind the robot's middle
-    assert points[0] == pytest.approx((1.9, 0.0))
-    assert points[87] == pytest.approx((-0.1, 1.0))
+    assert len(points) == 355
+    # The first beam goes to the left of the laser, which is the right of the robot
+    assert points[0] == pytest.approx((-0.1, -2.0))
+    assert points[85] == pytest.approx((0.9, 0.0))
     node._inputs._scan.header.frame_id = 'elsewhere'
     assert 'no laser position' in node._inputs.points()
 
 
+# The robot drove 5 cm and turned a quarter to the left after the scan
+def test_laser_points_move_with_the_robot(node):
+    feed(node, position_age_s=0.2)
+    node._inputs._scan.header.stamp = (
+        node.get_clock().now() - rclpy.duration.Duration(seconds=0.2)).to_msg()
+    moved = transform('odom', 'base_footprint', 0.05, yaw=math.pi / 2)
+    moved.header.stamp = node.get_clock().now().to_msg()
+    node._inputs._tf.set_transform(moved, 'test')
+    # It was 90 cm ahead, and is now 85 cm to the right
+    assert node._inputs.points()[180] == pytest.approx((0.0, -0.85), abs=1e-6)
+
+
+# Such a scan is taken as one from the last position known
+def test_scan_newer_than_the_position_is_used(node):
+    feed(node, position_age_s=0.05)
+    assert node._inputs.points()[180] == pytest.approx((0.9, 0.0), abs=1e-6)
+
+
 def test_network_cannot_drive_the_robot_into_a_wall(node):
+    # Changes of speed take their time here, as on the robot
+    node._max_accel = np.array([2.5, 3.2])
     set_following(node, GoalStatus.STATUS_EXECUTING)
     feed(node)
-    node._inputs._scan.ranges = [0.4] * 30 + [3.0] * 300 + [0.4] * 30
+    ahead = [math.cos(math.radians(degrees - 180)) for degrees in range(360)]
+    # A wall 25 cm ahead of the robot's middle
+    node._inputs._scan.ranges = [
+        0.35 / cos if cos > 0.2 else math.inf for cos in ahead]
     node._drive()
-    assert node.asked and node.sent[0][0] <= 0.0
+    assert node.asked and node.sent[0][0] < 0.0
 
 
 @pytest.mark.parametrize('statuses', [(), (GoalStatus.STATUS_ABORTED,)])

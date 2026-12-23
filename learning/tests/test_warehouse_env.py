@@ -6,7 +6,7 @@ from demo_files import CONFIG_DIR
 from gymnasium.utils.env_checker import check_env
 from inspector_learning.keep_clear import keep_clear
 from inspector_learning.observation import (
-    bin_scan, goal_ahead, MAX_SPEED, OBSERVATION_SIZE, observe, path_ahead)
+    bin_scan, goal_ahead, MAX_SPEED, OBSERVATION_SIZE, observe, path_ahead, to_robot)
 import numpy as np
 import pytest
 import warehouse_env
@@ -212,17 +212,39 @@ def test_robot_is_stuck_after_being_held_for_a_while(env):
     assert rows[-1][2] and len(rows) == held
 
 
-# Whatever a network wants, the rule in policy_node keeps the robot out of the monitor's reach
+# environment and wanted speeds (m/s, rad/s) -> what goes out after the rule in policy_node
+def after_the_rule(env, wanted):
+    points = np.stack([env._ranges * np.cos(BEAMS) + LASER_AHEAD_M,
+                       env._ranges * np.sin(BEAMS)], axis=1)
+    points = to_robot(points, goal_ahead(env._pose, env._scan_pose))
+    return keep_clear(points, wanted, env._speed, env._max_accel) / MAX_SPEED
+
+
+# Straight at a shelf, whatever a network wants
 @pytest.mark.parametrize('delay_steps', [0, warehouse_env.MAX_DELAY_STEPS])
 @pytest.mark.parametrize('wanted', [(1.0, 0.0), (1.0, 0.4), (1.0, -0.4)])
 def test_robot_that_keeps_clear_is_never_held(env, delay_steps, wanted):
     begin(env, (2.4, 0.4, math.pi / 2), (2.4, 2.3, 0.0), delay_steps=delay_steps)
     for _ in range(300):
-        points = np.stack([env._ranges * np.cos(BEAMS) + LASER_AHEAD_M,
-                           env._ranges * np.sin(BEAMS)], axis=1)
-        speed = keep_clear(points, np.array(wanted) * MAX_SPEED)
-        assert not env.step(speed / MAX_SPEED)[2]
+        assert not env.step(after_the_rule(env, np.array(wanted) * MAX_SPEED))[2]
         assert env._held_steps == 0
+
+
+# Steers along a line beside the middle of the gap, as with an error in its own position
+@pytest.mark.parametrize('delay_steps', [2, warehouse_env.MAX_DELAY_STEPS])
+@pytest.mark.parametrize('beside_m', [-0.09, 0.0, 0.09])
+def test_robot_gets_through_a_gap_with_the_rule(env, monkeypatch, delay_steps, beside_m):
+    monkeypatch.setattr(warehouse_env, 'LASER_NOISE_M', 0.01)
+    # The gap between two shelves is 0.6 m wide, from y = 0.9 to 1.5
+    begin(env, (3.6, 0.4, math.pi / 2), (3.6, 3.0, 0.0), delay_steps=delay_steps)
+    for _ in range(150):
+        x, y, yaw = env._pose
+        if y > 1.9:
+            break
+        aim = math.atan2(0.4, 3.6 + beside_m - x)
+        wanted = np.array([MAX_SPEED[0], np.clip(1.5 * (aim - yaw), -MAX_SPEED[1], MAX_SPEED[1])])
+        assert not env.step(after_the_rule(env, wanted))[2]
+    assert env._pose[1] > 1.9
 
 
 def test_speed_is_limited_like_on_the_robot(env):

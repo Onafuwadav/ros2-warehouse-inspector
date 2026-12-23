@@ -3,11 +3,13 @@
 import math
 
 from inspector_learning.keep_clear import (
-    CHOICES, KEEP_M, keep_clear, POINTS, poses_after, room_at, room_kept)
+    AHEAD_S, CHOICES, DELAY_S, KEEP_M, keep_clear, POINTS, poses_ahead, room_at, room_kept)
 import numpy as np
 import pytest
 
 AHEAD = np.array([0.26, 0.0])
+# Largest change per second (m/s^2, rad/s^2), as in config/policy.yaml
+MAX_ACCEL = np.array([2.5, 3.2])
 HERE = np.zeros((1, 3))
 
 
@@ -28,15 +30,31 @@ def gap(width_m, offset_m=0.0):
                            wall_on_the_left(-width_m / 2 - offset_m)])
 
 
-# Small steps along the arc have to end at the same place
-@pytest.mark.parametrize('speed', [(0.26, 0.0), (0.26, 1.82), (-0.13, 1.0), (0.0, 1.0)])
-def test_poses_after(speed):
+# points, command and the last one sent, which is the same if not given
+# -> least room on the way of the command and at its end (m)
+def room_of(points, command, last=None):
+    last = command if last is None else last
+    return room_kept(points, command[None], last, MAX_ACCEL).min()
+
+
+# Worked out in small steps: the last command goes on for a while, then the speed changes slowly
+@pytest.mark.parametrize('command, last', [
+    ((0.26, 0.0), (0.26, 0.0)), ((0.26, 1.0), (0.26, 1.0)), ((-0.13, 1.0), (0.26, -1.0)),
+    ((0.0, 0.0), (0.0, 1.82))])
+def test_poses_ahead(command, last):
     x = y = yaw = 0.0
-    for _ in range(10_000):
-        x += speed[0] * math.cos(yaw) * 0.8e-4
-        y += speed[0] * math.sin(yaw) * 0.8e-4
-        yaw += speed[1] * 0.8e-4
-    assert poses_after(np.array([speed]), 0.8)[0] == pytest.approx((x, y, yaw), abs=1e-4)
+    speed, turning = last
+    for i in range(10_000):
+        if i * 1e-4 >= DELAY_S:
+            speed += min(max(command[0] - speed, -2.5e-4), 2.5e-4)
+            turning += min(max(command[1] - turning, -3.2e-4), 3.2e-4)
+        x += speed * math.cos(yaw) * 1e-4
+        y += speed * math.sin(yaw) * 1e-4
+        yaw += turning * 1e-4
+    poses = poses_ahead(np.array([command, (0.0, 0.0)]), np.array(last), MAX_ACCEL)
+    assert poses.shape == (10, 2, 3)
+    assert DELAY_S + AHEAD_S == pytest.approx(1.0)
+    assert poses[-1, 0] == pytest.approx((x, y, yaw), abs=5e-3)
 
 
 # The circle reaches 23 cm in every direction, the body 19.65 cm to the rear and 15.3 cm sideways
@@ -61,39 +79,58 @@ def test_room_counts_from_the_sixth_point():
 # Something thin beside the way is passed in between, and must not be missed
 def test_way_there_counts_too():
     post = np.array([(0.104, 0.28)] * POINTS)
-    assert room_at(post, poses_after(AHEAD[None], 0.8))[0] > 0.055
-    assert room_kept(post, AHEAD[None])[0] == pytest.approx(0.05, abs=1e-3)
+    assert room_at(post, np.array([(0.26, 0.0, 0.0)]))[0] > 0.09
+    assert room_of(post, AHEAD) == pytest.approx(0.05, abs=1e-3)
 
 
 @pytest.mark.parametrize('points', [
     np.empty((0, 2)), wall_ahead(0.6), wall_on_the_left(0.3), gap(0.6)])
 def test_command_with_enough_room_stays_as_it_is(points):
-    assert np.array_equal(keep_clear(points, AHEAD), AHEAD)
+    assert np.array_equal(keep_clear(points, AHEAD, AHEAD, MAX_ACCEL), AHEAD)
 
 
 def test_robot_slows_down_or_turns_away_before_a_wall():
-    points = wall_ahead(0.4)
-    command = keep_clear(points, AHEAD)
-    assert room_kept(points, AHEAD[None])[0] < KEEP_M <= room_kept(points, command[None])[0]
+    points = wall_ahead(0.45)
+    command = keep_clear(points, AHEAD, AHEAD, MAX_ACCEL)
+    assert room_of(points, AHEAD) < KEEP_M <= room_of(points, command, AHEAD)
 
 
 @pytest.mark.parametrize('side', [1.0, -1.0])
 def test_robot_leaves_a_wall_beside_it_and_still_drives_on(side):
-    speed, turning = keep_clear(gap(0.6, side * 0.04), AHEAD)
+    speed, turning = keep_clear(gap(0.6, side * 0.035), AHEAD, AHEAD, MAX_ACCEL)
     assert speed > 0.0
-    assert side * turning < 0.0
+    assert -1.0 < side * turning < 0.0
+
+
+# With so little time left it matters which way the robot is turning already
+def test_turn_that_goes_on_for_a_while_counts():
+    points = gap(0.6, 0.02)
+    to_the_right = np.array([0.26, -0.5])
+    assert np.array_equal(keep_clear(points, to_the_right, AHEAD, MAX_ACCEL), to_the_right)
+    turning_left = np.array([0.26, 1.82])
+    assert not np.array_equal(
+        keep_clear(points, to_the_right, turning_left, MAX_ACCEL), to_the_right)
 
 
 # The wall is closer than any command can put right in time
 def test_robot_backs_away_from_a_wall_right_ahead():
     points = wall_ahead(0.18)
-    assert room_kept(points, CHOICES).max() < KEEP_M
-    assert keep_clear(points, AHEAD)[0] < 0.0
+    standing = np.zeros(2)
+    assert room_kept(points, CHOICES, standing, MAX_ACCEL)[0].max() < KEEP_M
+    assert keep_clear(points, AHEAD, standing, MAX_ACCEL)[0] < 0.0
 
 
-# Its rear corners would come within 3 cm of the walls, though the circle has room
+# No command keeps the distance in a gap like this, and driving on is as good as the best
+def test_robot_drives_on_if_that_is_as_good_as_anything_else():
+    points = gap(0.53)
+    assert room_kept(points, CHOICES, AHEAD, MAX_ACCEL)[0].max() < KEEP_M
+    assert keep_clear(points, AHEAD, AHEAD, MAX_ACCEL) == pytest.approx(AHEAD)
+
+
+# The circle has 5 cm of room there, but the rear corners would have 3 cm
 def test_robot_does_not_turn_round_in_a_gap():
     points = gap(0.56)
-    turn = np.array([0.0, 1.82])
-    assert room_kept(points, turn[None])[0] < KEEP_M
-    assert room_kept(points, keep_clear(points, turn)[None])[0] >= KEEP_M
+    turn, standing = np.array([0.0, 1.82]), np.zeros(2)
+    assert room_of(points, turn, standing) < KEEP_M
+    command = keep_clear(points, turn, standing, MAX_ACCEL)
+    assert room_of(points, command, standing) >= KEEP_M

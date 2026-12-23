@@ -5,6 +5,7 @@
 # Publishes: cmd_vel_policy
 
 # Nav2 still plans the path, and still decides when a goal is reached and when to recover
+# Commands of the network that leave too little room are changed first, see keep_clear.py
 
 import pathlib
 import signal
@@ -81,7 +82,8 @@ class PolicyNode(Node):
                 if isinstance(missing, str):
                     self._halt(missing)
                     return
-            wanted = keep_clear(points, self._policy.act(observe(*inputs)))
+            wanted = keep_clear(
+                points, self._policy.act(observe(*inputs)), self._last, self._max_accel)
         except ValueError as e:
             self._halt(str(e))
             return
