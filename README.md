@@ -14,11 +14,9 @@
   <a href="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/backend.yml">
     <img src="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/backend.yml/badge.svg" alt="Backend" />
   </a>
-  <!-- Dashboard build 
   <a href="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/dashboard.yml">
     <img src="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/dashboard.yml/badge.svg" alt="Dashboard" />
   </a>
-  -->
   <!-- Docker 
   <a href="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/docker.yml">
     <img src="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/docker.yml/badge.svg" alt="Docker" />
@@ -91,6 +89,8 @@ flowchart LR
 - A rule checks every command of the network against the laser scan. If it would leave less than 4 cm of room around the robot's body, or to where Nav2's collision monitor blocks all motion, the nearest command that keeps clear is used instead, or the one that keeps the most room
 - The backend answers each message of the robot once it is stored. After a lost connection the robot can send again what was not answered, and since messages are numbered, one that arrives twice is stored once
 - Tasks wait in the database and the robot gets one at a time, so they also survive a restart of the backend. Where to drive is checked against the robot's own saved map
+- A bridge node connects the robot to the backend once it knows what the robot is already doing. It watches the robot's actions, so patrols and deliveries that were started on the robot itself are recorded too. Without a connection the robot goes on, and up to 10,000 reports wait to be sent. If there are more, positions are dropped first
+- A task that comes while the robot is busy with something started on the robot itself waits until that has ended. If the program that carries out a run crashes, the run is reported as failed within half a minute, and the next task can start
 - There is no sign-up. Users and robots are added on the command line, and each robot has its own key, of which only a hash is stored
 </details>
 
@@ -105,13 +105,13 @@ flowchart LR
 
 
 ### Tech Stack
-[![C++][cpp-badge]][cpp-url] [![Python][py-badge]][py-url] <!-- M7 [![TypeScript][ts-badge]][ts-url] -->[![CMake][cmake-badge]][cmake-url] 
+[![C++][cpp-badge]][cpp-url] [![Python][py-badge]][py-url] [![TypeScript][ts-badge]][ts-url] [![CMake][cmake-badge]][cmake-url] 
 
 [![ROS 2][ros-badge]][ros-url] [![Gazebo][gazebo-badge]][gazebo-url] [![Nav2][nav2-badge]][nav2-url] [![MoveIt 2][moveit-badge]][moveit-url] [![OpenCV][opencv-badge]][opencv-url]
 
 [![GoogleTest][gtest-badge]][gtest-url] [![pytest][pytest-badge]][pytest-url] <!-- M8: [![Docker][docker-badge]][docker-url] [![GitHub Actions][actions-badge]][actions-url] -->
 
-[![FastAPI][fastapi-badge]][fastapi-url] [![PostgreSQL][postgres-badge]][postgres-url] [![SQLAlchemy][sqlalchemy-badge]][sqlalchemy-url] <!-- M7: [![React][react-badge]][react-url] -->
+[![FastAPI][fastapi-badge]][fastapi-url] [![PostgreSQL][postgres-badge]][postgres-url] [![SQLAlchemy][sqlalchemy-badge]][sqlalchemy-url] [![React][react-badge]][react-url]
 
 
 ## Getting Started
@@ -128,10 +128,7 @@ flowchart LR
   ```
   
 - For the backend: Python 3.12 with `sudo apt install python3-venv`, and Docker Engine with the Compose plugin for its database
-
-<!-- M7:
-- Node.js 20+ to run the dashboard outside of Docker
--->
+- For the dashboard: [Node.js](https://nodejs.org/en/download) 24, since Ubuntu's own is too old
 
 
 ### Installation
@@ -213,7 +210,9 @@ Then start it:
 ```bash
 python -m app.main
 ```
-Every route is described and can be tried at <http://localhost:8000/docs>. First send your email and password to `/auth/login` there, and paste the `access_token` from the answer under "Authorize". Until the robot is connected to it, a pretend robot drives along the saved map and does the tasks it gets. What it finds is made up. In a second terminal, with the key that `add-robot` printed:
+Every route is described and can be tried at <http://localhost:8000/docs>. First send your email and password to `/auth/login` there, and paste the `access_token` from the answer under "Authorize"
+
+To try it without the simulation, a pretend robot drives along the saved map and does the tasks it gets. What it finds is made up. In a second terminal, with the key that `add-robot` printed:
 ```bash
 cd backend
 source .venv/bin/activate
@@ -229,6 +228,26 @@ The tests need a database of their own, which they empty:
 ```bash
 docker compose exec db createdb -U inspector inspector_test
 pytest
+```
+
+### Connect the robot and open the dashboard
+With the backend and `navigation.launch.py` running, start the bridge in a terminal with the workspace sourced, and give it the key that `add-robot` printed. Stop the pretend robot first if it uses the same key:
+```bash
+ROBOT_KEY=... ros2 launch inspector_bridge bridge.launch.py
+```
+Patrols need the inspection nodes and deliveries need the arm, as described above. Then start the dashboard in another terminal:
+```bash
+cd dashboard
+npm ci
+npm run dev
+```
+Open <http://localhost:5173> and log in with the email and password from `add-user`. Press on the map where the robot should drive, drag the goal to turn it, then send the task. If the backend is on another computer, set `LISTEN_HOST=0.0.0.0` in its `.env`, start the dashboard with `VITE_BACKEND_URL=http://ADDRESS:8000 npm run dev`, and give the bridge `backend_url:=ws://ADDRESS:8000`.
+
+To replay recorded runs without a backend or robot, start the dashboard with `VITE_DEMO=true npm run dev`. To replace those runs with your own, export them from the database. `RUN_ID` is the last part of the address of a run's page, and there can be several:
+```bash
+cd backend
+source .venv/bin/activate
+python export_demo.py RUN_ID
 ```
 
 ### Drive with the trained network
@@ -482,9 +501,9 @@ This data is from `eval/assistant_eval.py` and shows that the assistant's answer
 - [x] AI policy: Imitation learning benchmarked against Nav2
 - [x] AI policy: Reinforcement learning benchmarked against Nav2 and imitation
 - [x] Localisation with an EKF and AMCL, measured against the true position in Gazebo
-- [ ] Inspection reporting: discrepancies published live as the robot patrols
+- [x] Inspection reporting: discrepancies published live as the robot patrols
 - [x] FastAPI/PostgreSQL backend API with a task queue for the robot
-- [ ] Live React dashboard
+- [x] Live React dashboard
 - [ ] Docker, CI and a public demo link
 - [ ] Inspection data grounded LLM ops assistant for run analysis
 - [ ] Simulation regression tests in CI
@@ -506,10 +525,8 @@ David Onafuwa: [LinkedIn](https://www.linkedin.com/in/david-onafuwa) · [Donafuw
 - ArUco detection and pose estimation: [OpenCV aruco module](https://docs.opencv.org/4.x/d5/dae/tutorial_aruco_detection.html)
 - Tenengrad focus metric: E. Krotkov, *Focusing*, IJCV 1987, from my [autofocus](https://github.com/Onafuwadav/autofocus) project
 - [FastAPI](https://fastapi.tiangolo.com/), [SQLAlchemy](https://www.sqlalchemy.org/) and [Alembic](https://alembic.sqlalchemy.org/) for the backend
+- [websockets](https://websockets.readthedocs.io/) for the bridge, and [React](https://react.dev/) and [Vite](https://vite.dev/) for the dashboard
 <!-- 
-
-M7
-- [React](https://react.dev/) and [Vite](https://vite.dev/) for the dashboard.
 
 M8
 - Hosting: [Render](https://render.com/) (API), [Neon](https://neon.tech/) (Postgres), [GitHub Pages](https://pages.github.com/) (dashboard).
