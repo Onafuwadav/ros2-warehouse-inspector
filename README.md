@@ -17,11 +17,9 @@
   <a href="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/dashboard.yml">
     <img src="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/dashboard.yml/badge.svg" alt="Dashboard" />
   </a>
-  <!-- Docker 
   <a href="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/docker.yml">
     <img src="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/docker.yml/badge.svg" alt="Docker" />
   </a>
-  -->
   <!-- Sim regression CI
   <a href="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/regression.yml">
     <img src="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/regression.yml/badge.svg" alt="Sim regression" />
@@ -29,13 +27,13 @@
   -->
 </p>
 
-<!-- Live link
 <h4>
     <a href="https://onafuwadav.github.io/ros2-warehouse-inspector/">Live dashboard demo</a>
+  <!-- Demo video
   <span> · </span>
     <a href="docs/images/demo.mp4">Demo video</a>
+  -->
 </h4>
--->
 </div>
 
 ## About The Project
@@ -91,6 +89,8 @@ flowchart LR
 - Tasks wait in the database and the robot gets one at a time, so they also survive a restart of the backend. Where to drive is checked against the robot's own saved map
 - A bridge node connects the robot to the backend once it knows what the robot is already doing. It watches the robot's actions, so patrols and deliveries that were started on the robot itself are recorded too. Without a connection the robot goes on, and up to 10,000 reports wait to be sent. If there are more, positions are dropped first
 - A task that comes while the robot is busy with something started on the robot itself waits until that has ended. If the program that carries out a run crashes, the run is reported as failed within half a minute, and the next task can start
+- The images hold the backend and the built web page. GitHub starts them together on every change to the backend, dashboard or map, and lets the pretend robot do a task, before they are published
+- The public demo needs no server, since it replays recorded runs in the browser
 - There is no sign-up. Users and robots are added on the command line, and each robot has its own key, of which only a hash is stored
 </details>
 
@@ -109,7 +109,7 @@ flowchart LR
 
 [![ROS 2][ros-badge]][ros-url] [![Gazebo][gazebo-badge]][gazebo-url] [![Nav2][nav2-badge]][nav2-url] [![MoveIt 2][moveit-badge]][moveit-url] [![OpenCV][opencv-badge]][opencv-url]
 
-[![GoogleTest][gtest-badge]][gtest-url] [![pytest][pytest-badge]][pytest-url] <!-- M8: [![Docker][docker-badge]][docker-url] [![GitHub Actions][actions-badge]][actions-url] -->
+[![GoogleTest][gtest-badge]][gtest-url] [![pytest][pytest-badge]][pytest-url] [![Docker][docker-badge]][docker-url] [![GitHub Actions][actions-badge]][actions-url]
 
 [![FastAPI][fastapi-badge]][fastapi-url] [![PostgreSQL][postgres-badge]][postgres-url] [![SQLAlchemy][sqlalchemy-badge]][sqlalchemy-url] [![React][react-badge]][react-url]
 
@@ -148,9 +148,7 @@ source install/setup.bash
 | `ros2 launch inspector_bringup inspection.launch.py` | Starts the ArUco detector, focus scorer, blur injector and mission node |
 | `ros2 launch inspector_manipulation manipulation.launch.py` | Starts MoveIt 2, the box detector, and the nodes that pick, place and deliver boxes |
 | `colcon test && colcon test-result --verbose` | Runs unit tests, the ROS nodes and MoveIt against scripted hardware, and ROS linters |
-<!--
-| `docker compose up --build` | Builds images then starts the backend, database and dashboard |
--->
+| `docker compose up --build` | Builds images then starts the backend, database and dashboard, once `backend/.env` is [made](#run-the-backend-and-dashboard-with-docker) |
 
 
 ## Usage
@@ -193,8 +191,24 @@ ros2 action send_goal --feedback /move_box \
 ```
 Stations are `shelf_A1` to `shelf_B4`, `loading_bay` and `offloading_bay`, and boxes are red, yellow, green or purple. Listed `sources` are looked at in the order given, and an empty list searches every shelf
 
-### Run the backend
-Start its database and install it, once:
+### Run the backend and dashboard with Docker
+This needs only Docker, not ROS. From the repo root in a Linux terminal, make a secret that signs the logins unless you have a `backend/.env` already, start everything, and add a user and a robot, once:
+```bash
+sed "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" backend/.env.example > backend/.env
+docker compose up -d --build --wait
+docker compose exec backend python manage.py add-user you@example.com
+docker compose exec backend python manage.py add-robot waffle_1
+```
+Open <http://localhost:5173> and log in. To see a robot without the simulation, start the pretend one with the key that `add-robot` printed:
+```bash
+docker compose exec backend env ROBOT_KEY=... python pretend_robot.py --speed-up 5
+```
+Images of the newest `main` are also published as [packages](https://github.com/Onafuwadav?tab=packages&repo_name=ros2-warehouse-inspector) of this repo. The dashboard in them looks for its backend on the same computer
+
+The simulated robot connects as [described below](#connect-the-robot-and-open-the-dashboard). `docker compose down` stops everything and keeps the data
+
+### Run the backend without Docker
+Only its database still runs in Docker here. If everything already runs in Docker, stop that first with `docker compose down`. Start the database and install the backend, once:
 ```bash
 docker compose up -d --wait db
 cd backend
@@ -231,17 +245,17 @@ pytest
 ```
 
 ### Connect the robot and open the dashboard
-With the backend and `navigation.launch.py` running, start the bridge in a terminal with the workspace sourced, and give it the key that `add-robot` printed. Stop the pretend robot first if it uses the same key:
+This works the same with the backend in Docker or outside. With it and `navigation.launch.py` running, start the bridge in a terminal with the workspace sourced, and give it the key that `add-robot` printed. Stop the pretend robot first if it uses the same key:
 ```bash
 ROBOT_KEY=... ros2 launch inspector_bridge bridge.launch.py
 ```
-Patrols need the inspection nodes and deliveries need the arm, as described above. Then start the dashboard in another terminal:
+Patrols need the inspection nodes and deliveries need the arm, as described above. With Docker the dashboard is already running. Without it, start it in another terminal:
 ```bash
 cd dashboard
 npm ci
 npm run dev
 ```
-Open <http://localhost:5173> and log in with the email and password from `add-user`. Press on the map where the robot should drive, drag the goal to turn it, then send the task. If the backend is on another computer, set `LISTEN_HOST=0.0.0.0` in its `.env`, start the dashboard with `VITE_BACKEND_URL=http://ADDRESS:8000 npm run dev`, and give the bridge `backend_url:=ws://ADDRESS:8000`.
+Open <http://localhost:5173> and log in with the email and password from `add-user`. Press on the map where the robot should drive, drag the goal to turn it, then send the task. If the backend runs on another computer without Docker, set `LISTEN_HOST=0.0.0.0` in its `.env`, start the dashboard with `VITE_BACKEND_URL=http://ADDRESS:8000 npm run dev`, and give the bridge `backend_url:=ws://ADDRESS:8000`.
 
 To replay recorded runs without a backend or robot, start the dashboard with `VITE_DEMO=true npm run dev`. To replace those runs with your own, export them from the database. `RUN_ID` is the last part of the address of a run's page, and there can be several:
 ```bash
@@ -249,6 +263,26 @@ cd backend
 source .venv/bin/activate
 python export_demo.py RUN_ID
 ```
+
+### Put it online
+The demo goes to GitHub Pages for free:
+1. On GitHub, under Settings, Pages, choose "GitHub Actions" as the source
+2. Under Actions, open the Dashboard workflow and press "Run workflow". From then on every change to the dashboard on `main` goes online by itself
+
+A backend that a robot anywhere can connect to is free too, though Render may ask for a payment card to check who you are:
+1. Make a Postgres database at [Neon](https://neon.com) in the region Frankfurt, and copy its address with "Connection pooling" switched off
+2. Open [Deploy to Render](https://render.com/deploy?repo=https://github.com/Onafuwadav/ros2-warehouse-inspector), which reads `render.yaml`, and paste the address as `DATABASE_URL`
+3. Once Render shows the backend as live, add a user and a robot. This needs a computer with Docker, this repo and the `backend/.env` from [above](#run-the-backend-and-dashboard-with-docker). Put Neon's address in both commands:
+   ```bash
+   docker compose run --rm --no-deps -e DATABASE_URL='postgresql://...' backend python manage.py add-user you@example.com
+   docker compose run --rm --no-deps -e DATABASE_URL='postgresql://...' backend python manage.py add-robot waffle_1
+   ```
+4. On GitHub, under Settings, "Secrets and variables", Actions, Variables, add `BACKEND_URL` with the address that Render shows, then run the Dashboard workflow again. The page for this backend is then in the folder `live/` of the demo's address
+5. Start the bridge with `backend_url:=wss://` and the rest of Render's address
+
+Render stops the backend after 15 minutes without use, and the next visit starts it again, which takes about a minute
+
+In a fork, first switch on the workflows under Actions. Then put `https://NAME.github.io` with your own name in lower case as `CORS_ORIGINS` in `render.yaml`, and put the address of your fork at the end of the link to Render
 
 ### Drive with the trained network
 ```bash
@@ -504,7 +538,7 @@ This data is from `eval/assistant_eval.py` and shows that the assistant's answer
 - [x] Inspection reporting: discrepancies published live as the robot patrols
 - [x] FastAPI/PostgreSQL backend API with a task queue for the robot
 - [x] Live React dashboard
-- [ ] Docker, CI and a public demo link
+- [x] Docker, CI and a public demo link
 - [ ] Inspection data grounded LLM ops assistant for run analysis
 - [ ] Simulation regression tests in CI
 - [ ] Automatic shelf route optimisation
@@ -526,10 +560,8 @@ David Onafuwa: [LinkedIn](https://www.linkedin.com/in/david-onafuwa) · [Donafuw
 - Tenengrad focus metric: E. Krotkov, *Focusing*, IJCV 1987, from my [autofocus](https://github.com/Onafuwadav/autofocus) project
 - [FastAPI](https://fastapi.tiangolo.com/), [SQLAlchemy](https://www.sqlalchemy.org/) and [Alembic](https://alembic.sqlalchemy.org/) for the backend
 - [websockets](https://websockets.readthedocs.io/) for the bridge, and [React](https://react.dev/) and [Vite](https://vite.dev/) for the dashboard
+- Hosting: [GitHub Pages](https://pages.github.com/) for the demo, [Render](https://render.com/) for the backend and [Neon](https://neon.com/) for its database
 <!-- 
-
-M8
-- Hosting: [Render](https://render.com/) (API), [Neon](https://neon.tech/) (Postgres), [GitHub Pages](https://pages.github.com/) (dashboard).
 
 Part D
 - Local model serving: [Ollama](https://ollama.com/).
