@@ -23,7 +23,10 @@ __pycache__/
 .venv/
 
 # Secrets
-.env
+.env*
+!.env.example
+*.pem
+*.key
 
 # Dashboard packages and build
 node_modules/

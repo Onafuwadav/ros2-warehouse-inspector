@@ -1,0 +1,23 @@
+# Only what the images need is sent to Docker, without secrets, local files and tests
+*
+!backend
+!dashboard
+!ros2_ws/src/inspector_bringup/config
+!ros2_ws/src/inspector_bringup/maps
+**/.env*
+**/*.pem
+**/*.key
+**/.venv
+**/venv
+**/.vscode
+**/.idea
+**/coverage
+**/*.sql
+**/__pycache__
+**/.*_cache
+**/*.egg-info
+**/node_modules
+**/build
+**/dist
+**/tests
+**/Dockerfile
