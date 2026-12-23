@@ -205,7 +205,7 @@ python3 -m venv --system-site-packages .venv
 python3 learning/record_demos.py --run-id demo_01 --drives 30 --seed 1
 .venv/bin/python learning/train_imitation.py demo_01
 ```
-`train_rl.py` trains a network further without the simulator running. It takes about 40 minutes on 4 CPU cores, and starts from the network in this repo unless `--start` names yours
+`train_rl.py` trains a network further without the simulator running. It takes about an hour on 4 CPU cores, and starts from the network in this repo unless `--start` names yours
 ```bash
 .venv/bin/python learning/train_rl.py --seed 1 --output learning/models/my_network.onnx
 ```
