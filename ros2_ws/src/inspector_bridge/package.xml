@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+
+<!-- Python node between the robot's topics and actions and the backend's WebSocket -->
+<package format="3">
+  <name>inspector_bridge</name>
+  <version>0.0.0</version>
+  <description>Connects the robot to the backend, which stores its runs and gives it tasks</description>
+  <maintainer email="Donafuwa@outlook.com">David Onafuwa</maintainer>
+  <license>MIT</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>action_msgs</exec_depend>
+  <exec_depend>inspector_interfaces</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>nav2_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>tf2_ros_py</exec_depend>
+  <exec_depend>unique_identifier_msgs</exec_depend>
+  <exec_depend>python3-websockets</exec_depend>
+
+  <test_depend>ament_flake8</test_depend>
+  <test_depend>ament_pep257</test_depend>
+  <test_depend>domain_coordinator</test_depend>
+  <test_depend>geometry_msgs</test_depend>
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

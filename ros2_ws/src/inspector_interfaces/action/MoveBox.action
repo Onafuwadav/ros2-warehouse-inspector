@@ -19,6 +19,8 @@ uint8 CANCELED=6      # stopped where it was, message says where a box it had pi
 uint8 ARM_FAILED=7    # the arm may be stretched out, so fold_arm has to work before any drive
 uint8 outcome
 string message
+string colour         # As in the goal, for those who did not send it
+string destination
 string source         # Station the box was picked from, empty if none was for certain
 uint32 pick_attempts  # Grasps tried over the whole mission
 float64 duration_s
