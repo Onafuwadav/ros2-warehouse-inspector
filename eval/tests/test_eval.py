@@ -570,16 +570,12 @@ def test_localisation_summary(tmp_path, monkeypatch, capsys):
         'localization_error.py', 'old', 'new', '--runs', '2', '--runs-dir', str(tmp_path)])
     localization_error.main()
     metrics = json.loads((tmp_path / 'results' / 'localization_error.json').read_text())['metrics']
-    rows = {row.pop('source'): row for row in metrics['sources']}
-    assert rows == {
-        'wheel_odom': {'laps': 2, 'unfinished_laps': 2, 'rms_cm': 7.1, 'max_cm': 10.0,
-                       'mean_end_cm': 10.0, 'rms_heading_deg': 0.0},
-        'ekf_odom': {'laps': 2, 'unfinished_laps': 2, 'rms_cm': 0.0, 'max_cm': 0.0,
-                     'mean_end_cm': 0.0, 'rms_heading_deg': 0.0},
-        'old': {'laps': 1, 'unfinished_laps': 1, 'rms_cm': 30.0, 'max_cm': 30.0,
-                'mean_end_cm': 30.0, 'rms_heading_deg': 0.0},
-        'new': {'laps': 1, 'unfinished_laps': 1, 'rms_cm': 7.0, 'max_cm': 7.0,
-                'mean_end_cm': 7.0, 'rms_heading_deg': 0.0}}
+    wheels = {'rms_cm': 7.1, 'max_cm': 10.0, 'mean_end_cm': 10.0, 'rms_heading_deg': 0.0}
+    ekf = {'rms_cm': 0.0, 'max_cm': 0.0, 'mean_end_cm': 0.0, 'rms_heading_deg': 0.0}
+    assert metrics['setups'] == [
+        {'setup': setup, 'laps': 1, 'unfinished_laps': 1, 'wheel_odom': wheels, 'ekf_odom': ekf,
+         'nav2_pose': {'rms_cm': off, 'max_cm': off, 'mean_end_cm': off, 'rms_heading_deg': 0.0}}
+        for setup, off in (('old', 30.0), ('new', 7.0))]
     table = common.read_csv(tmp_path / 'results' / 'localization_error.csv')
     assert [(row['run'], row['source']) for row in table[2:5]] == [
         ('old_02', 'nav2_pose'), ('new_02', 'wheel_odom'), ('new_02', 'ekf_odom')]
@@ -588,9 +584,8 @@ def test_localisation_summary(tmp_path, monkeypatch, capsys):
 def test_localisation_summary_joins_laps_by_their_squares():
     laps = [{'rms_cm': 1.0, 'max_cm': 9.0, 'end_cm': 2.0, 'rms_heading_deg': 0.3},
             {'rms_cm': 7.0, 'max_cm': 8.0, 'end_cm': 3.0, 'rms_heading_deg': 0.4}]
-    assert localization_error.summarise('new', laps, 1) == {
-        'source': 'new', 'laps': 2, 'unfinished_laps': 1, 'rms_cm': 5.0, 'max_cm': 9.0,
-        'mean_end_cm': 2.5, 'rms_heading_deg': 0.35}
+    assert localization_error.summarise(laps) == {
+        'rms_cm': 5.0, 'max_cm': 9.0, 'mean_end_cm': 2.5, 'rms_heading_deg': 0.35}
 
 
 @pytest.mark.parametrize('options, change, reason', [
@@ -800,9 +795,10 @@ def test_measuring_restarts_the_robot_for_each_setup(tmp_path):
     assert log == [
         INSPECTION, 'eval/run_laps.sh 5 untuned_', *STOPPED,
         ROBOT + ' camera:=false ekf:=false', INSPECTION, 'eval/run_laps.sh 5 wheels_', *STOPPED,
-        ROBOT + ' camera:=false', INSPECTION, 'eval/run_laps.sh 5 tuned_',
-        'eval/localization_error.py untuned wheels tuned --runs 5', 'eval/update_readme.py',
-        *STOPPED]
+        ROBOT + ' camera:=false', INSPECTION, 'eval/run_laps.sh 5 tuned_', *STOPPED,
+        ROBOT + ' camera:=false controller:=policy', INSPECTION, 'eval/run_laps.sh 5 network_',
+        'eval/localization_error.py untuned wheels tuned network --runs 5',
+        'eval/update_readme.py', *STOPPED]
 
 
 def test_every_table_is_measured_without_naming_a_step(tmp_path):
@@ -814,7 +810,7 @@ def test_every_table_is_measured_without_naming_a_step(tmp_path):
         *['eval/run_blur_sweep.sh'] * 2, 'eval/nav_success.py', 'eval/detection_rate.py',
         'eval/perception_latency.py', fill_in,
         'eval/capture_frames.py', 'eval/focus_vs_blur.py', fill_in,
-        *['eval/run_laps.sh'] * 3, 'eval/localization_error.py', fill_in,
+        *['eval/run_laps.sh'] * 4, 'eval/localization_error.py', fill_in,
         *['eval/run_laps.sh'] * 3, 'eval/compare_controllers.py', fill_in,
         'eval/run_deliveries.py', 'eval/delivery_success.py', fill_in]
     assert all((common.REPO_ROOT / script).exists() for script in ran)
@@ -1197,8 +1193,9 @@ def test_every_summary_fits_its_readme_table(tmp_path):
     assert '| Get from a named shelf | 3 | 66.7 | 33.3 | 100.0 | 1.5 | 2.0 | 1 |' in text
     assert '| **All** | 4 | 50.0 | 33.3 | 100.0 | 1.5 | 2.0 | 1 |' in text
 
-    source = {'source': 'untuned', 'laps': 5, 'unfinished_laps': 1, 'rms_cm': 6.8, 'max_cm': 19.6,
-              'mean_end_cm': 4.0, 'rms_heading_deg': 1.2}
-    text = update_readme.localization_body({'sources': [source, dict(source, source='other')]})
-    assert 'on the wheels alone | 5 | 1 | 6.8 | 19.6 | 4.0 | 1.2 |' in text
+    errors = {'rms_cm': 1.9, 'max_cm': 4.9, 'rms_heading_deg': 0.2}
+    setup = {'setup': 'untuned', 'laps': 5, 'unfinished_laps': 1, 'wheel_odom': {'rms_cm': 13.5},
+             'ekf_odom': {'rms_cm': 12.7}, 'nav2_pose': errors}
+    text = update_readme.localization_body({'setups': [setup, dict(setup, setup='other')]})
+    assert 'old settings, no EKF | 5 | 1 | 13.5 | 12.7 | 1.9 | 4.9 | 0.2 |' in text
     assert '| other | 5 | 1 |' in text

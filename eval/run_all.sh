@@ -153,7 +153,9 @@ localisation() {
   drive eval/run_laps.sh 5 wheels_
   start_robot camera:=false
   drive eval/run_laps.sh 5 tuned_
-  python3 eval/localization_error.py untuned wheels tuned --runs 5
+  start_robot camera:=false controller:=policy
+  drive eval/run_laps.sh 5 network_
+  python3 eval/localization_error.py untuned wheels tuned network --runs 5
 }
 
 controllers() {

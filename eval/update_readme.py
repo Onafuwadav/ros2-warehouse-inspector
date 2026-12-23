@@ -81,22 +81,22 @@ CONTROLLER_NAMES = {
     'nav2': 'Nav2', 'imitation': 'Imitation', 'reinforcement': 'Reinforcement learning'}
 
 LOCALIZATION_COLS = [
-    ('source', 'Position from'),
+    ('setup', 'Patrols with'),
     ('laps', 'Laps'),
     ('unfinished_laps', 'Unfinished laps'),
-    ('rms_cm', 'Typical error, RMS (cm)'),
-    ('max_cm', 'Worst error (cm)'),
-    ('mean_end_cm', 'Error at the end of a lap (cm)'),
-    ('rms_heading_deg', 'Typical heading error, RMS (degrees)'),
+    ('wheels', 'Wheels alone, RMS error (cm)'),
+    ('ekf', 'Wheels and gyro (EKF), RMS error (cm)'),
+    ('nav2', 'Position Nav2 uses, RMS error (cm)'),
+    ('nav2_max', 'Position Nav2 uses, worst error (cm)'),
+    ('nav2_heading', 'Heading Nav2 uses, RMS error (degrees)'),
 ]
 
-# How the README names the pose sources and laps of eval/localization_error.py
-SOURCE_NAMES = {
-    'wheel_odom': 'Wheels alone',
-    'ekf_odom': 'Wheels and gyro (EKF)',
-    'untuned': 'AMCL with its old settings, on the wheels alone',
-    'wheels': 'AMCL with its new settings, on the wheels alone',
-    'tuned': '**AMCL with its new settings, on the EKF: as the robot drives now**',
+# How the README names the setups of eval/localization_error.py
+SETUP_NAMES = {
+    'untuned': "Nav2 driving, AMCL's old settings, no EKF",
+    'wheels': "Nav2 driving, AMCL's new settings, no EKF",
+    'tuned': "**Nav2 driving, AMCL's new settings and the EKF**",
+    'network': "**Trained network driving, AMCL's new settings and the EKF**",
 }
 
 # How the README names the scenarios of eval/run_deliveries.py
@@ -154,8 +154,11 @@ def learning_body(metrics: dict) -> str:
 
 
 def localization_body(metrics: dict) -> str:
-    return table([dict(r, source=SOURCE_NAMES.get(r['source'], r['source']))
-                  for r in metrics['sources']], LOCALIZATION_COLS)
+    return table([dict(
+        r, setup=SETUP_NAMES.get(r['setup'], r['setup']), wheels=r['wheel_odom']['rms_cm'],
+        ekf=r['ekf_odom']['rms_cm'], nav2=r['nav2_pose']['rms_cm'],
+        nav2_max=r['nav2_pose']['max_cm'], nav2_heading=r['nav2_pose']['rms_heading_deg'])
+        for r in metrics['setups']], LOCALIZATION_COLS)
 
 
 # README marker name -> results file and the function that turns its metrics into Markdown

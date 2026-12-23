@@ -1,10 +1,9 @@
 # Compare pose estimates with Gazebo's true pose, written to results/localization_error.json
 
-# Reads the laps of eval/run_laps.sh, one prefix per localisation setup. The odometry is averaged
-# over all of them, since the setups only change what is made of it
+# Reads the laps of eval/run_laps.sh, one prefix per localisation setup
 
 # Start from root:
-#   python3 eval/localization_error.py untuned wheels tuned --runs 5
+#   python3 eval/localization_error.py untuned wheels tuned network --runs 5
 
 import argparse
 import math
@@ -16,7 +15,8 @@ from common import (
 import numpy as np
 
 ODOMETRY = ('wheel_odom', 'ekf_odom')
-TABLES = (*ODOMETRY, 'nav2_pose', 'ground_truth')
+SOURCES = (*ODOMETRY, 'nav2_pose')
+TABLES = (*SOURCES, 'ground_truth')
 
 
 # angles (rad) -> the same angles between -pi and pi
@@ -72,7 +72,7 @@ def lap_errors(lap: pathlib.Path, spawn: dict) -> dict:
         if not rows:
             raise SystemExit(f'{lap.name} has no poses in {name}.csv, so record it again')
     lap_result = {}
-    for name in (*ODOMETRY, 'nav2_pose'):
+    for name in SOURCES:
         try:
             estimated, true = align(tables[name], tables['ground_truth'])
         except ValueError as e:
@@ -85,17 +85,15 @@ def lap_errors(lap: pathlib.Path, spawn: dict) -> dict:
     return lap_result
 
 
-# name of a pose source, its errors in every finished lap, and number of unfinished ones -> one row
-# All laps count the same
-def summarise(source: str, laps: list, unfinished: int) -> dict:
-    mean_square = {key: float(np.mean([lap[key] ** 2 for lap in laps]))
-                   for key in ('rms_cm', 'rms_heading_deg')}
+# errors of one pose source in every finished lap -> one summary, all laps count the same
+def summarise(laps: list) -> dict:
+    def rms(key):
+        return math.sqrt(np.mean([lap[key] ** 2 for lap in laps]))
     return {
-        'source': source, 'laps': len(laps), 'unfinished_laps': unfinished,
-        'rms_cm': round(math.sqrt(mean_square['rms_cm']), 1),
+        'rms_cm': round(rms('rms_cm'), 1),
         'max_cm': round(max(lap['max_cm'] for lap in laps), 1),
         'mean_end_cm': round(float(np.mean([lap['end_cm'] for lap in laps])), 1),
-        'rms_heading_deg': round(math.sqrt(mean_square['rms_heading_deg']), 2)}
+        'rms_heading_deg': round(rms('rms_heading_deg'), 2)}
 
 
 def main():
@@ -110,25 +108,22 @@ def main():
         parser.error('each setup can only be named once')
 
     spawn = load_spawn_pose()
-    all_runs, laps, unfinished, table = [], {}, {}, []
+    all_runs, summaries, table = [], [], []
     for setup in args.setups:
         runs = newest_laps(setup, args.runs, TABLES, args.runs_dir)
         finished = [run for run in runs if is_finished(run)]
         if not finished:
             raise SystemExit(f'{setup} did not finish any of its {len(runs)} laps')
         all_runs += runs
-        unfinished[setup] = len(runs) - len(finished)
-        laps[setup] = [lap_errors(run, spawn) for run in finished]
+        laps = [lap_errors(run, spawn) for run in finished]
+        summaries.append({
+            'setup': setup, 'laps': len(laps), 'unfinished_laps': len(runs) - len(laps),
+            **{source: summarise([lap[source] for lap in laps]) for source in SOURCES}})
         table += [{'run': run.name, 'source': source, **result}
-                  for run, lap in zip(finished, laps[setup]) for source, result in lap.items()]
+                  for run, lap in zip(finished, laps) for source, result in lap.items()]
 
-    every_lap = [lap for setup in args.setups for lap in laps[setup]]
-    sources = [summarise(name, [lap[name] for lap in every_lap], sum(unfinished.values()))
-               for name in ODOMETRY]
-    sources += [summarise(setup, [lap['nav2_pose'] for lap in laps[setup]], unfinished[setup])
-                for setup in args.setups]
     out = write_result(
-        'localization_error', metadata(__file__, all_runs), {'sources': sources}, table)
+        'localization_error', metadata(__file__, all_runs), {'setups': summaries}, table)
     print(f'wrote {rel(out)}')
 
 
