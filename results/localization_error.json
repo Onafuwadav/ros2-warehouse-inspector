@@ -1,8 +1,8 @@
 {
   "meta": {
     "script": "eval/localization_error.py",
-    "git_sha": "8fbc129",
-    "generated_utc": "2026-12-23T12:57:53+00:00",
+    "git_sha": "cfb93e9",
+    "generated_utc": "2026-12-23T13:04:30+00:00",
     "environment": "simulation",
     "runs": [
       "eval/runs/untuned_01",
@@ -31,6 +31,7 @@
     "setups": [
       {
         "setup": "untuned",
+        "controller": "nav2",
         "laps": 5,
         "unfinished_laps": 0,
         "wheel_odom": {
@@ -54,6 +55,7 @@
       },
       {
         "setup": "wheels",
+        "controller": "nav2",
         "laps": 5,
         "unfinished_laps": 0,
         "wheel_odom": {
@@ -77,6 +79,7 @@
       },
       {
         "setup": "tuned",
+        "controller": "nav2",
         "laps": 5,
         "unfinished_laps": 0,
         "wheel_odom": {
@@ -100,6 +103,7 @@
       },
       {
         "setup": "network",
+        "controller": "reinforcement",
         "laps": 5,
         "unfinished_laps": 0,
         "wheel_odom": {

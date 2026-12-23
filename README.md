@@ -395,14 +395,14 @@ AMCL's new settings cut the error of the position Nav2 uses from 7.7 cm to 1.9 c
 The EKF matters most when the reinforcement learning network drives, where the wheels alone get much further off, 72 cm against 15 cm with the gyro. While Nav2 drives the two are about level, and AMCL makes up for either of them. The network was not measured without the EKF. The gyro's constant error of 0.3 degrees a minute is an assumption, so a real robot can do better or worse
 
 <!-- results:localization:start -->
-| Patrols with | Laps | Unfinished laps | Wheels alone, RMS error (cm) | Wheels and gyro (EKF), RMS error (cm) | Position Nav2 uses, RMS error (cm) | Position Nav2 uses, worst error (cm) | Heading Nav2 uses, RMS error (degrees) |
-|---|---|---|---|---|---|---|---|
-| Nav2 driving, AMCL's old settings, no EKF | 5 | 0 | 16.1 | 13.8 | 7.7 | 22.9 | 1.12 |
-| Nav2 driving, AMCL's new settings, no EKF | 5 | 0 | 12.5 | 12.0 | 1.9 | 5.4 | 0.16 |
-| **Nav2 driving, AMCL's new settings and the EKF** | 5 | 0 | 11.6 | 12.1 | 1.9 | 4.9 | 0.15 |
-| **Trained network driving, AMCL's new settings and the EKF** | 5 | 0 | 72.1 | 14.9 | 2.0 | 6.0 | 0.22 |
+| Localisation | Driven by | Laps | Unfinished laps | Wheels alone, RMS error (cm) | Wheels and gyro (EKF), RMS error (cm) | Position Nav2 uses, RMS error (cm) | Position Nav2 uses, worst error (cm) | Heading Nav2 uses, RMS error (degrees) |
+|---|---|---|---|---|---|---|---|---|
+| AMCL's old settings, no EKF | Nav2 | 5 | 0 | 16.1 | 13.8 | 7.7 | 22.9 | 1.12 |
+| AMCL's new settings, no EKF | Nav2 | 5 | 0 | 12.5 | 12.0 | 1.9 | 5.4 | 0.16 |
+| **AMCL's new settings and the EKF** | Nav2 | 5 | 0 | 11.6 | 12.1 | 1.9 | 4.9 | 0.15 |
+| **AMCL's new settings and the EKF** | Reinforcement learning | 5 | 0 | 72.1 | 14.9 | 2.0 | 6.0 | 0.22 |
 
-_From `eval/localization_error.py` at commit `8fbc129`_
+_From `eval/localization_error.py` at commit `cfb93e9`_
 <!-- results:localization:end -->
 
 </details>
