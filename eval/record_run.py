@@ -19,6 +19,7 @@ import datetime as dt
 import math
 import pathlib
 import signal
+import threading
 
 from common import rel, RUNS_DIR, stamp_s
 from geometry_msgs.msg import PoseWithCovarianceStamped
@@ -26,7 +27,7 @@ from inspector_interfaces.msg import FocusScore, InspectionResult, MarkerDetecti
 from nav_msgs.msg import Odometry
 import numpy as np
 import rclpy
-from rclpy.executors import ExternalShutdownException
+from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.parameter_client import AsyncParameterClient
@@ -151,7 +152,9 @@ class Recorder(Node):
 
 
 def main():
-    signal.signal(signal.SIGINT, signal.default_int_handler)
+    # Ctrl+C waits until a message is written, halfway through one it would end in an error
+    asked_to_end = threading.Event()
+    signal.signal(signal.SIGINT, lambda *_: asked_to_end.set())
 
     parser = argparse.ArgumentParser(description='Record run to CSV files in eval/runs/<run_id>')
     parser.add_argument('--run-id', default=dt.datetime.now().strftime('%Y%m%d-%H%M%S'))
@@ -160,8 +163,11 @@ def main():
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = Recorder(RUNS_DIR / args.run_id)
     try:
-        rclpy.spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
+        executor = SingleThreadedExecutor()
+        executor.add_node(node)
+        while not asked_to_end.is_set():
+            executor.spin_once(timeout_sec=0.2)
+    except ExternalShutdownException:
         pass
     finally:
         node.close()

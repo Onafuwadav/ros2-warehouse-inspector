@@ -8,6 +8,7 @@ import json
 import math
 import os
 import pathlib
+import signal
 import subprocess
 import sys
 import time
@@ -325,6 +326,24 @@ def test_results_scripts_read_what_the_recorder_writes(
     assert lap.odometry[0]['x'] == '1.5'
     stages = perception_latency.compute(runs, 10.0)['stages']
     assert [stage['mean_ms'] for stage in stages] == [5.0, 1.0, 2.0]
+
+
+def test_ctrl_c_lets_the_recorder_finish_a_message(tmp_path, monkeypatch):
+    finished = []
+
+    def message(self, timeout_sec):
+        os.kill(os.getpid(), signal.SIGINT)
+        finished.append(timeout_sec)
+    monkeypatch.setattr(record_run, 'RUNS_DIR', tmp_path)
+    monkeypatch.setattr(record_run.SingleThreadedExecutor, 'spin_once', message)
+    monkeypatch.setattr(sys, 'argv', ['record_run.py', '--run-id', 'lap1'])
+    before = signal.getsignal(signal.SIGINT)
+    try:
+        record_run.main()
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert len(finished) == 1
+    assert (tmp_path / 'lap1' / 'room.csv').read_text().startswith('stamp')
 
 
 # 8 beams 45 degrees apart starting straight ahead, all 3 m long except the given one
