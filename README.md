@@ -208,7 +208,7 @@ python3 learning/record_demos.py --run-id demo_01 --drives 30 --seed 1
 ```bash
 .venv/bin/python learning/train_rl.py --seed 1
 ```
-Then stop navigation and start it again with your own network
+Then stop navigation and start it again with your own network. Laps only record the file name of the network, so give yours another name with `--output` to compare it with the one in this repo
 ```bash
 ros2 launch inspector_bringup navigation.launch.py controller:=policy model:=learning/models/reinforcement.onnx
 ```

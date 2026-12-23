@@ -2,12 +2,14 @@
 
 import math
 
+from demo_files import CONFIG_DIR
 from gymnasium.utils.env_checker import check_env
-from inspector_learning.observation import MAX_SPEED, OBSERVATION_SIZE
+from inspector_learning.observation import goal_ahead, MAX_SPEED, OBSERVATION_SIZE, path_ahead
 import numpy as np
 import pytest
 import warehouse_env
 from warehouse_env import Drive, WarehouseEnv
+import yaml
 
 
 # environment, start and goal -> the same with that drive under way, without errors or delay
@@ -66,7 +68,7 @@ def test_drives_differ_and_some_start_in_hard_places(env):
         errors.add(env.drive.position_error_m > warehouse_env.POSITION_ERROR_M / 2)
         delays.add(env.drive.delay_steps)
     assert errors == {True, False}
-    assert delays == {0, 1, 2}
+    assert delays == set(range(warehouse_env.MAX_DELAY_STEPS + 1))
     assert 15 < tight < 45
     assert 10 < near < 35
 
@@ -115,6 +117,41 @@ def test_heading_counts_too(env):
     assert env._pose[2] == pytest.approx(1.5 - warehouse_env.GOAL_RAD, abs=0.1)
 
 
+def test_goal_counts_as_reached_when_nav2_says_so():
+    settings = yaml.safe_load((CONFIG_DIR / 'nav2_params.yaml').read_text())
+    checker = settings['controller_server']['ros__parameters']['general_goal_checker']
+    assert checker['stateful']
+    assert checker['xy_goal_tolerance'] == warehouse_env.GOAL_M
+    assert checker['yaw_goal_tolerance'] == warehouse_env.GOAL_RAD
+
+
+# What the robot is paid for goes by where it is, and what it sees by where it believes it is
+def test_position_error_misleads_the_robot_only(env):
+    begin(env, (2.4, 0.5, 0.0), (5.0, 0.0, 0.0))
+    error = np.array([0.08, -0.06, 0.1])
+    env._error = error
+    # So that the next step brings a new path
+    env._steps = warehouse_env.PLAN_STEPS - 1
+    before = env._warehouse.to_go((2.4, 0.5), (5.0, 0.0))
+    observation, reward, _, _, info = env.step(np.zeros(2))
+    believed = np.array([2.4, 0.5, 0.0]) + error
+    assert env._path == pytest.approx(env._warehouse.plan(believed[:2], (5.0, 0.0)))
+    ahead = path_ahead(env._path, believed)
+    goal = goal_ahead((5.0, 0.0, 0.0), believed)
+    assert observation == pytest.approx(warehouse_env.observe(env._sectors, ahead, goal))
+    # The shelf begins 0.9 m from the middle of the room, and the robot stood still
+    assert info['least_room_m'] == pytest.approx(0.4 - warehouse_env.ROBOT_RADIUS_M)
+    assert env._to_go == before
+    assert reward == pytest.approx(-warehouse_env.TIME_COST)
+
+
+@pytest.mark.parametrize('room_m, share', [(0.13, 0.0), (0.06, 0.25), (0.03, 0.5625)])
+def test_being_close_to_a_shelf_costs(env, room_m, share):
+    begin(env, (2.4, 0.9 - warehouse_env.ROBOT_RADIUS_M - room_m, 0.0), (5.0, 0.0, 0.0))
+    reward = env.step(np.zeros(2))[1]
+    assert reward == pytest.approx(-warehouse_env.TIME_COST - warehouse_env.ROOM_COST * share)
+
+
 def test_drive_ends_after_the_time_limit(env):
     begin(env, (-0.5, 0.0, 0.0), (0.5, 0.0, 0.0))
     rows = drive_on(env, (0.0, 0.0))
@@ -124,7 +161,7 @@ def test_drive_ends_after_the_time_limit(env):
 
 def test_touching_a_shelf_ends_the_drive_and_costs(env, monkeypatch):
     # Without the collision monitor, which would stop the robot before that
-    monkeypatch.setattr(warehouse_env, 'slow_down', lambda ranges, speed: speed)
+    monkeypatch.setattr(warehouse_env, 'slow_down', lambda ranges, speed, moved: speed)
     begin(env, (2.4, 0.4, math.pi / 2), (2.4, 2.3, 0.0))
     rows = drive_on(env, (1.0, 0.0))
     assert rows[-1][2] and not rows[-1][4]['is_success']

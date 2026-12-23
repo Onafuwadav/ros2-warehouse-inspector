@@ -125,7 +125,7 @@ def test_network_is_let_go_and_checked_in_time(monkeypatch):
 
 def test_learning_rate_falls_to_zero():
     assert train_rl.learning_rate(1.0) == train_rl.LEARNING_RATE
-    assert train_rl.learning_rate(0.0) == 0.0
+    assert train_rl.learning_rate(0.0) == train_rl.learning_rate(-0.01) == 0.0
 
 
 def test_script_trains_on_and_compares(small, monkeypatch, tmp_path, capfd):

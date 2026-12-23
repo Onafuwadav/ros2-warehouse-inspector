@@ -7,6 +7,7 @@ import pathlib
 import xml.etree.ElementTree as ElementTree
 
 from demo_files import CONFIG_DIR, REPO_ROOT
+from inspector_learning.observation import to_robot
 import numpy as np
 from scipy.ndimage import uniform_filter1d
 from scipy.sparse import coo_matrix
@@ -184,10 +185,11 @@ class Warehouse:
         return np.minimum(ranges.min(axis=0), LASER_MAX_M)
 
 
-# scan (m) and speed (m/s, rad/s) -> the speed, slowed down like Nav2's collision monitor does
+# scan (m), speed (m/s, rad/s), x, y, yaw moved since the scan -> speed after the collision monitor
 # With something closer than MONITOR_RADIUS_M all motion is blocked, also away from it
-def slow_down(ranges: np.ndarray, speed: np.ndarray) -> np.ndarray:
+def slow_down(ranges: np.ndarray, speed: np.ndarray, moved) -> np.ndarray:
     points = np.stack([ranges * np.cos(BEAMS) + LASER_AHEAD_M, ranges * np.sin(BEAMS)], axis=1)
+    points = to_robot(points, moved)
     # Points further away than the robot gets in that time cannot matter
     reach = MONITOR_RADIUS_M + abs(speed[0]) * MONITOR_AHEAD_S
     points = points[np.hypot(*points.T) <= reach]

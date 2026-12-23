@@ -18,7 +18,7 @@ STEP_S = 0.1
 # Every so many steps there is a new laser scan, and a new path
 SCAN_STEPS = 2
 PLAN_STEPS = 10
-# Longest drive before it counts as failed (s), the longest way at top speed takes 60 s
+# Longest drive before it counts as failed (s), the longest way at top speed takes almost 70 s
 TIME_LIMIT_S = 90.0
 # When Nav2 calls a goal reached (m, rad)
 GOAL_M = 0.05
@@ -42,8 +42,8 @@ POSITION_ERROR_M = 0.05
 HEADING_ERROR_RAD = 0.02
 # Time at top speed in which the error becomes another one, it stays while the robot stands (s)
 ERROR_TIME_S = 5.0
-# Most steps between a command and the wheels
-MAX_DELAY_STEPS = 2
+# Most steps between a command and the wheels, which stands for all that is late on the robot
+MAX_DELAY_STEPS = 4
 
 # What the robot is paid for: metres nearer, reaching the goal, and what it costs to touch a box
 PROGRESS_REWARD = 1.0
@@ -51,7 +51,7 @@ GOAL_REWARD = 2.0
 TOUCH_COST = 10.0
 # Cost of every step, and of being closer to a box than ROOM_M, most when it touches
 TIME_COST = 0.02
-ROOM_COST = 0.1
+ROOM_COST = 0.2
 ROOM_M = 0.12
 # Cost of changing the turning speed all the way
 TURN_CHANGE_COST = 0.02
@@ -144,6 +144,7 @@ class WarehouseEnv(gymnasium.Env):
     def _sense(self):
         self._believed = self._pose + self._error
         if self._steps % SCAN_STEPS == 0:
+            self._scan_pose = self._pose.copy()
             ranges = self._warehouse.scan(self._pose)
             self._ranges = ranges + self.np_random.normal(0.0, LASER_NOISE_M, len(ranges))
             self._sectors = bin_scan(self._ranges)
@@ -171,7 +172,8 @@ class WarehouseEnv(gymnasium.Env):
         action = np.clip(np.asarray(action, dtype=float), -1.0, 1.0)
         self._speed = limit_change(action * MAX_SPEED, self._speed, self._max_accel, STEP_S)
         self._commands.append(self._speed)
-        self._move(slow_down(self._ranges, self._commands.pop(0)))
+        moved = goal_ahead(self._pose, self._scan_pose)
+        self._move(slow_down(self._ranges, self._commands.pop(0), moved))
         self._steps += 1
         self._sense()
 

@@ -115,8 +115,26 @@ def test_routes_are_not_kept_forever(room, monkeypatch):
     # Too close already, so that it cannot even turn or back away
     (1.8, (0.26, 0.0), 0.0), (1.8, (0.0, 1.0), 0.0), (1.8, (-0.26, 0.0), 0.0)])
 def test_robot_slows_down_before_a_wall(room, x, speed, share):
-    slowed = slow_down(room.scan((x, 0.0, 0.0)), np.array(speed))
+    slowed = slow_down(room.scan((x, 0.0, 0.0)), np.array(speed), np.zeros(3))
     assert slowed == pytest.approx(np.array(speed) * share, abs=1e-6)
+
+
+# Scanned further away, and turned by a quarter, before it came to 5 cm from the wall
+@pytest.mark.parametrize('scanned_at, moved', [
+    ((1.62, 0.0, 0.0), (0.1, 0.0, 0.0)), ((1.72, 0.0, -math.pi / 2), (0.0, 0.0, math.pi / 2))])
+def test_robot_slows_down_by_where_it_is_now(room, scanned_at, moved):
+    slowed = slow_down(room.scan(scanned_at), np.array([0.26, 0.0]), moved)
+    assert slowed == pytest.approx((0.26 / 12, 0.0), abs=1e-6)
+
+
+# Free cells cost 50 and Nav2 adds up to 0.8 of the 252 that the edge of the robot costs
+def test_way_beside_a_wall_is_dearer(room, tmp_path):
+    assert room.to_go((-0.5, 0.0), (0.5, 0.0)) == pytest.approx(1.0)
+    # In the middle of a corridor of 0.55 m the robot has 5.5 cm of room
+    corridor = Warehouse(write_world(
+        tmp_path, BOX.format('0 0.775 0.5', 0, '4 1 1'), BOX.format('0 -0.775 0.5', 0, '4 1 1')))
+    cost = 50.0 + 0.8 * 252 * math.exp(-10.0 * 0.055)
+    assert corridor.to_go((-0.5, 0.0), (0.5, 0.0)) == pytest.approx(cost / 50.0)
 
 
 # The flat warehouse is only worth training in if it drives by Nav2's own numbers

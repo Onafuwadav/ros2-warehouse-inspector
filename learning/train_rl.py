@@ -78,8 +78,9 @@ def make_robot() -> WarehouseEnv:
 
 
 # share of the training that is left -> learning rate, which falls to zero
+# The last block of steps may run over the end, where that share is negative
 def learning_rate(left: float) -> float:
-    return LEARNING_RATE * left
+    return LEARNING_RATE * max(left, 0.0)
 
 
 # network, seed of each drive and settings of the environment -> rows for Score, one per drive
@@ -193,7 +194,9 @@ class KeepBest(BaseCallback):
 
 # Network file to start from, steps in all, seed, file for the best network, and worker processes
 def train(start: pathlib.Path, steps: int, seed: int, output: pathlib.Path, workers):
-    robots = VecNormalize(SubprocVecEnv([make_robot] * ROBOTS), norm_obs=False, gamma=DISCOUNT)
+    # Without the usual limit, which would hide how dear it is to touch something
+    robots = VecNormalize(SubprocVecEnv([make_robot] * ROBOTS), norm_obs=False,
+                          clip_reward=math.inf, gamma=DISCOUNT)
     try:
         model = PPO(
             SteeringPolicy, robots, learning_rate=learning_rate,
