@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import time
 
-from common import load_spawn_pose, load_waypoints, rel, RUNS_DIR, stamp_s
+from common import load_spawn_pose, load_waypoints, map_to_world, rel, RUNS_DIR, stamp_s
 import cv2
 from cv_bridge import CvBridge
 import rclpy
@@ -33,12 +33,6 @@ TIMEOUT_S = 30.0
 
 # A busy simulation sometimes misses one service call
 TELEPORT_TRIES = 3
-
-
-# map pose and spawn pose -> world pose (x, y, yaw), since the map frame starts at the spawn pose
-def map_to_world(x: float, y: float, yaw: float, spawn: dict) -> tuple:
-    c, s = math.cos(spawn['yaw']), math.sin(spawn['yaw'])
-    return (spawn['x'] + c * x - s * y, spawn['y'] + s * x + c * y, yaw + spawn['yaw'])
 
 
 # world pose (m, rad) -> robot moved there through the Gazebo set_pose service

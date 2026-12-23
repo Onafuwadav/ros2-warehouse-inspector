@@ -33,7 +33,9 @@ from rclpy.parameter import Parameter
 from rclpy.parameter_client import AsyncParameterClient
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
+from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
+from tf2_ros import Buffer, TransformException, TransformListener
 
 # Half the length and width of the robot with its wheels, around the laser at its centre (m)
 HALF_BODY_M = (0.1325, 0.153)
@@ -80,7 +82,7 @@ class Recorder(Node):
         writer('amcl_pose', ['stamp', 'x', 'y', 'yaw', 'var_x', 'var_y', 'var_yaw'])
         writer('room', ['stamp', 'room_m'])
         writer('controller', ['stamp', 'controller'])
-        for name in ('ekf_odom', 'wheel_odom'):
+        for name in ('ekf_odom', 'wheel_odom', 'ground_truth', 'nav2_pose'):
             writer(name, ['stamp', 'x', 'y', 'yaw'])
 
         self.create_subscription(InspectionResult, '/inspection_results', self._on_result, 50)
@@ -91,6 +93,11 @@ class Recorder(Node):
         self.create_subscription(Odometry, '/odometry/filtered',
                                  lambda m: self._on_odom('ekf_odom', m), 50)
         self.create_subscription(Odometry, '/odom', lambda m: self._on_odom('wheel_odom', m), 50)
+        self.create_subscription(Odometry, '/ground_truth',
+                                 lambda m: self._on_odom('ground_truth', m), 50)
+        self._transforms = Buffer()
+        self._listener = TransformListener(self._transforms, self)
+        self.create_timer(0.1, self._on_pose_timer)
         self._network = 'unknown network'
         self._policy = AsyncParameterClient(self, 'policy_node')
         self._ask = self.create_timer(0.5, self._ask_for_network)
@@ -145,6 +152,18 @@ class Recorder(Node):
     def _on_odom(self, name, m):
         p = m.pose.pose
         self._row(name, [stamp_s(m.header), p.position.x, p.position.y, yaw(p.orientation)])
+
+    # The pose Nav2 drives by, which is AMCL's correction of about 1 s ago on top of the odometry
+    # AMCL dates its corrections 1 s ahead, so that nobody has to wait for them
+    def _on_pose_timer(self):
+        try:
+            pose = self._transforms.lookup_transform('map', 'base_footprint', Time())
+        except TransformException:
+            # Not localised yet
+            return
+        place = pose.transform.translation
+        self._row('nav2_pose', [stamp_s(pose.header), place.x, place.y,
+                                yaw(pose.transform.rotation)])
 
     def close(self):
         for f in self._files:

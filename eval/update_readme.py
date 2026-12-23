@@ -80,6 +80,25 @@ LEARNING_COLS = [
 CONTROLLER_NAMES = {
     'nav2': 'Nav2', 'imitation': 'Imitation', 'reinforcement': 'Reinforcement learning'}
 
+LOCALIZATION_COLS = [
+    ('source', 'Position from'),
+    ('laps', 'Laps'),
+    ('unfinished_laps', 'Unfinished laps'),
+    ('rms_cm', 'Typical error, RMS (cm)'),
+    ('max_cm', 'Worst error (cm)'),
+    ('mean_end_cm', 'Error at the end of a lap (cm)'),
+    ('rms_heading_deg', 'Typical heading error, RMS (degrees)'),
+]
+
+# How the README names the pose sources and laps of eval/localization_error.py
+SOURCE_NAMES = {
+    'wheel_odom': 'Wheels alone',
+    'ekf_odom': 'Wheels and gyro (EKF)',
+    'untuned': 'AMCL as before, on the wheels alone',
+    'wheels': 'Tuned AMCL on the wheels alone',
+    'tuned': '**Tuned AMCL on the EKF, as the robot drives now**',
+}
+
 # How the README names the scenarios of eval/run_deliveries.py
 SCENARIO_NAMES = {
     'get': 'Get from a named shelf',
@@ -133,6 +152,11 @@ def learning_body(metrics: dict) -> str:
                   for r in metrics['controllers']], LEARNING_COLS)
 
 
+def localization_body(metrics: dict) -> str:
+    return table([dict(r, source=SOURCE_NAMES.get(r['source'], r['source']))
+                  for r in metrics['sources']], LOCALIZATION_COLS)
+
+
 # README marker name -> results file and the function that turns its metrics into Markdown
 SECTIONS = {
     'nav': ('nav_success', nav_body),
@@ -141,6 +165,7 @@ SECTIONS = {
     'latency': ('perception_latency', latency_body),
     'deliveries': ('delivery_success', delivery_body),
     'learning': ('learning', learning_body),
+    'localization': ('localization_error', localization_body),
 }
 
 

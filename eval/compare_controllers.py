@@ -8,12 +8,15 @@
 import argparse
 import math
 import pathlib
-import re
 from typing import NamedTuple
 
-from common import load_waypoints, metadata, read_csv, rel, RUNS_DIR, write_result
+from common import (
+    is_finished, load_waypoints, metadata, newest_laps, read_csv, rel, RUNS_DIR, write_result)
 import nav_success
 import numpy as np
+
+# Laps of an older recorder do not have these
+TABLES = ('room', 'controller')
 
 # Less room than this counts as touching, since the laser is only right to about 1 cm (m)
 TOUCHING_M = 0.01
@@ -30,26 +33,6 @@ class Lap(NamedTuple):
     results: list
     room: list
     odometry: list
-
-
-# controller, number of laps -> folders of its newest laps in name order, unfinished ones as well
-# Raises SystemExit if there are fewer laps, or if one was recorded without what is compared
-def newest_laps(controller: str, count: int, runs_dir: pathlib.Path) -> list:
-    # Numbers only, so that laps of nav2_slow are not taken for laps of nav2
-    name = re.compile(rf'(unfinished_)?{re.escape(controller)}_\d+')
-    laps = [lap for lap in runs_dir.glob('*') if name.fullmatch(lap.name)]
-    if len(laps) < count:
-        raise SystemExit(f'{controller} has {len(laps)} laps, not {count}')
-    for lap in laps:
-        for table in ('room.csv', 'controller.csv'):
-            if not (lap / table).exists():
-                raise SystemExit(f'{lap.name} has no {table}, so record it again')
-    newest = sorted(laps, key=lambda lap: (lap / 'room.csv').stat().st_mtime_ns)[-count:]
-    return sorted(newest)
-
-
-def is_finished(lap: pathlib.Path) -> bool:
-    return not lap.name.startswith('unfinished_')
 
 
 # Raises SystemExit if a finished lap is not whole, another controller drove, or data is missing
@@ -138,7 +121,7 @@ def main():
 
     all_runs, summaries, table = [], [], []
     for controller in args.controllers:
-        runs = newest_laps(controller, args.runs, args.runs_dir)
+        runs = newest_laps(controller, args.runs, TABLES, args.runs_dir)
         finished = [read_lap(run, controller) for run in runs if is_finished(run)]
         unfinished = [read_lap(run, controller) for run in runs if not is_finished(run)]
         if not finished:

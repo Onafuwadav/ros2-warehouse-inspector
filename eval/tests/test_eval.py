@@ -8,6 +8,7 @@ import json
 import math
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -21,9 +22,11 @@ import cv2
 import delivery_success
 import detection_rate
 import focus_vs_blur
+from geometry_msgs.msg import TransformStamped
 from inspector_interfaces.action import MoveBox
 from inspector_interfaces.msg import (
     FocusScore, InspectionResult, MarkerDetection, MarkerDetectionArray)
+import localization_error
 from nav_msgs.msg import Odometry
 import nav_success
 import numpy as np
@@ -215,7 +218,7 @@ def test_latency_counts_dropped_frames_and_skips_pose_without_marker(tmp_path):
 def test_map_to_world_turns_with_the_spawn_pose():
     # Spawned at (1, 2) facing world +y, 3 m ahead in the map is 3 m along world +y
     spawn = {'x': 1.0, 'y': 2.0, 'yaw': 1.5707963267948966}
-    x, y, yaw = capture_frames.map_to_world(3.0, 0.0, 0.5, spawn)
+    x, y, yaw = common.map_to_world(3.0, 0.0, 0.5, spawn)
     assert (x, y) == pytest.approx((1.0, 5.0))
     assert yaw == pytest.approx(0.5 + 1.5707963267948966)
 
@@ -309,6 +312,16 @@ def test_results_scripts_read_what_the_recorder_writes(
         odometry.pose.pose.position.x = 1.5
         recorder._on_odom('wheel_odom', odometry)
         recorder._on_scan(LaserScan(ranges=[1.1325], angle_increment=0.1))
+        # Nothing is written before the robot knows where it is
+        recorder._on_pose_timer()
+        for parent, child in (('map', 'odom'), ('odom', 'base_footprint')):
+            transform = TransformStamped(child_frame_id=child)
+            transform.header.frame_id = parent
+            transform.header.stamp.sec = 7
+            transform.transform.translation.x = 1.25
+            transform.transform.rotation.w = 1.0
+            recorder._transforms.set_transform(transform, 'test')
+        recorder._on_pose_timer()
         recorder._on_det(MarkerDetectionArray(
             detections=[MarkerDetection(marker_id=3)], detect_time_ms=5.0, pose_time_ms=1.0))
     finally:
@@ -324,6 +337,8 @@ def test_results_scripts_read_what_the_recorder_writes(
     lap = compare_controllers.read_lap(runs[0], controller)
     assert compare_controllers.least_room_cm(lap.room) == 100.0
     assert lap.odometry[0]['x'] == '1.5'
+    assert [list(row.values()) for row in common.read_csv(runs[0] / 'nav2_pose.csv')] == [
+        ['7.0', '2.5', '0.0', '0.0']]
     stages = perception_latency.compute(runs, 10.0)['stages']
     assert [stage['mean_ms'] for stage in stages] == [5.0, 1.0, 2.0]
 
@@ -465,7 +480,7 @@ def test_lap_of_an_older_recorder_is_refused(tmp_path, tables, missing):
     for table in tables:
         (tmp_path / 'nav2_01' / table).touch()
     with pytest.raises(SystemExit, match=f'nav2_01 has no {missing}'):
-        compare_controllers.newest_laps('nav2', 1, tmp_path)
+        common.newest_laps('nav2', 1, compare_controllers.TABLES, tmp_path)
 
 
 def test_controller_named_twice_is_refused(monkeypatch, capsys):
@@ -473,6 +488,112 @@ def test_controller_named_twice_is_refused(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         compare_controllers.main()
     assert 'only be named once' in capsys.readouterr().err
+
+
+# (stamp, x, y, yaw) of each pose -> rows as read from a pose table
+def pose_rows(*rows):
+    return [dict(zip(('stamp', 'x', 'y', 'yaw'), map(str, row))) for row in rows]
+
+
+def test_true_pose_is_read_at_the_stamps_of_the_estimate():
+    # The robot turns through pi, and its first and last estimates have no true pose around them
+    truth = pose_rows((1, 0, 0, 3.0), (3, 2, 4, 3.2 - 2 * math.pi))
+    estimate = pose_rows((4, 9, 9, 0), (2, 1, 2, 0.5), (2, 1, 2, 0.5), (0, 9, 9, 0))
+    estimated, true = localization_error.align(estimate, truth)
+    assert estimated == pytest.approx(np.array([[1, 2, 0.5]]))
+    assert true == pytest.approx(np.array([[1, 2, 3.1]]))
+
+
+def test_estimate_without_a_true_pose_is_an_error():
+    with pytest.raises(ValueError, match='never recorded at the same time'):
+        localization_error.align(pose_rows((5, 0, 0, 0)), pose_rows((1, 0, 0, 0), (2, 0, 0, 0)))
+
+
+def test_odometry_is_laid_onto_the_true_start():
+    # The odometry starts at (1, 1) looking along x, the robot at (5, 5) looking along y
+    odometry = np.array([[1.0, 1.0, 0.0], [3.0, 1.0, 0.1]])
+    true = np.array([[5.0, 5.0, math.pi / 2], [5.0, 6.0, math.pi / 2]])
+    assert localization_error.from_true_start(odometry, true) == pytest.approx(
+        np.array([[5.0, 5.0, math.pi / 2], [5.0, 7.0, math.pi / 2 + 0.1]]))
+
+
+def test_pose_errors():
+    true = np.array([[0.0, 0.0, 3.1], [0.0, 0.0, 0.0]])
+    # 5 cm off and 0.0832 rad across pi, then right
+    estimated = np.array([[0.03, 0.04, 3.1832 - 2 * math.pi], [0.0, 0.0, 0.0]])
+    assert localization_error.errors(estimated, true) == {
+        'rms_cm': pytest.approx(3.54), 'max_cm': 5.0, 'end_cm': 0.0,
+        'rms_heading_deg': pytest.approx(3.371, abs=0.001)}
+
+
+# folder and how far Nav2 thinks it is off to the side (m) -> lap from spawn 2 m ahead
+# The wheels say 1.9 m and the filter 2 m
+def write_poses(run, offset):
+    fields = ('stamp', 'x', 'y', 'yaw')
+    spawn = common.load_spawn_pose()
+    for name, x, y, way in (('ground_truth', spawn['x'], spawn['y'], 2), ('ekf_odom', 7, 0, 2),
+                            ('wheel_odom', 7, 0, 1.9), ('nav2_pose', 0, offset, 2)):
+        write_table(run, name, fields, pose_rows((0, x, y, 0), (10, x + way, y, 0)))
+
+
+def test_localisation_summary(tmp_path, monkeypatch, capsys):
+    for order, (name, offset) in enumerate((
+            ('new_01', 0.01), ('unfinished_old_01', 0.8), ('old_02', 0.3), ('new_02', 0.07),
+            ('unfinished_new_03', 0.8), ('new_slow_01', 0.9))):
+        write_poses(tmp_path / name, offset)
+        os.utime(tmp_path / name / 'wheel_odom.csv', (order, order))
+    monkeypatch.setattr(common, 'RESULTS_DIR', tmp_path / 'results')
+    monkeypatch.setattr(sys, 'argv', [
+        'localization_error.py', 'old', 'new', '--runs', '2', '--runs-dir', str(tmp_path)])
+    localization_error.main()
+    metrics = json.loads((tmp_path / 'results' / 'localization_error.json').read_text())['metrics']
+    rows = {row.pop('source'): row for row in metrics['sources']}
+    assert rows == {
+        'wheel_odom': {'laps': 2, 'unfinished_laps': 2, 'rms_cm': 7.1, 'max_cm': 10.0,
+                       'mean_end_cm': 10.0, 'rms_heading_deg': 0.0},
+        'ekf_odom': {'laps': 2, 'unfinished_laps': 2, 'rms_cm': 0.0, 'max_cm': 0.0,
+                     'mean_end_cm': 0.0, 'rms_heading_deg': 0.0},
+        'old': {'laps': 1, 'unfinished_laps': 1, 'rms_cm': 30.0, 'max_cm': 30.0,
+                'mean_end_cm': 30.0, 'rms_heading_deg': 0.0},
+        'new': {'laps': 1, 'unfinished_laps': 1, 'rms_cm': 7.0, 'max_cm': 7.0,
+                'mean_end_cm': 7.0, 'rms_heading_deg': 0.0}}
+    table = common.read_csv(tmp_path / 'results' / 'localization_error.csv')
+    assert [(row['run'], row['source']) for row in table[2:5]] == [
+        ('old_02', 'nav2_pose'), ('new_02', 'wheel_odom'), ('new_02', 'ekf_odom')]
+
+
+def test_localisation_summary_joins_laps_by_their_squares():
+    laps = [{'rms_cm': 1.0, 'max_cm': 9.0, 'end_cm': 2.0, 'rms_heading_deg': 0.3},
+            {'rms_cm': 7.0, 'max_cm': 8.0, 'end_cm': 3.0, 'rms_heading_deg': 0.4}]
+    assert localization_error.summarise('new', laps, 1) == {
+        'source': 'new', 'laps': 2, 'unfinished_laps': 1, 'rms_cm': 5.0, 'max_cm': 9.0,
+        'mean_end_cm': 2.5, 'rms_heading_deg': 0.35}
+
+
+@pytest.mark.parametrize('options, change, reason', [
+    (['new', '--runs', '2'], None, 'new has 1 laps, not 2'),
+    (['new', '--runs', '1'], ('nav2_pose', None), 'new_01 has no nav2_pose.csv'),
+    (['new', '--runs', '1'], ('ekf_odom', ()), 'new_01 has no poses in ekf_odom.csv'),
+    (['new', '--runs', '1'], ('nav2_pose', pose_rows((99, 0, 0, 0))),
+     'new_01, nav2_pose.csv: the estimate and the true pose were never'),
+    (['cut', '--runs', '1'], None, 'cut did not finish any of its 1 laps'),
+    (['new', '--runs', '0'], None, 'must be at least 1'),
+    (['new', 'new'], None, 'only be named once')])
+def test_poses_that_cannot_be_compared_are_refused(
+        tmp_path, monkeypatch, capsys, options, change, reason):
+    for name in ('new_01', 'unfinished_cut_01'):
+        write_poses(tmp_path / name, 0.0)
+    if change:
+        table, rows = change
+        if rows is None:
+            (tmp_path / 'new_01' / f'{table}.csv').unlink()
+        else:
+            write_table(tmp_path / 'new_01', table, ('stamp', 'x', 'y', 'yaw'), rows)
+    monkeypatch.setattr(sys, 'argv', [
+        'localization_error.py', *options, '--runs-dir', str(tmp_path)])
+    with pytest.raises(SystemExit) as stopped:
+        localization_error.main()
+    assert reason in str(stopped.value) + capsys.readouterr().err
 
 
 # process id -> True until it has ended, even if nothing has cleared it from the process list yet
@@ -586,6 +707,145 @@ def test_sweep_replaces_only_what_it_drove(tmp_path, client, code, laps, left):
     assert ages(tmp_path, 'blur') == left
     assert len((tmp_path / 'laps').read_text().split()) == laps
     assert float((tmp_path / 'blur').read_text()) == 0
+
+
+# ros2 for eval/run_all.sh: notes what is launched and stopped, and only answers for what is up
+ROS2_FOR_ALL = """up() { [ -e "up_$1.launch.py" ]; }
+case "$1 $2" in
+  launch*)
+    /usr/bin/sleep 300 & child=$!
+    trap 'rm "up_$3"; echo "stop $3" >> log; kill "$child"; exit' INT
+    if [ -e deaf ]; then echo "$child" > deaf; trap '' INT; fi
+    echo "$*" >> log
+    echo "Map loaded from $PWD/warehouse.yaml"
+    touch "up_$3"
+    while :; do /usr/bin/sleep 0.01; done ;;
+  pkg*) [ ! -e unsourced ] ;;
+  service*) if up navigation; then echo "success=True"; fi ;;
+  action*)
+    if up inspection && [ ! -e silent ]; then echo /inspect_shelves; fi
+    if up manipulation; then echo /move_box; fi ;;
+  node*) if up inspection; then echo /blur_injector; fi ;;
+  "topic echo") if up warehouse; then echo "stamp:"; fi ;;
+  "topic list") if [ -e other_robot ]; then echo /clock; fi ;;
+esac"""
+
+
+# Runs eval/run_all.sh without a robot, where script is what its lap and Python scripts do
+# Returns its exit code, and what it launched, ran and stopped in order
+def measure_all(folder: pathlib.Path, *steps: str, script: str = '', git: str = '') -> tuple:
+    eval_dir = folder / 'eval'
+    eval_dir.mkdir()
+    for path, text in ((folder / 'ros2', ROS2_FOR_ALL),
+                       (folder / 'sleep', '/usr/bin/sleep 0.01'),
+                       (folder / 'git', git or 'echo "git $*" >> log; echo old_params'),
+                       (folder / 'python3', 'echo "$*" >> log'),
+                       (eval_dir / 'run_laps.sh', f'echo "$0 $*" >> log; {script}'),
+                       (eval_dir / 'run_blur_sweep.sh', f'echo "$0 $*" >> log; {script}')):
+        path.write_text(f'#!/bin/bash\n{text}\n')
+        path.chmod(0o755)
+    code = subprocess.run(
+        ['bash', '-c', 'echo $$ > script; exec bash "$@"', 'bash',
+         str(common.REPO_ROOT / 'eval' / 'run_all.sh'), *steps], cwd=folder,
+        env={**os.environ, 'PATH': f"{folder}:{os.environ['PATH']}", 'TMPDIR': str(folder)},
+        timeout=60, check=False).returncode
+    log = folder / 'log'
+    # Nothing is left of its own folder for logs
+    assert not list(folder.glob('tmp.*'))
+    return code, log.read_text().splitlines() if log.exists() else []
+
+
+ROBOT = 'launch inspector_bringup navigation.launch.py headless:=true rviz:=false'
+INSPECTION = 'launch inspector_bringup inspection.launch.py'
+STOPPED = ['stop inspection.launch.py', 'stop navigation.launch.py']
+
+
+def test_measuring_restarts_the_robot_for_each_setup(tmp_path):
+    # An unfinished lap does not end the measuring
+    code, log = measure_all(tmp_path, 'localisation', script='exit 1')
+    assert code == 0
+    old_params = r'\w+:ros2_ws/src/inspector_bringup/config/nav2_params\.yaml'
+    assert re.fullmatch(f'git cat-file -e {old_params}', log.pop(0))
+    assert re.fullmatch(f'git show {old_params}', log.pop(0))
+    assert re.fullmatch(
+        ROBOT + r' camera:=false ekf:=false params_file:=/.*/untuned\.yaml', log.pop(0))
+    assert log == [
+        INSPECTION, 'eval/run_laps.sh 5 untuned_', *STOPPED,
+        ROBOT + ' camera:=false ekf:=false', INSPECTION, 'eval/run_laps.sh 5 wheels_', *STOPPED,
+        ROBOT + ' camera:=false', INSPECTION, 'eval/run_laps.sh 5 tuned_',
+        'eval/localization_error.py untuned wheels tuned --runs 5', 'eval/update_readme.py',
+        *STOPPED]
+
+
+def test_every_table_is_measured_without_naming_a_step(tmp_path):
+    code, log = measure_all(tmp_path)
+    assert code == 0
+    ran = [line.split()[0] for line in log if line.startswith('eval/')]
+    fill_in = 'eval/update_readme.py'
+    assert ran == [
+        *['eval/run_blur_sweep.sh'] * 2, 'eval/nav_success.py', 'eval/detection_rate.py',
+        'eval/perception_latency.py', fill_in,
+        'eval/capture_frames.py', 'eval/focus_vs_blur.py', fill_in,
+        *['eval/run_laps.sh'] * 3, 'eval/localization_error.py', fill_in,
+        *['eval/run_laps.sh'] * 3, 'eval/compare_controllers.py', fill_in,
+        'eval/run_deliveries.py', 'eval/delivery_success.py', fill_in]
+    assert all((common.REPO_ROOT / script).exists() for script in ran)
+    launched = sorted(line.split()[2] for line in log if line.startswith('launch'))
+    assert launched == sorted(line.split()[1] for line in log if line.startswith('stop'))
+
+
+@pytest.mark.parametrize('script, code', [
+    ('exit 2', 2), ('kill -INT "$(cat script)"; exec /usr/bin/sleep 30', 130),
+    ('kill -TERM "$(cat script)"; exec /usr/bin/sleep 30', 143)])
+def test_measuring_that_ends_early_stops_the_robot(tmp_path, capfd, script, code):
+    assert measure_all(tmp_path, 'controllers', 'deliveries', script=script) == (code, [
+        ROBOT + ' camera:=false', INSPECTION, 'eval/run_laps.sh 10 nav2_', *STOPPED])
+    # What the robot said is only of use after an error, and says nothing about this computer
+    errors = capfd.readouterr().err
+    assert ('Map loaded from warehouse.yaml' in errors) == (code == 2)
+    assert str(tmp_path) not in errors
+
+
+def test_nodes_of_a_launch_that_does_not_stop_are_ended_by_force(tmp_path):
+    (tmp_path / 'deaf').touch()
+    code, _ = measure_all(tmp_path, 'focus')
+    assert code == 0
+    assert not is_running(int((tmp_path / 'deaf').read_text()))
+
+
+def test_measuring_gives_up_on_a_robot_that_does_not_start(tmp_path, capfd):
+    (tmp_path / 'silent').touch()
+    assert measure_all(tmp_path, 'patrols') == (1, [ROBOT, INSPECTION, *STOPPED])
+    assert "gave up waiting for '/inspect_shelves'" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize('steps, state, git, reason', [
+    (['patrols', 'table'], None, '', "unknown step 'table'"),
+    (['patrols', 'localisation'], None, 'exit 128', 'fetch the whole history first'),
+    ([], 'unsourced', '', 'source the workspace first'),
+    ([], 'other_robot', '', 'a simulation is running already')])
+def test_measuring_is_refused_before_the_first_step(tmp_path, capfd, steps, state, git, reason):
+    if state:
+        (tmp_path / state).touch()
+    code, log = measure_all(tmp_path, *steps, git=git)
+    assert code == 1
+    assert not any(line.startswith('launch') for line in log)
+    assert reason in capfd.readouterr().err
+
+
+def test_sweep_without_blur_drives_nothing(tmp_path):
+    client = 'if [ "$1" = param ]; then echo "Node not found"; else touch driven; fi'
+    assert drive_laps(tmp_path, RECORDER, client, 'false', SWEEP) == 2
+    assert not (tmp_path / 'driven').exists()
+    assert ages(tmp_path, 'blur') == {'blur2_01': 'old', 'blur2_02': 'old', 'blur4_01': 'old'}
+
+
+@pytest.mark.parametrize('client', [FINISHED, ACCEPTED])
+def test_sweep_that_leaves_the_camera_blurred_says_so(tmp_path, client):
+    client = ('if [ "$1" = param ]; then\n'
+              '  if [ "$5" = 0.00 ]; then echo failed; else echo successful; fi; exit\n'
+              f'fi\n{client}')
+    assert drive_laps(tmp_path, RECORDER, client, '[ ! -s recorder ]', SWEEP[:3]) == 2
 
 
 # Ten trials of every seed, with the config files the simulation uses
@@ -895,3 +1155,9 @@ def test_every_summary_fits_its_readme_table(tmp_path):
     text = update_readme.delivery_body(delivery_metrics())
     assert '| Get from a named shelf | 3 | 66.7 | 33.3 | 100.0 | 1.5 | 2.0 | 1 |' in text
     assert '| **All** | 4 | 50.0 | 33.3 | 100.0 | 1.5 | 2.0 | 1 |' in text
+
+    source = {'source': 'untuned', 'laps': 5, 'unfinished_laps': 1, 'rms_cm': 6.8, 'max_cm': 19.6,
+              'mean_end_cm': 4.0, 'rms_heading_deg': 1.2}
+    text = update_readme.localization_body({'sources': [source, dict(source, source='other')]})
+    assert '| AMCL as before, on the wheels alone | 5 | 1 | 6.8 | 19.6 | 4.0 | 1.2 |' in text
+    assert '| other | 5 | 1 |' in text
