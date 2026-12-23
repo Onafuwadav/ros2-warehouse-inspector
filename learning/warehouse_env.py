@@ -42,8 +42,9 @@ NEAR_SHARE = 0.1
 NEAR_M = 0.3
 # Share of all drives that start on the way to somewhere else, like when Nav2 changes its mind
 REROUTED_SHARE = 0.2
-# Spread of the start around that way (m)
+# Spread of the start around that way, and its distance to the shelves (m)
 REROUTED_SPREAD_M = 0.15
+REROUTED_M = (0.26, 0.45)
 # Spread of the start around a shelf's waypoint (m, rad)
 START_SPREAD = np.array([0.05, 0.05, 0.15])
 # Largest spread (standard deviation) of the error in the robot's own x and y, drawn for each drive
@@ -110,14 +111,14 @@ class WarehouseEnv(gymnasium.Env):
             if self._warehouse.distance_to_boxes(place)[0] >= TIGHT_M[0]:
                 return np.array([*place, self.np_random.uniform(-math.pi, math.pi)])
 
-    # -> place on a way through a gap, with any heading
+    # -> place in or near a gap on the way through it, with any heading
     def _draw_rerouted(self) -> np.ndarray:
         way = self._warehouse.plan(*(self.np_random.choice(self._stops[side])[:2]
                                      for side in ('aisle', 'wall')))
         while True:
             place = self.np_random.choice(way) + self.np_random.uniform(
                 -REROUTED_SPREAD_M, REROUTED_SPREAD_M, 2)
-            if self._warehouse.distance_to_boxes(place)[0] >= TIGHT_M[0]:
+            if REROUTED_M[0] <= self._warehouse.distance_to_boxes(place)[0] <= REROUTED_M[1]:
                 return np.array([*place, self.np_random.uniform(-math.pi, math.pi)])
 
     # -> random drive of one of the kinds above

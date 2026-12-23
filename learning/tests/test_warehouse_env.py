@@ -69,12 +69,14 @@ def test_drives_differ_and_some_start_in_hard_places(env):
     for seed in range(200):
         drawn.clear()
         env.reset(seed=seed)
-        if drawn and np.array_equal(drawn[-1], env.drive.start):
-            rerouted.append(env.drive.start)
         at_start, at_goal = env._warehouse.distance_to_boxes([env.drive.start[:2],
                                                               env.drive.goal[:2]])
         assert at_start >= warehouse_env.TIGHT_M[0] and at_goal >= warehouse_env.CLEARANCE_M
-        tight += at_start < warehouse_env.CLEARANCE_M
+        if drawn and np.array_equal(drawn[-1], env.drive.start):
+            rerouted.append(env.drive.start)
+            assert at_start <= warehouse_env.REROUTED_M[1]
+        else:
+            tight += at_start < warehouse_env.CLEARANCE_M
         near += np.abs(env.drive.start[:2] - env.drive.goal[:2]).max() <= warehouse_env.NEAR_M
         assert 0.0 <= env.drive.position_error_m <= warehouse_env.POSITION_ERROR_M
         errors.add(env.drive.position_error_m > warehouse_env.POSITION_ERROR_M / 2)
