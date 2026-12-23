@@ -1,0 +1,74 @@
+{
+  "meta": {
+    "script": "eval/localization_error.py",
+    "git_sha": "ddbdfb8",
+    "generated_utc": "2026-12-23T10:01:39+00:00",
+    "environment": "simulation",
+    "runs": [
+      "eval/runs/untuned_01",
+      "eval/runs/untuned_02",
+      "eval/runs/untuned_03",
+      "eval/runs/untuned_04",
+      "eval/runs/untuned_05",
+      "eval/runs/wheels_01",
+      "eval/runs/wheels_02",
+      "eval/runs/wheels_03",
+      "eval/runs/wheels_04",
+      "eval/runs/wheels_05",
+      "eval/runs/tuned_01",
+      "eval/runs/tuned_02",
+      "eval/runs/tuned_03",
+      "eval/runs/tuned_04",
+      "eval/runs/tuned_05"
+    ]
+  },
+  "metrics": {
+    "sources": [
+      {
+        "source": "wheel_odom",
+        "laps": 15,
+        "unfinished_laps": 0,
+        "rms_cm": 13.5,
+        "max_cm": 44.9,
+        "mean_end_cm": 20.7,
+        "rms_heading_deg": 1.57
+      },
+      {
+        "source": "ekf_odom",
+        "laps": 15,
+        "unfinished_laps": 0,
+        "rms_cm": 12.7,
+        "max_cm": 28.1,
+        "mean_end_cm": 22.1,
+        "rms_heading_deg": 1.47
+      },
+      {
+        "source": "untuned",
+        "laps": 5,
+        "unfinished_laps": 0,
+        "rms_cm": 7.7,
+        "max_cm": 22.9,
+        "mean_end_cm": 3.9,
+        "rms_heading_deg": 1.12
+      },
+      {
+        "source": "wheels",
+        "laps": 5,
+        "unfinished_laps": 0,
+        "rms_cm": 1.9,
+        "max_cm": 5.4,
+        "mean_end_cm": 1.6,
+        "rms_heading_deg": 0.16
+      },
+      {
+        "source": "tuned",
+        "laps": 5,
+        "unfinished_laps": 0,
+        "rms_cm": 1.9,
+        "max_cm": 4.9,
+        "mean_end_cm": 1.5,
+        "rms_heading_deg": 0.15
+      }
+    ]
+  }
+}

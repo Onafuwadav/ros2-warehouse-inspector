@@ -1,124 +1,125 @@
 {
   "meta": {
     "script": "eval/nav_success.py",
-    "git_sha": "69b8ee9",
-    "generated_utc": "2026-11-21T01:20:06+00:00",
+    "git_sha": "ddbdfb8",
+    "generated_utc": "2026-12-23T12:03:25+00:00",
     "environment": "simulation",
     "runs": [
-      "eval/runs/tuned01",
-      "eval/runs/tuned02",
-      "eval/runs/tuned03",
-      "eval/runs/tuned04",
-      "eval/runs/tuned05",
-      "eval/runs/tuned06",
-      "eval/runs/tuned07",
-      "eval/runs/tuned08",
-      "eval/runs/tuned09",
-      "eval/runs/tuned10"
+      "eval/runs/blur0_01",
+      "eval/runs/blur0_02",
+      "eval/runs/blur0_03",
+      "eval/runs/blur0_04",
+      "eval/runs/blur0_05",
+      "eval/runs/blur0_06",
+      "eval/runs/blur0_07",
+      "eval/runs/blur0_08",
+      "eval/runs/blur0_09",
+      "eval/runs/blur0_10"
     ]
   },
   "metrics": {
     "laps": [
       {
-        "run": "tuned01",
-        "attempted": 16,
-        "success_rate": 93.8,
-        "mean_time_to_goal_s": 19.8,
-        "max_time_to_goal_s": 34.2,
-        "mean_dwell_s": 5.1,
-        "time_s": 358.6
-      },
-      {
-        "run": "tuned02",
-        "attempted": 16,
-        "success_rate": 93.8,
-        "mean_time_to_goal_s": 22.2,
-        "max_time_to_goal_s": 52.3,
-        "mean_dwell_s": 5.1,
-        "time_s": 408.5
-      },
-      {
-        "run": "tuned03",
-        "attempted": 16,
-        "success_rate": 100.0,
-        "mean_time_to_goal_s": 19.2,
-        "max_time_to_goal_s": 35.9,
-        "mean_dwell_s": 5.0,
-        "time_s": 363.9
-      },
-      {
-        "run": "tuned04",
-        "attempted": 16,
-        "success_rate": 100.0,
-        "mean_time_to_goal_s": 21.2,
-        "max_time_to_goal_s": 42.9,
-        "mean_dwell_s": 5.0,
-        "time_s": 393.9
-      },
-      {
-        "run": "tuned05",
-        "attempted": 16,
-        "success_rate": 100.0,
-        "mean_time_to_goal_s": 20.8,
-        "max_time_to_goal_s": 36.8,
-        "mean_dwell_s": 5.1,
-        "time_s": 387.4
-      },
-      {
-        "run": "tuned06",
-        "attempted": 16,
-        "success_rate": 100.0,
-        "mean_time_to_goal_s": 18.5,
-        "max_time_to_goal_s": 36.4,
-        "mean_dwell_s": 5.1,
-        "time_s": 353.5
-      },
-      {
-        "run": "tuned07",
-        "attempted": 16,
-        "success_rate": 100.0,
-        "mean_time_to_goal_s": 19.3,
-        "max_time_to_goal_s": 40.4,
-        "mean_dwell_s": 5.1,
-        "time_s": 365.6
-      },
-      {
-        "run": "tuned08",
+        "run": "blur0_01",
         "attempted": 16,
         "success_rate": 100.0,
         "mean_time_to_goal_s": 17.7,
-        "max_time_to_goal_s": 35.0,
-        "mean_dwell_s": 5.1,
-        "time_s": 341.8
+        "max_time_to_goal_s": 36.3,
+        "mean_dwell_s": 0.4,
+        "time_s": 270.8
       },
       {
-        "run": "tuned09",
+        "run": "blur0_02",
         "attempted": 16,
         "success_rate": 100.0,
-        "mean_time_to_goal_s": 18.6,
-        "max_time_to_goal_s": 39.2,
-        "mean_dwell_s": 5.1,
-        "time_s": 354.9
+        "mean_time_to_goal_s": 18.3,
+        "max_time_to_goal_s": 35.4,
+        "mean_dwell_s": 0.4,
+        "time_s": 279.9
       },
       {
-        "run": "tuned10",
+        "run": "blur0_03",
         "attempted": 16,
         "success_rate": 100.0,
-        "mean_time_to_goal_s": 19.5,
-        "max_time_to_goal_s": 40.5,
-        "mean_dwell_s": 5.1,
-        "time_s": 369.2
+        "mean_time_to_goal_s": 17.8,
+        "max_time_to_goal_s": 35.2,
+        "mean_dwell_s": 0.5,
+        "time_s": 275.2
+      },
+      {
+        "run": "blur0_04",
+        "attempted": 16,
+        "success_rate": 100.0,
+        "mean_time_to_goal_s": 17.9,
+        "max_time_to_goal_s": 35.6,
+        "mean_dwell_s": 0.7,
+        "time_s": 278.9
+      },
+      {
+        "run": "blur0_05",
+        "attempted": 16,
+        "success_rate": 100.0,
+        "mean_time_to_goal_s": 19.2,
+        "max_time_to_goal_s": 36.6,
+        "mean_dwell_s": 0.7,
+        "time_s": 298.1
+      },
+      {
+        "run": "blur0_06",
+        "attempted": 16,
+        "success_rate": 100.0,
+        "mean_time_to_goal_s": 18.0,
+        "max_time_to_goal_s": 36.6,
+        "mean_dwell_s": 0.7,
+        "time_s": 280.4
+      },
+      {
+        "run": "blur0_07",
+        "attempted": 16,
+        "success_rate": 100.0,
+        "mean_time_to_goal_s": 17.7,
+        "max_time_to_goal_s": 36.9,
+        "mean_dwell_s": 0.3,
+        "time_s": 270.5
+      },
+      {
+        "run": "blur0_08",
+        "attempted": 16,
+        "success_rate": 100.0,
+        "mean_time_to_goal_s": 18.2,
+        "max_time_to_goal_s": 38.3,
+        "mean_dwell_s": 0.4,
+        "time_s": 278.6
+      },
+      {
+        "run": "blur0_09",
+        "attempted": 16,
+        "success_rate": 100.0,
+        "mean_time_to_goal_s": 18.3,
+        "max_time_to_goal_s": 34.6,
+        "mean_dwell_s": 0.9,
+        "time_s": 287.1
+      },
+      {
+        "run": "blur0_10",
+        "attempted": 16,
+        "success_rate": 100.0,
+        "mean_time_to_goal_s": 17.9,
+        "max_time_to_goal_s": 35.9,
+        "mean_dwell_s": 0.6,
+        "time_s": 278.8
       }
     ],
     "total": {
       "run": "total",
       "attempted": 160,
-      "success_rate": 98.8,
-      "mean_time_to_goal_s": 19.7,
-      "max_time_to_goal_s": 52.3,
-      "mean_dwell_s": 5.1,
-      "time_s": 3697.4,
-      "mean_lap_s": 369.7
-    }
+      "success_rate": 100.0,
+      "mean_time_to_goal_s": 18.1,
+      "max_time_to_goal_s": 38.3,
+      "mean_dwell_s": 0.5,
+      "time_s": 2798.3,
+      "mean_lap_s": 279.8
+    },
+    "unfinished_laps": 0
   }
 }
