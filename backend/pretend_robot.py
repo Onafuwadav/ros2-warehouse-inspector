@@ -242,7 +242,7 @@ async def connect_and_run(url: str, key: str, speed_up: float) -> None:
         async with connect(url, additional_headers={'X-Robot-Key': key}) as socket:
             print('Connected, waiting for tasks')
             await PretendRobot(socket, warehouse, speed_up).run()
-    except* (OSError, InvalidHandshake, InvalidURI) as e:
+    except* (OSError, UnicodeError, InvalidHandshake, InvalidURI) as e:
         raise SystemExit(f'Cannot connect to {url}: {e.exceptions[0]}') from e
     except* ConnectionClosed as e:
         raise SystemExit('The backend closed the connection') from e

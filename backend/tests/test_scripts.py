@@ -253,12 +253,15 @@ def test_pretend_robot_ends_with_ctrl_c_during_a_task(client, settings):
     [
         ('http://localhost', 'Cannot connect'),
         ('ws://localhost:1', 'Cannot connect'),
+        ('ws://a..b', 'Cannot connect'),
         ('ws://localhost:abc', '--url: Port'),
         ('ws://localhost:99999', '--url: Port'),
     ],
 )
 def test_wrong_address_is_explained(monkeypatch, capsys, url, reason):
     monkeypatch.setenv('ROBOT_KEY', 'key')
+    # A proxy would answer in place of the address
+    monkeypatch.setenv('no_proxy', '*')
     monkeypatch.setattr(sys, 'argv', ['pretend_robot.py', '--url', url])
     with pytest.raises(SystemExit) as stopped:
         pretend_robot.main()

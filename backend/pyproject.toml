@@ -48,3 +48,5 @@ testpaths = ["tests"]
 pythonpath = ["."]
 # Seconds, a WebSocket test that waits for a message that never comes would hang
 timeout = 60
+# Or else a failed check in a thread would only be a warning
+filterwarnings = ["error::pytest.PytestUnhandledThreadExceptionWarning"]
