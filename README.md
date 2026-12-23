@@ -11,11 +11,9 @@
   <a href="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/ros.yml">
     <img src="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/ros.yml/badge.svg" alt="ROS" />
   </a>
-  <!-- Backend tests
   <a href="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/backend.yml">
     <img src="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/backend.yml/badge.svg" alt="Backend" />
   </a>
-  -->
   <!-- Dashboard build 
   <a href="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/dashboard.yml">
     <img src="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/dashboard.yml/badge.svg" alt="Dashboard" />
@@ -63,13 +61,13 @@ flowchart LR
     mis <--> arm[Arm: box detection, MoveIt 2]
     mis --> br[Bridge node]
   end
-  br -->|WebSocket + REST API| api[FastAPI]
+  br -->|WebSocket: positions, results| api[FastAPI]
   api --> db[(PostgreSQL)]
   api <-->|WebSocket| ui[Dashboard]
   ui -->|Questions| ast[LLM assistant]
   ast -->|Read only tools| api
   ui -->|Click map| api
-  api -->|Nav goal| br
+  api -->|WebSocket: tasks| br
 ```
 
 </details>
@@ -91,6 +89,9 @@ flowchart LR
 - It learned from Nav2's own drives, then from drives where it steered itself while Nav2 showed what it would have done. Two simple rules teach it where Nav2 hesitates: before narrow gaps, and on the last 30 cm to a goal
 - That network then learned on by trial and error (PPO), in a fast flat copy of the warehouse made from the Gazebo world file. It is rewarded for getting closer to its goal, and pays for time and for coming close to things. Its position error and the delay of its commands vary from drive to drive, so that what it learns also works in Gazebo
 - A rule checks every command of the network against the laser scan. If it would leave less than 4 cm of room around the robot's body, or to where Nav2's collision monitor blocks all motion, the nearest command that keeps clear is used instead, or the one that keeps the most room
+- The backend answers each message of the robot once it is stored. After a lost connection the robot can send again what was not answered, and since messages are numbered, one that arrives twice is stored once
+- Tasks wait in the database and the robot gets one at a time, so they also survive a restart of the backend. Where to drive is checked against the robot's own saved map
+- There is no sign-up. Users and robots are added on the command line, and each robot has its own key, of which only a hash is stored
 </details>
 
 <details>
@@ -110,7 +111,7 @@ flowchart LR
 
 [![GoogleTest][gtest-badge]][gtest-url] [![pytest][pytest-badge]][pytest-url] <!-- M8: [![Docker][docker-badge]][docker-url] [![GitHub Actions][actions-badge]][actions-url] -->
 
-<!-- M6: [![FastAPI][fastapi-badge]][fastapi-url] [![PostgreSQL][postgres-badge]][postgres-url] [![SQLAlchemy][sqlalchemy-badge]][sqlalchemy-url]  --> <!-- M7: [![React][react-badge]][react-url] -->
+[![FastAPI][fastapi-badge]][fastapi-url] [![PostgreSQL][postgres-badge]][postgres-url] [![SQLAlchemy][sqlalchemy-badge]][sqlalchemy-url] <!-- M7: [![React][react-badge]][react-url] -->
 
 
 ## Getting Started
@@ -126,9 +127,10 @@ flowchart LR
     ros-jazzy-robot-localization
   ```
   
-<!-- M6 onwards:
-- Docker Engine with the Compose plugin
-- Node.js 20+ and Python 3.12 to run backend or dashboard outside of Docker
+- For the backend: Python 3.12, and Docker Engine with the Compose plugin for its database
+
+<!-- M7:
+- Node.js 20+ to run the dashboard outside of Docker
 -->
 
 
@@ -193,6 +195,41 @@ ros2 action send_goal --feedback /move_box \
   inspector_interfaces/action/MoveBox "{colour: green, sources: [offloading_bay], destination: shelf_A2}"
 ```
 Stations are `shelf_A1` to `shelf_B4`, `loading_bay` and `offloading_bay`, and boxes are red, yellow, green or purple. Listed `sources` are looked at in the order given, and an empty list searches every shelf
+
+### Run the backend
+Start its database and install it, once:
+```bash
+docker compose up -d --wait db
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+sed "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" .env.example > .env
+alembic upgrade head
+python manage.py add-user you@example.com
+python manage.py add-robot waffle_1
+```
+Then start it:
+```bash
+uvicorn --factory app.main:create_app
+```
+Every route is described and can be tried at <http://localhost:8000/docs>. Until the robot is connected to it, a pretend robot drives along the saved map and does the tasks it gets. What it finds is made up. In a second terminal, with the key that `add-robot` printed:
+```bash
+cd backend
+source .venv/bin/activate
+ROBOT_KEY=... python pretend_robot.py --speed-up 5
+```
+A task drives to a place on the map, inspects shelves or moves a box:
+```json
+{"kind": "drive", "x": 4.8, "y": 0.0, "yaw": 0.0}
+{"kind": "inspect", "shelves": ["shelf_B1", "shelf_A1"], "laps": 1}
+{"kind": "move_box", "colour": "red", "destination": "loading_bay"}
+```
+The tests need a database of their own, which they empty:
+```bash
+docker compose exec db createdb -U inspector inspector_test
+pytest
+```
 
 ### Drive with the trained network
 ```bash
@@ -446,7 +483,8 @@ This data is from `eval/assistant_eval.py` and shows that the assistant's answer
 - [x] AI policy: Reinforcement learning benchmarked against Nav2 and imitation
 - [x] Localisation with an EKF and AMCL, measured against the true position in Gazebo
 - [ ] Inspection reporting: discrepancies published live as the robot patrols
-- [ ] FastAPI/PostgreSQL backend API and live React dashboard
+- [x] FastAPI/PostgreSQL backend API with a task queue for the robot
+- [ ] Live React dashboard
 - [ ] Docker, CI and a public demo link
 - [ ] Inspection data grounded LLM ops assistant for run analysis
 - [ ] Simulation regression tests in CI
@@ -467,10 +505,10 @@ David Onafuwa: [LinkedIn](https://www.linkedin.com/in/david-onafuwa) · [Donafuw
 - Badges from [shields.io](https://shields.io/)
 - ArUco detection and pose estimation: [OpenCV aruco module](https://docs.opencv.org/4.x/d5/dae/tutorial_aruco_detection.html)
 - Tenengrad focus metric: E. Krotkov, *Focusing*, IJCV 1987, from my [autofocus](https://github.com/Onafuwadav/autofocus) project
+- [FastAPI](https://fastapi.tiangolo.com/), [SQLAlchemy](https://www.sqlalchemy.org/) and [Alembic](https://alembic.sqlalchemy.org/) for the backend
 <!-- 
 
-M6-M7
-- [FastAPI](https://fastapi.tiangolo.com/), [SQLAlchemy](https://www.sqlalchemy.org/) and [Alembic](https://alembic.sqlalchemy.org/) for the backend.
+M7
 - [React](https://react.dev/) and [Vite](https://vite.dev/) for the dashboard.
 
 M8
