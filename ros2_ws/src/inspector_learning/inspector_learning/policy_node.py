@@ -10,6 +10,7 @@ import pathlib
 import signal
 
 from geometry_msgs.msg import Twist
+from inspector_learning.keep_clear import keep_clear
 from inspector_learning.nav_inputs import NavInputs
 from inspector_learning.observation import observe
 from inspector_learning.policy import limit_change, Policy
@@ -75,11 +76,12 @@ class PolicyNode(Node):
             self._halt("Nav2's controller is silent")
             return
         try:
-            inputs = self._inputs.read()
-            if isinstance(inputs, str):
-                self._halt(inputs)
-                return
-            wanted = self._policy.act(observe(*inputs))
+            inputs, points = self._inputs.read(), self._inputs.points()
+            for missing in (inputs, points):
+                if isinstance(missing, str):
+                    self._halt(missing)
+                    return
+            wanted = keep_clear(points, self._policy.act(observe(*inputs)))
         except ValueError as e:
             self._halt(str(e))
             return

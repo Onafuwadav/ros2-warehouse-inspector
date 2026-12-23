@@ -58,8 +58,8 @@ def feed(node, scan_age_s=0.0, position_age_s=0.0):
     def stamp(age_s):
         return (node.get_clock().now() - rclpy.duration.Duration(seconds=age_s)).to_msg()
     node._nav2_time = node.get_clock().now()
-    scan = LaserScan(ranges=[1.0] * 360)
-    scan.header.stamp = stamp(scan_age_s)
+    scan = LaserScan(ranges=[1.0] * 360, angle_increment=math.radians(1.0))
+    scan.header.stamp, scan.header.frame_id = stamp(scan_age_s), 'base_scan'
     path = Path()
     path.header.frame_id = 'map'
     for i in range(41):
@@ -73,6 +73,10 @@ def feed(node, scan_age_s=0.0, position_age_s=0.0):
     node._inputs._on_scan(scan)
     node._inputs._on_plan(path)
     node._inputs._tf.set_transform(tf, 'test')
+    laser = TransformStamped()
+    laser.header.frame_id, laser.child_frame_id = 'base_footprint', 'base_scan'
+    laser.transform.translation.x, laser.transform.rotation.w = -0.1, 1.0
+    node._inputs._tf.set_transform_static(laser, 'test')
 
 
 def twist(x):
@@ -93,6 +97,27 @@ def test_network_drives_while_nav2_follows_a_path(node):
     assert seen[:36] == pytest.approx(0.2)
     # 1.5 m along the path is straight ahead, the goal is far
     assert seen[52:] == pytest.approx([1.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+
+
+def test_laser_points_are_those_around_the_robot(node):
+    assert node._inputs.points() == 'no recent laser scan'
+    feed(node)
+    node._inputs._scan.ranges = [2.0, math.inf, -math.inf, math.nan] + [1.0] * 356
+    points = node._inputs.points()
+    assert len(points) == 357
+    # Straight ahead and to the left, from a laser 10 cm behind the robot's middle
+    assert points[0] == pytest.approx((1.9, 0.0))
+    assert points[87] == pytest.approx((-0.1, 1.0))
+    node._inputs._scan.header.frame_id = 'elsewhere'
+    assert 'no laser position' in node._inputs.points()
+
+
+def test_network_cannot_drive_the_robot_into_a_wall(node):
+    set_following(node, GoalStatus.STATUS_EXECUTING)
+    feed(node)
+    node._inputs._scan.ranges = [0.4] * 30 + [3.0] * 300 + [0.4] * 30
+    node._drive()
+    assert node.asked and node.sent[0][0] <= 0.0
 
 
 @pytest.mark.parametrize('statuses', [(), (GoalStatus.STATUS_ABORTED,)])

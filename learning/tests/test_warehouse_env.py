@@ -4,12 +4,14 @@ import math
 
 from demo_files import CONFIG_DIR
 from gymnasium.utils.env_checker import check_env
+from inspector_learning.keep_clear import keep_clear
 from inspector_learning.observation import (
     bin_scan, goal_ahead, MAX_SPEED, OBSERVATION_SIZE, observe, path_ahead)
 import numpy as np
 import pytest
 import warehouse_env
 from warehouse_env import Drive, WarehouseEnv
+from warehouse_sim import BEAMS, LASER_AHEAD_M
 import yaml
 
 
@@ -208,6 +210,19 @@ def test_robot_is_stuck_after_being_held_for_a_while(env):
     assert not drive_on(env, (0.0, 0.0), held)[-1][2]
     rows = drive_on(env, (-1.0, 0.0))
     assert rows[-1][2] and len(rows) == held
+
+
+# Whatever a network wants, the rule in policy_node keeps the robot out of the monitor's reach
+@pytest.mark.parametrize('delay_steps', [0, warehouse_env.MAX_DELAY_STEPS])
+@pytest.mark.parametrize('wanted', [(1.0, 0.0), (1.0, 0.4), (1.0, -0.4)])
+def test_robot_that_keeps_clear_is_never_held(env, delay_steps, wanted):
+    begin(env, (2.4, 0.4, math.pi / 2), (2.4, 2.3, 0.0), delay_steps=delay_steps)
+    for _ in range(300):
+        points = np.stack([env._ranges * np.cos(BEAMS) + LASER_AHEAD_M,
+                           env._ranges * np.sin(BEAMS)], axis=1)
+        speed = keep_clear(points, np.array(wanted) * MAX_SPEED)
+        assert not env.step(speed / MAX_SPEED)[2]
+        assert env._held_steps == 0
 
 
 def test_speed_is_limited_like_on_the_robot(env):

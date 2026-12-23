@@ -1,6 +1,6 @@
 # Collects what Nav2 and the robot publish into the inputs of the policy
 
-# Subscribes: scan, plan, follow_path/_action/status, and TF from the plan to the robot
+# Subscribes: scan, plan, follow_path/_action/status, and TF from plan and laser to the robot
 
 import math
 from typing import NamedTuple
@@ -86,3 +86,19 @@ class NavInputs:
             scan=bin_scan(self._scan.ranges),
             path=path_ahead(self._path, pose),
             goal=goal_ahead((end.position.x, end.position.y, yaw_of(end.orientation)), pose))
+
+    # -> points of the last laser scan as seen by the robot (n x 2, m), or why there are none
+    def points(self) -> np.ndarray | str:
+        scan = self._scan
+        if scan is None:
+            return 'no recent laser scan'
+        try:
+            tf = self._tf.lookup_transform('base_footprint', scan.header.frame_id, Time())
+        except TransformException as e:
+            return f'no laser position: {e}'
+        ranges = np.asarray(scan.ranges, dtype=float)
+        angles = (scan.angle_min + scan.angle_increment * np.arange(len(ranges))
+                  + yaw_of(tf.transform.rotation))
+        hit = np.isfinite(ranges)
+        around = ranges[hit, None] * np.stack([np.cos(angles[hit]), np.sin(angles[hit])], axis=1)
+        return around + (tf.transform.translation.x, tf.transform.translation.y)

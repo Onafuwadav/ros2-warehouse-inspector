@@ -4,6 +4,7 @@ import math
 import xml.etree.ElementTree as ElementTree
 
 from demo_files import CONFIG_DIR, REPO_ROOT
+from inspector_learning import keep_clear
 import numpy as np
 import pytest
 import warehouse_sim
@@ -149,7 +150,8 @@ def test_robot_and_costs_are_those_of_nav2():
     monitor = settings['collision_monitor']['ros__parameters']['FootprintApproach']
     assert monitor['time_before_collision'] == warehouse_sim.MONITOR_AHEAD_S
     assert monitor['simulation_time_step'] == warehouse_sim.MONITOR_STEP_S
-    assert monitor['min_points'] == warehouse_sim.MONITOR_POINTS
+    assert monitor['min_points'] == warehouse_sim.MONITOR_POINTS == keep_clear.POINTS
+    assert keep_clear.CIRCLE_M == warehouse_sim.MONITOR_RADIUS_M
 
 
 def test_laser_is_the_one_on_the_robot():
