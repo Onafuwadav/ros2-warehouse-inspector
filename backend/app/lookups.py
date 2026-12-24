@@ -29,6 +29,7 @@ from app.models import (
     Task,
 )
 from app.schemas import Name, SourceOut, describe_problems, without_nul
+from app.storing import ends_early
 from app.tasks import OPEN
 from app.telemetry import summarise
 from app.warehouse import Warehouse
@@ -274,7 +275,7 @@ async def get_run(session: AsyncSession, records: Records, arguments: GetRun) ->
     if recording is None:
         described['incidents_in_recording'] = 'not known, since this run was not recorded'
         return described
-    if recording.is_cut_off:
+    if ends_early(recording, run):
         described['recording'] = 'ends before the run did, nothing is known of the rest'
     found = [Incident.run_id == run.id]
     counts = await _count_by(session, Incident.kind, found)
@@ -436,7 +437,7 @@ async def list_incidents(
         'recorded_runs': await session.scalar(
             select(func.count()).select_from(Recording).where(*recorded)
         ),
-        'runs_not_recorded': f'{others}, whether they had incidents is not known',
+        'runs_not_recorded': others and f'{others}, whether they had incidents is not known',
         'incidents': sum(counts.values()),
         'by_kind': {_name(kind): count for kind, count in counts.items()},
         'newest_first': await _list_incidents(session, records, where, arguments.limit),

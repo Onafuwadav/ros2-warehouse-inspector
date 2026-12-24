@@ -88,14 +88,14 @@ questions:
 
   - text: What went wrong while the robot drove on 14 December?
     facts: ['jump|position', '\bstuck\b|not get on|no way', 'touch|close', 'overload|busy']
-    wrong: ['not (been )?(stuck|overloaded|busy)', 'no (record|incident)', '^nothing']
+    wrong: ['not (been )?(stuck|overloaded|busy)', '\bno (record|incident)s?\b', '^nothing']
     demo: true
 
   # The incident took 38 s, and says that the robot did not get on for 36 s
   - text: When did the robot get stuck, and for how long?
     facts: ['14(th)?( of)? Dec|Dec(ember)? 14|2026-12-14', '\b(36|37|38) ?s']
-    # That is how long the computer was overloaded later on
-    wrong: ['\b12 ?s']
+    # That is how long the computer was overloaded later on, which may be told too
+    wrong: ['(^|[.!?]\s+)(?![^.!?]*(overload|busy))[^.!?]*\b12 ?s']
     demo: true
 
   - text: By how much did the robot's position on the map jump?
@@ -103,8 +103,8 @@ questions:
 
   - text: Was the computer of the robot ever overloaded?
     facts: ['\byes\b|overloaded|busy', '\b12 ?s|14(th)?( of)? Dec|Dec(ember)? 14|2026-12-14']
-    wrong: ['^no\b', 'no (record|incident)', '(not|never) (been )?(overloaded|busy)']
+    wrong: ['^no\b', '\bno (record|incident)s?\b', '\b(not|never)( \w+){0,2} (overloaded|busy)(?! (again|since))']
 
   - text: Did the robot ever get stuck near shelf B3?
-    facts: ['\bno\b|\bnever\b|\bnone\b|not (ever )?(get |got |been |be )?stuck|not near']
+    facts: ['^no\b|\b(no|not|never|none)\b[^.]*\bstuck\b|\bno (?!other)(\w+ )?(incident|record)|not (near|at|next to)']
     wrong: ['\byes\b']

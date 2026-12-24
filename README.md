@@ -295,11 +295,11 @@ docker compose run --rm --no-deps -v ./recordings:/recordings:ro backend sh -c '
 ```
 The page of a recorded run then has a time line. Drag along it, and the robot on the map, the camera picture and the measured values all show the same moment. The page "Incidents" lists what went wrong in the recorded runs of a robot, each with a link to its moment. "Compare with" on the page of a run shows it next to another one of the same kind, of which the newest are offered
 
-To replace the recorded runs of the demo, name all that it should have, as `RUN_ID` or as `RUN_ID=2026-12-14T10:00` to move one to another time. This needs `ffmpeg`:
+To replace the recorded runs of the demo, name all that it should have, each with the time at which the demo should show it. That has to be before 18:00 UTC on 24 December 2026, when the demo's assistant was asked about them. This needs `ffmpeg`:
 ```bash
 cd backend
 source .venv/bin/activate
-python export_recordings.py RUN_ID
+python export_recordings.py RUN_ID=2026-12-14T10:00
 ```
 
 ### Ask about the runs

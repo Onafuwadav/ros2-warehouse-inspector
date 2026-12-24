@@ -220,7 +220,7 @@ function RecordedRun({
       </div>
       <Timeline runs={runs} time={time} onTime={setTime} />
       {recording.is_cut_off && (
-        <p className="notice">The recording ends in the middle, because the robot was switched off.</p>
+        <p className="notice">The recording ends before the run did, nothing is known of the rest.</p>
       )}
       <h3>What went wrong</h3>
       {incidents.length === 0 ? (

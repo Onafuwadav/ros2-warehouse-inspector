@@ -102,7 +102,7 @@ async def export_all(chosen: list[tuple[uuid.UUID, dt.datetime | None]]) -> tupl
     return runs, pictures
 
 
-# files and what goes into them -> all of them written, or none if there is an error before the end
+# files and what goes into them -> all of them written, or none if one cannot be written
 def write_all(files: dict[pathlib.Path, Any]) -> None:
     unfinished = {path: path.with_suffix('.tmp') for path in files}
     try:

@@ -102,6 +102,26 @@ def test_right_answers_pass(part):
     assert is_correct(RIGHT[part], find_question(part))
 
 
+# Other ways to say it
+@pytest.mark.parametrize(
+    'part, said',
+    [
+        (
+            'get stuck, and',
+            'On 14 Dec 2026 it was stuck for 36 s. Later the computer was overloaded for 12 s.',
+        ),
+        ('overloaded', 'Yes, on 14 Dec 2026 for 12 s. No recorded run shows it again.'),
+        ('overloaded', 'It was overloaded for 12 s, and never overloaded again.'),
+        ('near shelf B3', 'No.'),
+        ('near shelf B3', 'No incidents were found near shelf B3.'),
+        ('near shelf B3', 'There is no recorded incident at shelf B3.'),
+        ('near shelf B3', 'It got stuck once, but not near that shelf.'),
+    ],
+)
+def test_right_answers_in_other_words_pass(part, said):
+    assert is_correct(said, find_question(part))
+
+
 # All of these were given by a model, or sound like it
 @pytest.mark.parametrize(
     'part, said',
@@ -140,7 +160,12 @@ def test_right_answers_pass(part):
             'overloaded',
             'There is no record that it was ever overloaded in the run of 14 Dec 2026.',
         ),
+        ('overloaded', 'The computer was never fully overloaded, on 14 Dec 2026 or later.'),
         ('near shelf B3', 'It got stuck near shelf B3 and did not get on for 36 s.'),
+        (
+            'near shelf B3',
+            'The robot got stuck near shelf B3 for 36 s. No other incidents were found.',
+        ),
     ],
 )
 def test_wrong_answers_do_not_pass(part, said):

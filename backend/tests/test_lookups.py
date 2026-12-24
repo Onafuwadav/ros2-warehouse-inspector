@@ -8,7 +8,7 @@ import math
 import pytest
 from conftest import run_sql
 from records import DRIVE, MOVE, NOW, OLD_PATROL, PATROL, add_records, at
-from sqlalchemy import insert, text, update
+from sqlalchemy import false, insert, literal, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from app import lookups
@@ -575,7 +575,7 @@ def test_a_run_says_if_there_is_more_than_it_lists(find, settings, incidents):
         }
         for number in range(3, 28)
     ]
-    run_sql(settings, insert(Incident).values(rows), update(Recording).values(is_cut_off=True))
+    run_sql(settings, insert(Incident).values(rows), update(Recording).values(length_s=1.0))
     found, _ = find('get_run', kind='inspect')
     assert len(found['incidents_in_recording']) == lookups.MOST_ROWS
     assert found['incidents_by_kind'] == {'recovery': 26, 'stuck': 1}
@@ -602,6 +602,14 @@ def test_incidents_tell_how_many_runs_were_not_recorded(find):
     count = find('list_runs')[0]['found']
     assert (found['recorded_runs'], found['incidents']) == (0, 0)
     assert found['runs_not_recorded'].startswith(f'{count}, ')
+
+
+def test_nothing_is_left_open_if_every_run_was_recorded(find, settings):
+    recorded = select(Run.id, Run.started_at, literal(1.0), false())
+    columns = ['run_id', 'started_at', 'length_s', 'is_cut_off']
+    run_sql(settings, insert(Recording).from_select(columns, recorded))
+    found, _ = find('list_incidents')
+    assert (found['recorded_runs'] > 0, found['runs_not_recorded']) == (True, 0)
 
 
 def test_the_assistant_knows_every_kind_of_incident():

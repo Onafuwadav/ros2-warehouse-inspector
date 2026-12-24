@@ -187,7 +187,7 @@ export type SignalName = 'asked_speed' | 'speed' | 'room' | 'focus' | 'load'
 export interface RunRecording {
   started_at: string
   length_s: number
-  // Whether it ends in the middle, because the robot was switched off
+  // Whether it ends before the run did
   is_cut_off: boolean
   // Speed (m/s), room around the robot (m), focus score, load of the computer (%)
   signals: Partial<Record<SignalName, Signal>>
