@@ -1,0 +1,57 @@
+# What each scenario of eval/run_scenarios.sh has to reach, or a pull request fails its test
+
+# Metrics are described in eval/limits.py
+# Limits leave room for how much the results differ between runs of the same code
+
+patrol:
+  title: Patrol with Nav2
+  limits:
+    finished_pct: {at_least: 100}
+    stops_pct: {at_least: 97}
+    read_pct: {at_least: 97}
+    lap_s: {at_most: 310}
+    collisions: {at_most: 0}
+    pose_error_cm: {at_most: 3}
+    marker_error_cm: {at_most: 3.5}
+
+trained:
+  title: Patrol with the trained network
+  limits:
+    finished_pct: {at_least: 100}
+    stops_pct: {at_least: 97}
+    read_pct: {at_least: 93}
+    lap_s: {at_most: 185}
+    collisions: {at_most: 0}
+    pose_error_cm: {at_most: 3}
+
+blocked:
+  title: A crate blocks the aisle
+  limits:
+    finished_pct: {at_least: 100}
+    stops_pct: {at_least: 97}
+    lap_s: {at_most: 420}
+    collisions: {at_most: 0}
+
+astray:
+  title: Robot starts beside the place it believes to be at
+  limits:
+    finished_pct: {at_least: 100}
+    stops_pct: {at_least: 97}
+    collisions: {at_most: 0}
+    end_error_cm: {at_most: 4}
+
+blurred:
+  title: Camera out of focus
+  limits:
+    finished_pct: {at_least: 100}
+    stops_pct: {at_least: 97}
+    read_pct: {at_most: 0}
+    blurry_pct: {at_least: 90}
+
+boxes:
+  title: Get and stock boxes with the arm
+  limits:
+    delivered_pct: {at_least: 100}
+    delivery_s: {at_most: 180}
+    slot_error_cm: {at_most: 2}
+    knocked: {at_most: 0}

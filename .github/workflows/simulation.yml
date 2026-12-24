@@ -1,0 +1,191 @@
+# Simulation CI drives the robot through every scenario in Gazebo, and fails if one breaks a limit
+
+name: Simulation
+
+on:
+  push:
+    branches: [main]
+    paths: ["ros2_ws/**", "eval/**", ".github/actions/build-workspace/**", ".github/workflows/simulation.yml"]
+  # Without paths, since a required check that never starts would block a pull request for good
+  pull_request: {}
+  workflow_dispatch: {}
+
+# Only a pull request cancels its older run, since Render waits for every run on main
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Also stops at a failure inside a pipe
+    shell: bash
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      robot: ${{ steps.look.outputs.robot }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # A pull request is checked out as its merge, whose first parent is the target branch
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Look for changes to the robot
+        id: look
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          robot=true
+          if [ "$EVENT" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+            ros2_ws eval .github/actions/build-workspace .github/workflows/simulation.yml
+          then robot=false; fi
+          echo "robot=$robot" >> "$GITHUB_OUTPUT"
+
+  drive:
+    needs: changes
+    if: needs.changes.outputs.robot == 'true'
+    strategy:
+      # Every scenario is driven, so one push shows everything that got worse
+      fail-fast: false
+      matrix:
+        scenario: [patrol, trained, blocked, astray, blurred, boxes]
+    name: ${{ matrix.scenario }}
+    runs-on: ubuntu-24.04
+    # Driving takes up to 25 minutes, but some days the packages alone took 30
+    timeout-minutes: 90
+    container:
+      image: ros:jazzy-ros-base
+      # The nodes pass their messages through shared memory, and Docker's 64 MB are too few
+      options: --shm-size 1g
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-workspace
+      - name: Drive
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          # The files belong to another user than the one in the container
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          source "/opt/ros/$ROS_DISTRO/setup.bash"
+          source ros2_ws/install/setup.bash
+          bash eval/run_scenarios.sh "$SCENARIO"
+      - name: Keep the laps
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: laps-${{ matrix.scenario }}
+          path: eval/runs/
+          # As long as GitHub lets one start the failed jobs again, which needs the others' laps
+          retention-days: 30
+          overwrite: true
+
+  # The one check that a pull request needs, whether or not there was anything to drive
+  result:
+    name: Simulation result
+    needs: [changes, drive]
+    # Also after a cancelled run, since a skipped check would count as passed
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    env:
+      NOTHING_TO_DRIVE: ${{ needs.changes.outputs.robot == 'false' }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Say that nothing was driven
+        if: env.NOTHING_TO_DRIVE == 'true'
+        run: >-
+          echo 'Nothing that moves the robot has changed, so it was not driven'
+          | tee report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Get the laps
+        if: env.NOTHING_TO_DRIVE == 'false'
+        # Without any laps the report says so
+        continue-on-error: true
+        uses: actions/download-artifact@v5
+        with:
+          pattern: laps-*
+          merge-multiple: true
+          path: eval/runs
+      - name: Get earlier results of main
+        if: env.NOTHING_TO_DRIVE == 'false'
+        # Only to compare with, so the robot can pass without them
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 eval/get_main_results.py history
+      - name: Report
+        if: env.NOTHING_TO_DRIVE == 'false'
+        env:
+          EVENT: ${{ github.event_name }}
+          DRIVE: ${{ needs.drive.result }}
+        run: |
+          mkdir -p eval/runs/scenarios
+          # Without any results of main there is no folder to name
+          shopt -s nullglob
+          code=0
+          python3 eval/report_scenarios.py eval/runs/scenarios --main history/* > report.md || code=$?
+          if [ ! -s report.md ]; then
+            echo '### ❌ Simulation tests: the report could not be written, see the run' > report.md
+          fi
+          if [ "$DRIVE" != success ]; then
+            printf '\n**Not every scenario ended well, so the check fails.**\n' >> report.md
+          fi
+          if [ "$EVENT" = pull_request ] && [ -n "$(git diff --name-only HEAD^1 HEAD -- eval/limits.yaml)" ]
+          then printf '\n**This pull request also changes the limits.**\n' >> report.md; fi
+          tee -a "$GITHUB_STEP_SUMMARY" < report.md
+          exit "$code"
+      - name: Fail unless every scenario ended well
+        if: always() && env.NOTHING_TO_DRIVE == 'false' && needs.drive.result != 'success'
+        env:
+          DRIVE: ${{ needs.drive.result }}
+        run: |
+          echo "driving the scenarios ended with: ${DRIVE}"
+          exit 1
+      - name: Keep the results
+        if: ${{ !cancelled() && env.NOTHING_TO_DRIVE == 'false' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulation-results
+          path: eval/runs/scenarios/
+          retention-days: 90
+          overwrite: true
+      # One comment that is updated by every push. The token of a fork may not write any
+      - name: Comment on the pull request
+        if: >-
+          ${{ !cancelled() && github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          marker='<!-- simulation result -->'
+          {
+            echo "$marker"
+            cat report.md
+            if [ "$NOTHING_TO_DRIVE" = false ]; then
+              printf '\nThe [run](%s) keeps pictures of the paths and all recordings for 30 days\n' "$RUN_URL"
+            fi
+          } > comment.md
+          comment=$(gh api --paginate "repos/$GH_REPO/issues/$PR/comments" --jq '.[]
+            | select(.user.login == "github-actions[bot]" and (.body | startswith("'"$marker"'"))) | .id')
+          if [ -n "$comment" ]; then
+            gh api -X PATCH "repos/$GH_REPO/issues/comments/${comment%%$'\n'*}" -F body=@comment.md --silent
+          elif [ "$NOTHING_TO_DRIVE" = false ]; then
+            gh api "repos/$GH_REPO/issues/$PR/comments" -F body=@comment.md --silent
+          fi
