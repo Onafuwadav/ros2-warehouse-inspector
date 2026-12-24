@@ -33,8 +33,9 @@ async def import_all(paths: list[pathlib.Path]) -> int:
                 why = e.strerror if isinstance(e, OSError) else e
                 print(f'{path.name} was not imported: {why}')
                 continue
+            count = f'{len(incidents)} incident{"" if len(incidents) == 1 else "s"}'
             print(
-                f'{path.name}: {recording.length_s:.0f} s, {len(incidents)} incidents'
+                f'{path.name}: {recording.length_s:.0f} s, {count}'
                 f'{", it ends in the middle" if recording.is_cut_off else ""}'
             )
             for incident in incidents:
