@@ -152,6 +152,67 @@ export interface Reports {
   events: RobotEvent[]
 }
 
+// Kinds in backend/app/models.py
+export type IncidentKind =
+  | 'position_jump'
+  | 'stuck'
+  | 'recovery'
+  | 'too_close'
+  | 'gave_up'
+  | 'overloaded'
+
+// Something that went wrong in a recorded run
+export interface Incident {
+  run_id: string
+  // Counts from 1 in each run
+  number: number
+  kind: IncidentKind
+  started_at: string
+  ended_at: string
+  // Where the robot was (m), and the shelf next to it, null if that is not known
+  x: number | null
+  y: number | null
+  shelf: string | null
+  detail: string
+}
+
+// Measured values, stamps count from the start of the recording (s)
+export interface Signal {
+  stamps: number[]
+  values: number[]
+}
+
+export type SignalName = 'asked_speed' | 'speed' | 'room' | 'focus' | 'load'
+
+export interface RunRecording {
+  started_at: string
+  length_s: number
+  // Whether it ends in the middle, because the robot was switched off
+  is_cut_off: boolean
+  // Speed (m/s), room around the robot (m), focus score, load of the computer (%)
+  signals: Partial<Record<SignalName, Signal>>
+  // When each picture was taken, since the start of the recording (s)
+  pictures: Partial<Record<CameraName, number[]>>
+}
+
+export interface IncidentFilter {
+  robotId: number
+  kind?: IncidentKind
+  shelf?: string
+}
+
+// What was recorded of the runs, and what went wrong in them
+export interface Recordings {
+  // null if the run was not recorded
+  get(runId: string): Promise<RunRecording | null>
+  // number is that of the picture in the recording, from 0
+  getPicture(runId: string, camera: CameraName, number: number): Promise<Blob>
+  // In the order in which they happened
+  getIncidents(runId: string): Promise<Incident[]>
+  // Newest first
+  search(filter: IncidentFilter, limit: number): Promise<Incident[]>
+}
+
 export type QuestionStatus = 'waiting' | 'running' | 'answered' | 'failed' | 'cancelled'
 
 // Something the assistant saw, which its answer names as [number]
@@ -242,8 +303,9 @@ export interface Source {
   // Calls back with each message and when the connection comes or goes, until the returned
   // function is called
   listen(onMessage: (message: LiveMessage) => void, onLost: () => void): () => void
-  // Not there for a single recorded run
+  // Neither is there for a single recorded run
   assistant?: Assistant
+  recordings?: Recordings
   // Calls back with each new JPEG of the camera until the returned function is called
   // Only there if the robot sends pictures while it drives
   watch?(robotId: number, camera: CameraName, onPicture: (jpeg: Blob) => void): () => void

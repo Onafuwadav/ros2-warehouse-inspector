@@ -143,6 +143,43 @@ test('odd ids and long lists are asked for in a way the backend understands', as
   expect(urls.at(-1)).toBe('https://example.com/runs?robot_id=1&limit=5000')
 })
 
+test('a run without a recording has none, and other refusals are told', async () => {
+  const { recordings } = makeBackend()
+  fetched.mockResolvedValueOnce(answer(200, { length_s: 9 }))
+  expect(await recordings.get('a/b')).toEqual({ length_s: 9 })
+  expect(fetched.mock.calls[0]?.[0]).toBe('https://example.com/runs/a%2Fb/recording')
+  fetched.mockResolvedValueOnce(answer(404, { detail: 'This run has no recording' }))
+  expect(await recordings.get('run-1')).toBeNull()
+  fetched.mockResolvedValueOnce(answer(500, 'oops'))
+  await expect(recordings.get('run-1')).rejects.toThrow('The backend answered with 500')
+  fetched.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  await expect(recordings.get('run-1')).rejects.toThrow('The backend cannot be reached')
+})
+
+test('pictures of a recording are fetched with the token', async () => {
+  const { recordings } = makeBackend()
+  fetched.mockResolvedValueOnce(answer(200, 'jpeg'))
+  expect((await recordings.getPicture('run-1', 'front', 7)).size).toBe(4)
+  const [url, init] = fetched.mock.calls[0] ?? []
+  expect(url).toBe('https://example.com/runs/run-1/recording/front/7')
+  expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer secret')
+  fetched.mockResolvedValueOnce(answer(404, { detail: 'Picture not found' }))
+  await expect(recordings.getPicture('run-1', 'front', 8)).rejects.toThrow('Picture not found')
+})
+
+test('incidents are searched with only what was chosen', async () => {
+  fetched.mockImplementation(async () => answer(200, []))
+  const { recordings } = makeBackend()
+  await recordings.getIncidents('run-1')
+  await recordings.search({ robotId: 3 }, 51)
+  await recordings.search({ robotId: 3, kind: 'stuck', shelf: 'shelf_A1' }, 90_000)
+  expect(fetched.mock.calls.map(([url]) => (url as string).slice(19))).toEqual([
+    '/runs/run-1/incidents',
+    '/incidents?robot_id=3&limit=51',
+    '/incidents?robot_id=3&limit=5000&kind=stuck&shelf=shelf_A1',
+  ])
+})
+
 test('long runs are fetched in pages', async () => {
   const poses = Array.from({ length: 5001 }, (_, i) => makePose(i, i))
   fetched.mockImplementation(async (url) => {

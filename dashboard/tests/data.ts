@@ -2,7 +2,7 @@
 
 import { vi } from 'vitest'
 import type { Recording } from '../src/replay'
-import type { LiveMessage, Pose, Question, Run, RunSummary, Source, Task, Warehouse } from '../src/types'
+import type { Incident, LiveMessage, Pose, Question, Run, RunSummary, Source, Task, Warehouse } from '../src/types'
 
 // Rows of pixels from the top, # is a wall and . is free
 export function encode(rows: string[]): string {
@@ -168,3 +168,40 @@ export function makeSource(fields: Partial<Source> = {}) {
     lose: () => losers.forEach((loser) => loser()),
   }
 }
+
+interface Recorded {
+  // Recorded before the run began, and altogether (s)
+  lead: number
+  length: number
+  incidents?: Incident[]
+}
+
+// A run that began at noon, in which the values of each signal rise by one a second
+export function makeRecorded({ lead, length, incidents = [] }: Recorded) {
+  const stamps = Array.from({ length: length + 1 }, (_, i) => i)
+  const signal = (factor: number) => ({ stamps, values: stamps.map((s) => factor * s) })
+  return {
+    began: Date.parse(stamp(0)),
+    incidents,
+    recording: {
+      started_at: stamp(-lead),
+      length_s: length,
+      is_cut_off: false,
+      signals: { speed: signal(0.01), asked_speed: signal(0.02), room: signal(0.01) },
+      pictures: { front: [0, 5, 10] },
+    },
+  }
+}
+
+export const makeIncident = (number: number, start: number, fields: Partial<Incident> = {}) => ({
+  run_id: 'run-1',
+  number,
+  kind: 'stuck' as const,
+  started_at: stamp(start),
+  ended_at: stamp(start + 2),
+  x: 1,
+  y: 0.5,
+  shelf: 'shelf_A1',
+  detail: 'The robot did not get on for 12 s',
+  ...fields,
+})

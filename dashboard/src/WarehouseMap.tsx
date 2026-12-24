@@ -1,9 +1,9 @@
 // Map of the warehouse with the robot, its path and what it found at each shelf
 
 import { memo, type PointerEvent, useEffect, useMemo, useRef } from 'react'
-import { INSPECTIONS, words } from './format'
+import { INCIDENTS, INSPECTIONS, words } from './format'
 import { ahead, at, drawWalls, middleOf, toMap } from './geometry'
-import type { Inspection, Place, Warehouse } from './types'
+import type { Incident, Inspection, Place, Warehouse } from './types'
 
 // Distance from where the robot stands to the mark of a shelf side or station (m)
 const MARK_AHEAD_M = 0.5
@@ -17,7 +17,10 @@ interface Props {
   warehouse: Warehouse
   robot?: Place | null
   path?: Place[]
+  // Path of another run to compare with
+  otherPath?: Place[]
   inspections?: Inspection[]
+  incidents?: Incident[]
   // Shelves to point out
   highlighted?: string[]
   // Where the robot is on its way to, shown while no goal is being picked
@@ -32,6 +35,7 @@ const ARROW = 'M0.2 0L-0.14 0.13L-0.06 0L-0.14 -0.13Z'
 // The same ones each time, so that nothing is drawn again for them
 const NO_PLACES: Place[] = []
 const NO_INSPECTIONS: Inspection[] = []
+const NO_INCIDENTS: Incident[] = []
 
 // Radius of the ring around a shelf that is pointed out (m)
 const RING_M = 0.45
@@ -40,7 +44,9 @@ export function WarehouseMap({
   warehouse,
   robot,
   path = NO_PLACES,
+  otherPath,
   inspections = NO_INSPECTIONS,
+  incidents = NO_INCIDENTS,
   highlighted = [],
   target,
   goal,
@@ -125,6 +131,7 @@ export function WarehouseMap({
             </circle>
           )
         })}
+      {otherPath && <Trail path={otherPath} look="other" />}
       <Trail path={path} />
       <Marks warehouse={warehouse} inspections={inspections} />
       {shown && (
@@ -142,6 +149,7 @@ export function WarehouseMap({
           <path d={ARROW} />
         </g>
       )}
+      <Spots incidents={incidents} />
       {goal && onPick && <circle className="handle" cx={goal.x} cy={-goal.y} />}
     </svg>
   )
@@ -175,9 +183,26 @@ const Floor = memo(({ warehouse, walls }: { warehouse: Warehouse; walls: string 
   )
 })
 
-const Trail = memo(({ path }: { path: Place[] }) => (
-  <polyline className="path" points={path.map(({ x, y }) => `${x},${-y}`).join(' ')} />
+const Trail = memo(({ path, look = '' }: { path: Place[]; look?: string }) => (
+  <polyline className={`path ${look}`} points={path.map(({ x, y }) => `${x},${-y}`).join(' ')} />
 ))
+
+// Points to where something went wrong, from above so that the robot can stand there
+const SPOT_ABOVE_M = 0.26
+
+const Spots = memo(({ incidents }: { incidents: Incident[] }) =>
+  incidents.map(({ kind, number, x, y }) =>
+    x === null || y === null ? null : (
+      <g key={number} className="spot" role="img" aria-label={INCIDENTS[kind]}>
+        <title>{INCIDENTS[kind]}</title>
+        <path d={`M${x} ${-y - SPOT_ABOVE_M}l0.24 -0.4h-0.48z`} />
+        <text x={x} y={-y - SPOT_ABOVE_M - 0.27}>
+          !
+        </text>
+      </g>
+    ),
+  ),
+)
 
 type MarksProps = Required<Pick<Props, 'warehouse' | 'inspections'>>
 

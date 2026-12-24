@@ -3,11 +3,14 @@
 import type {
   Assistant,
   CameraName,
+  Incident,
   LiveMessage,
   Question,
+  Recordings,
   Reports,
   Robot,
   Run,
+  RunRecording,
   RunSummary,
   Source,
   Task,
@@ -24,7 +27,15 @@ const LONGEST_WAIT_MS = 30000
 const POLICY_VIOLATION = 1008
 
 // Error of the backend, in words that can be shown
-export class BackendError extends Error {}
+export class BackendError extends Error {
+  // status is that of the response, undefined if there was none
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message)
+  }
+}
 
 // Response that is not OK -> why, in the backend's words if it gave some
 async function describe(response: Response): Promise<string> {
@@ -46,9 +57,14 @@ async function request(url: string, init: RequestInit): Promise<Response> {
   }
 }
 
+// Throws BackendError if the response is a refusal
+async function check(response: Response): Promise<void> {
+  if (!response.ok) throw new BackendError(await describe(response), response.status)
+}
+
 // Throws BackendError if the response is a refusal, or if it does not come from the backend
 async function read<Answer>(response: Response): Promise<Answer> {
-  if (!response.ok) throw new BackendError(await describe(response))
+  await check(response)
   try {
     return (await response.json()) as Answer
   } catch {
@@ -108,6 +124,33 @@ export class Backend implements Source {
         time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       }),
     cancel: (questionId) => this.call<Question>(`/questions/${questionId}/cancel`, {}),
+  }
+
+  recordings: Recordings = {
+    get: async (runId) => {
+      try {
+        return await this.call<RunRecording>(`/runs/${encodeURIComponent(runId)}/recording`)
+      } catch (e) {
+        if (e instanceof BackendError && e.status === 404) return null
+        throw e
+      }
+    },
+    getPicture: async (runId, camera, number) => {
+      const path = `/runs/${encodeURIComponent(runId)}/recording/${camera}/${number}`
+      const response = await this.send(path)
+      await check(response)
+      return response.blob()
+    },
+    getIncidents: (runId) => this.call<Incident[]>(`/runs/${encodeURIComponent(runId)}/incidents`),
+    search: ({ robotId, kind, shelf }, limit) => {
+      const query = new URLSearchParams({
+        robot_id: String(robotId),
+        limit: String(Math.min(limit, PAGE_SIZE)),
+        ...(kind && { kind }),
+        ...(shelf && { shelf }),
+      })
+      return this.call<Incident[]>(`/incidents?${query}`)
+    },
   }
 
   async getReports(runId: string): Promise<Reports> {
@@ -189,12 +232,18 @@ export class Backend implements Source {
   // path, and what to post if anything -> answer
   // Throws BackendError if there is none, or if it is a refusal
   private async call<Answer>(path: string, body?: object): Promise<Answer> {
+    return read(await this.send(path, body))
+  }
+
+  // The same -> response, which can be a refusal
+  // Throws BackendError if there is none
+  private async send(path: string, body?: object): Promise<Response> {
     const response = await request(this.url + path, {
       method: body ? 'POST' : 'GET',
       headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
       body: body && JSON.stringify(body),
     })
     if (response.status === 401) this.onLoggedOut()
-    return read(response)
+    return response
   }
 }

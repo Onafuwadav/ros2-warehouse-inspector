@@ -10,6 +10,8 @@
   --text: light-dark(#191919, #efefef);
   --quiet: light-dark(#5c6068, #a2a5ab);
   --accent: light-dark(#1b6fce, #56a2f3);
+  /* Of the second run where two are compared */
+  --other: light-dark(#f47230, #e76624);
   --walls: light-dark(#474b52, #b4b8bf);
   --good: #0aac23;
   --warning: #fbb315;
@@ -43,6 +45,10 @@ h1 {
 }
 h2 {
   font-size: 1rem;
+}
+h3 {
+  margin: 0;
+  font-size: 0.95rem;
 }
 h2::first-letter {
   text-transform: uppercase;
@@ -122,6 +128,148 @@ main {
   main {
     padding: 0.75rem;
   }
+}
+
+.compare {
+  max-width: 18rem;
+}
+.moment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(12rem, 22rem);
+  gap: 1rem;
+  align-items: start;
+}
+/* As wide as they need to be */
+.filters {
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 14rem));
+}
+.moment .camera {
+  display: grid;
+  gap: 0.5rem;
+}
+@media (max-width: 40rem) {
+  .moment {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.timeline {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.timeline input[type='range'] {
+  min-height: 1.5rem;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.strip {
+  position: relative;
+}
+.strip button {
+  position: absolute;
+  min-width: 0.6rem;
+  min-height: 0;
+  height: 1.25rem;
+  padding: 0 0.3rem;
+  overflow: hidden;
+  font-size: 0.75rem;
+  line-height: 1;
+  text-align: left;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--critical) 22%, var(--panel));
+  border-color: var(--critical);
+  border-radius: 3px;
+}
+.plots {
+  position: relative;
+  display: grid;
+  gap: 0.6rem;
+  cursor: crosshair;
+  touch-action: pan-y;
+  user-select: none;
+}
+.plots figure {
+  margin: 0;
+}
+.plots figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+.plots figcaption b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.plots .highest {
+  margin-left: auto;
+}
+.plots svg {
+  display: block;
+  width: 100%;
+  height: 4.5rem;
+  background: var(--page);
+  border-bottom: 1px solid var(--edge);
+}
+.plots path {
+  fill: none;
+  stroke: var(--look);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.first {
+  --look: var(--accent);
+}
+.second {
+  --look: var(--other);
+}
+.behind {
+  --look: var(--edge);
+}
+/* The colour of the line next to its name */
+.plots figcaption :is(.first, .second, .behind)::before,
+th :is(.first, .second)::before {
+  content: '';
+  display: inline-block;
+  width: 0.9rem;
+  height: 3px;
+  margin-right: 0.35rem;
+  vertical-align: middle;
+  background: var(--look);
+}
+.cursor {
+  stroke: var(--text);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.marks {
+  position: relative;
+  height: 1.2rem;
+  font-size: 0.8rem;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.marks span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.incidents {
+  display: grid;
+  gap: 0.4rem;
+}
+.incidents li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+.incidents button {
+  min-width: 3.6rem;
+  min-height: 1.9rem;
+  padding: 0.1rem 0.5rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .login {
@@ -409,7 +557,11 @@ button:disabled {
 .lookups dl {
   grid-template-columns: minmax(0, 1fr);
 }
-.question h2::first-letter {
+.question h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+h2::first-letter {
   text-transform: none;
 }
 .question.shown {
@@ -540,6 +692,20 @@ button:disabled {
   stroke-opacity: 0.6;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
+}
+.path.other {
+  stroke: var(--other);
+}
+.spot path {
+  fill: var(--critical);
+  stroke: var(--panel);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.map .spot text {
+  fill: #ffffff;
+  font-size: 0.24px;
+  font-weight: 700;
 }
 .mark circle {
   r: 0.15px;

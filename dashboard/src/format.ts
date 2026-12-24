@@ -1,6 +1,6 @@
 // Numbers, times and names as the pages show them
 
-import type { InspectionStatus, Task } from './types'
+import type { IncidentKind, InspectionStatus, Task } from './types'
 
 // shelf_A1 -> shelf A1
 export const words = (name: string) => name.replaceAll('_', ' ')
@@ -35,6 +35,15 @@ export const INSPECTIONS: Record<InspectionStatus, { sign: string; label: string
   missing: { sign: '?', label: 'missing', tone: 'critical' },
   wrong_id: { sign: '!', label: 'wrong marker', tone: 'critical' },
   nav_failed: { sign: '×', label: 'not reached', tone: 'serious' },
+}
+
+export const INCIDENTS: Record<IncidentKind, string> = {
+  position_jump: 'Position jump',
+  stuck: 'Stuck',
+  recovery: 'Recovery',
+  too_close: 'Too close',
+  gave_up: 'Drive given up',
+  overloaded: 'Computer overloaded',
 }
 
 export type Tone = 'good' | 'warning' | 'serious' | 'critical' | 'active' | 'quiet'
