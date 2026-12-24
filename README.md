@@ -90,7 +90,8 @@ flowchart LR
 - A bridge node connects the robot to the backend once it knows what the robot is already doing. It watches the robot's actions, so patrols and deliveries that were started on the robot itself are recorded too. Without a connection the robot goes on, and up to 10,000 reports wait to be sent. If there are more, positions are dropped first
 - A task that comes while the robot is busy with something started on the robot itself waits until that has ended. If the program that carries out a run crashes, the run is reported as failed within half a minute, and the next task can start
 - The images hold the backend and the built web page. GitHub starts them together on every change to the backend, dashboard or map, and lets the pretend robot do a task, before they are published
-- The public demo needs no server, since it replays recorded runs in the browser
+- The public demo needs no server. Visitors drive a robot that is simulated in their own browser, or replay runs recorded in Gazebo with the pictures of the robot's cameras
+- The simulation in the browser is the flat copy of the warehouse that the network was trained in, translated to TypeScript, and the same network steers the robot. Tests compare both versions. It leaves out what Gazebo and the full robot add: wheels that slip, errors in the robot's position, Nav2's recoveries when the robot is stuck, the camera's marker detection and the motions of the arm. A box on board of a cancelled delivery is put straight back in its slot
 - There is no sign-up. Users and robots are added on the command line, and each robot has its own key, of which only a hash is stored
 </details>
 
@@ -238,7 +239,7 @@ Tasks are sent to `/robots/{robot_id}/tasks`, where the first robot has id 1. Th
 {"kind": "inspect", "shelves": ["shelf_B1", "shelf_A1"], "laps": 1}
 {"kind": "move_box", "colour": "red", "destination": "loading_bay"}
 ```
-The tests need a database of their own, which they empty:
+The tests need `ffmpeg` and a database of their own, which they empty:
 ```bash
 docker compose exec db createdb -U inspector inspector_test
 pytest
@@ -257,11 +258,16 @@ npm run dev
 ```
 Open <http://localhost:5173> and log in with the email and password from `add-user`. Press on the map where the robot should drive, drag the goal to turn it, then send the task. If the backend runs on another computer without Docker, set `LISTEN_HOST=0.0.0.0` in its `.env`, start the dashboard with `VITE_BACKEND_URL=http://ADDRESS:8000 npm run dev`, and give the bridge `backend_url:=ws://ADDRESS:8000`.
 
-To replay recorded runs without a backend or robot, start the dashboard with `VITE_DEMO=true npm run dev`. To replace those runs with your own, export them from the database. `RUN_ID` is the last part of the address of a run's page, and there can be several:
+To open the demo, which needs no backend or robot, start the dashboard with `VITE_DEMO=true npm run dev`. To replace its recorded runs with your own, start the inspection nodes with `debug_image:=true` and save the camera's pictures while the robot is on a run. For a delivery, save those of the arm's camera too, in another terminal:
+```bash
+python3 eval/record_frames.py /aruco_detector/debug_image eval/runs/frames/robot
+python3 eval/record_frames.py /wrist_camera/image eval/runs/frames/arm
+```
+Then export the runs from the database. `RUN_ID` is the last part of the address of a run's page, and there can be several. This needs `ffmpeg`:
 ```bash
 cd backend
 source .venv/bin/activate
-python export_demo.py RUN_ID
+python export_demo.py --runs RUN_ID --cameras ../eval/runs/frames/robot ../eval/runs/frames/arm
 ```
 
 ### Put it online
@@ -314,6 +320,10 @@ Then do the same with `controller:=nav2`, and compare the two
 ```bash
 bash eval/run_laps.sh 10 nav2_
 python3 eval/compare_controllers.py nav2 my_network --runs 10
+```
+The demo in the browser has a copy of the repo's `reinforcement.onnx` and of the warehouse, and its tests have answers of the Python code that steers the robot. After a change of any of these, write them again from the repo root
+```bash
+PYTHONPATH=ros2_ws/src/inspector_learning .venv/bin/python learning/export_simulation.py
 ```
 With `controller:=policy` running, `record_demos.py` lets the network drive and records what Nav2 would have done. Take a new seed each time, and give `train_imitation.py` all the recordings at once
 
@@ -539,6 +549,7 @@ This data is from `eval/assistant_eval.py` and shows that the assistant's answer
 - [x] FastAPI/PostgreSQL backend API with a task queue for the robot
 - [x] Live React dashboard
 - [x] Docker, CI and a public demo link
+- [x] Demo that visitors can drive themselves, simulated in the browser
 - [ ] Inspection data grounded LLM ops assistant for run analysis
 - [ ] Simulation regression tests in CI
 - [ ] Automatic shelf route optimisation
@@ -559,7 +570,7 @@ David Onafuwa: [LinkedIn](https://www.linkedin.com/in/david-onafuwa) · [Donafuw
 - ArUco detection and pose estimation: [OpenCV aruco module](https://docs.opencv.org/4.x/d5/dae/tutorial_aruco_detection.html)
 - Tenengrad focus metric: E. Krotkov, *Focusing*, IJCV 1987, from my [autofocus](https://github.com/Onafuwadav/autofocus) project
 - [FastAPI](https://fastapi.tiangolo.com/), [SQLAlchemy](https://www.sqlalchemy.org/) and [Alembic](https://alembic.sqlalchemy.org/) for the backend
-- [websockets](https://websockets.readthedocs.io/) for the bridge, and [React](https://react.dev/) and [Vite](https://vite.dev/) for the dashboard
+- [websockets](https://websockets.readthedocs.io/) for the bridge, and [React](https://react.dev/), [three.js](https://threejs.org/) and [Vite](https://vite.dev/) for the dashboard
 - Hosting: [GitHub Pages](https://pages.github.com/) for the demo, [Render](https://render.com/) for the backend and [Neon](https://neon.com/) for its database
 <!-- 
 

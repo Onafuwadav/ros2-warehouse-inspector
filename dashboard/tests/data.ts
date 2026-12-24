@@ -1,7 +1,7 @@
 // Made-up warehouse, runs and data source for the tests
 
 import { vi } from 'vitest'
-import type { Recording } from '../src/demo'
+import type { Recording } from '../src/replay'
 import type { LiveMessage, Pose, Run, RunSummary, Source, Task, Warehouse } from '../src/types'
 
 // Rows of pixels from the top, # is a wall and . is free
@@ -109,7 +109,8 @@ export function makeSource(fields: Partial<Source> = {}) {
   const listeners = new Set<(message: LiveMessage) => void>()
   const losers = new Set<() => void>()
   const source: Source = {
-    readOnly: null,
+    readOnly: false,
+    now: Date.now,
     getWarehouse: async () => warehouse,
     getRobots: async () => [{ id: 1, name: 'waffle_1', online: true, last_seen_at: null }],
     getTasks: async () => [],

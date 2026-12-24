@@ -1,6 +1,6 @@
 // What the robot is doing now, and tasks for it
 
-import { useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { degrees, describeTask, duration, fixed, words } from '../format'
 import { isOpen, listTasks, useLive } from '../live'
 import { Deliveries, Events, Inspections, Legend, Problem, StatusPill } from '../parts'
@@ -18,23 +18,24 @@ interface Props {
   source: Source
   warehouse: Warehouse
   robotId: number
+  // Panel that shows what the robot sees
+  camera?: ReactNode
 }
 
-export function LivePage({ source, warehouse, robotId }: Props) {
+export function LivePage({ source, warehouse, robotId, camera }: Props) {
   const { live, connected, error } = useLive(source, robotId)
   const [kind, setKind] = useState<Kind>('drive')
   const [goal, setGoal] = useState<Goal | null>(null)
   const [cancelError, setCancelError] = useState('')
   const { run, pose, reports, tasks } = live
   const isRunning = run?.status === 'running'
-  // Not in the demo, whose runs took place at another time and speed
-  const hasDuration = !source.readOnly && run !== null && (isRunning || run.ended_at !== null)
+  const hasDuration = run !== null && (isRunning || run.ended_at !== null)
   // Counts on while a run is going
-  const [now, setNow] = useState(Date.now)
+  const [now, setNow] = useState(source.now)
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000)
+    const timer = setInterval(() => setNow(source.now()), 1000)
     return () => clearInterval(timer)
-  }, [])
+  }, [source])
 
   const target = useMemo(() => {
     const task = tasks.find(({ status }) => status === 'running' || status === 'cancelling')
@@ -82,38 +83,11 @@ export function LivePage({ source, warehouse, robotId }: Props) {
         <Problem>{error}</Problem>
       </section>
 
-      <section className="panel">
-        <h2>{isRunning ? 'Current run' : 'Last run'}</h2>
-        {run ? (
-          <>
-            <p className="line">
-              <a href={`#/runs/${run.id}`}>{words(run.kind)}</a>
-              <StatusPill status={run.status} />
-              {hasDuration && (
-                <span className="quiet">{duration(run.started_at, run.ended_at, now)}</span>
-              )}
-            </p>
-            {reports.inspections.length > 0 && (
-              <div className="scroll">
-                <Inspections inspections={reports.inspections} isShort />
-              </div>
-            )}
-            {reports.deliveries.length > 0 && <Deliveries deliveries={reports.deliveries} />}
-            {reports.events.length > 0 && <Events events={reports.events} />}
-          </>
-        ) : (
-          <p className="quiet">
-            {live.isLoaded ? 'The robot has not reported a run yet.' : 'Loading'}
-          </p>
-        )}
-      </section>
-
-      <section className="panel">
-        <h2>Tasks</h2>
-        {source.readOnly ? (
-          <p className="quiet">{source.readOnly}</p>
-        ) : (
-          <>
+      <div className="side">
+        {camera}
+        {!source.readOnly && (
+          <section className="panel">
+            <h2>Tasks</h2>
             <TaskForm
               warehouse={warehouse}
               kind={kind}
@@ -142,9 +116,35 @@ export function LivePage({ source, warehouse, robotId }: Props) {
                 </li>
               ))}
             </ul>
-          </>
+          </section>
         )}
-      </section>
+
+        <section className="panel">
+          <h2>{isRunning ? 'Current run' : 'Last run'}</h2>
+          {run ? (
+            <>
+              <p className="line">
+                <a href={`#/runs/${run.id}`}>{words(run.kind)}</a>
+                <StatusPill status={run.status} />
+                {hasDuration && (
+                  <span className="quiet">{duration(run.started_at, run.ended_at, now)}</span>
+                )}
+              </p>
+              {reports.inspections.length > 0 && (
+                <div className="scroll">
+                  <Inspections inspections={reports.inspections} isShort />
+                </div>
+              )}
+              {reports.deliveries.length > 0 && <Deliveries deliveries={reports.deliveries} />}
+              {reports.events.length > 0 && <Events events={reports.events} />}
+            </>
+          ) : (
+            <p className="quiet">
+              {live.isLoaded ? 'The robot has not reported a run yet.' : 'Loading'}
+            </p>
+          )}
+        </section>
+      </div>
     </div>
   )
 }

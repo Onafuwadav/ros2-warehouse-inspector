@@ -1,8 +1,12 @@
-// Chooses the page from the address, #/ for the live one, #/runs and #/runs/<id>
+// Chooses the page from the address: #/ for the live one, #/runs and #/runs/<id>
+
+// The demo has #/watch/<id> for a recorded run too
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Backend } from './backend'
-import { SPEED_UP } from './demo'
+import { DrawnCamera, RecordedCamera } from './Camera'
+import type { Demo } from './demo'
+import { DemoBar } from './DemoBar'
 import { LivePage } from './pages/LivePage'
 import { LoginPage } from './pages/LoginPage'
 import { RunPage } from './pages/RunPage'
@@ -24,7 +28,7 @@ function useAddress(): string {
 }
 
 // demo is what to show instead of a backend, if there is none
-export function App({ backendUrl, demo }: { backendUrl: string; demo?: Source }) {
+export function App({ backendUrl, demo }: { backendUrl: string; demo?: Demo }) {
   const url = backendUrl.replace(/\/+$/, '')
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN))
   const [hasExpired, setExpired] = useState(false)
@@ -35,7 +39,7 @@ export function App({ backendUrl, demo }: { backendUrl: string; demo?: Source })
     setExpired(false)
   }, [])
   const source = useMemo(() => {
-    if (demo || !token) return demo
+    if (demo || !token) return demo?.source
     return new Backend(url, token, () => {
       // The answer to an old request must not end a newer login
       if (sessionStorage.getItem(TOKEN) !== token) return
@@ -44,10 +48,16 @@ export function App({ backendUrl, demo }: { backendUrl: string; demo?: Source })
     })
   }, [demo, url, token, changeToken])
   if (!source) return <LoginPage backendUrl={url} hasExpired={hasExpired} onToken={changeToken} />
-  return <Pages source={source} onLogOut={demo ? undefined : () => changeToken(null)} />
+  return <Pages source={source} demo={demo} onLogOut={demo ? undefined : () => changeToken(null)} />
 }
 
-function Pages({ source, onLogOut }: { source: Source; onLogOut?: () => void }) {
+interface PagesProps {
+  source: Source
+  demo?: Demo
+  onLogOut?: () => void
+}
+
+export function Pages({ source, demo, onLogOut }: PagesProps) {
   const address = useAddress()
   const [robotId, setRobotId] = useState<number | null>(null)
   const { value, error, retry } = useLoaded(
@@ -57,6 +67,9 @@ function Pages({ source, onLogOut }: { source: Source; onLogOut?: () => void }) 
   const [, page, runId] = address.split('/')
   const isLive = page !== 'runs'
   const robot = robotId ?? value?.robots[0]?.id
+  const isRecorded = demo !== undefined && page === 'watch' && runId !== undefined
+  const replay = isRecorded ? demo.replay(runId) : undefined
+  const watched = isRecorded ? (replay ?? null) : demo?.simulation
   return (
     <>
       <header>
@@ -89,11 +102,7 @@ function Pages({ source, onLogOut }: { source: Source; onLogOut?: () => void }) 
         )}
       </header>
       <main>
-        {source.readOnly && (
-          <p className="notice">
-            Demo: runs recorded in the simulation, replayed {SPEED_UP} times as fast.
-          </p>
-        )}
+        {demo && isLive && <DemoBar demo={demo} watched={watched ?? null} />}
         <Problem onRetry={retry}>{error}</Problem>
         {!value && !error && (
           <>
@@ -104,14 +113,35 @@ function Pages({ source, onLogOut }: { source: Source; onLogOut?: () => void }) 
         {value && robot === undefined && (
           <p className="quiet">There is no robot yet. Add one with backend/manage.py.</p>
         )}
-        {value && robot !== undefined && isLive && (
-          <LivePage key={robot} source={source} warehouse={value.warehouse} robotId={robot} />
+        {isRecorded && !replay && <Problem>There is no recording of this run</Problem>}
+        {value && demo && runId && replay && (
+          <LivePage
+            key={runId}
+            source={replay}
+            warehouse={value.warehouse}
+            robotId={replay.robotId}
+            camera={<RecordedCamera replay={replay} video={demo.videoOf(runId)} />}
+          />
+        )}
+        {value && robot !== undefined && isLive && !isRecorded && (
+          <LivePage
+            key={robot}
+            source={source}
+            warehouse={value.warehouse}
+            robotId={robot}
+            camera={demo && <DrawnCamera simulation={demo.simulation} />}
+          />
         )}
         {value && robot !== undefined && !isLive && !runId && (
           <RunsPage key={robot} source={source} robotId={robot} />
         )}
         {value && !isLive && runId && (
-          <RunPage source={source} warehouse={value.warehouse} runId={runId} />
+          <RunPage
+            source={source}
+            warehouse={value.warehouse}
+            runId={runId}
+            recording={demo?.replay(runId) && `#/watch/${runId}`}
+          />
         )}
       </main>
     </>

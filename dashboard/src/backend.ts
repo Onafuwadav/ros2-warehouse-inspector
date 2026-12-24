@@ -65,7 +65,8 @@ export async function logIn(url: string, email: string, password: string): Promi
 }
 
 export class Backend implements Source {
-  readOnly = null
+  readOnly = false
+  now = Date.now
 
   // onLoggedOut is called when the token is not valid any more
   constructor(

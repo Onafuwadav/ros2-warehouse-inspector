@@ -146,7 +146,7 @@ export const Inspections = memo(({ inspections, isShort = false }: InspectionsPr
           {!isShort && (
             <>
               <td className="number">
-                {i.observed_marker === null ? '' : Math.round(i.focus_score)}
+                {i.observed_marker === null || !i.focus_score ? '' : Math.round(i.focus_score)}
               </td>
               <td className="number">
                 {i.marker_error_m === null ? '' : `${(100 * i.marker_error_m).toFixed(1)} cm`}

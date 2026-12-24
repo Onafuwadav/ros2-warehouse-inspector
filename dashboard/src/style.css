@@ -100,13 +100,13 @@ main {
 }
 .live {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 22rem;
-  grid-template-rows: auto 1fr;
+  grid-template-columns: minmax(0, 1fr) 24rem;
   gap: 1rem;
   align-items: start;
 }
-.live .map-panel {
-  grid-row: span 2;
+.side {
+  display: grid;
+  gap: 1rem;
 }
 .run {
   display: grid;
@@ -127,6 +127,48 @@ main {
 .login {
   max-width: 22rem;
   margin: 15vh auto 0;
+}
+
+.tabs {
+  gap: 0.25rem 1.25rem;
+  flex-wrap: wrap;
+}
+.player {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+}
+.player button {
+  min-width: 5rem;
+}
+.player input[type='range'] {
+  flex: 1 1 12rem;
+  width: auto;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.speeds {
+  display: grid;
+  grid-auto-flow: column;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+.camera video,
+.drawing {
+  width: 100%;
+  border-radius: 6px;
+}
+.camera video {
+  display: block;
+}
+.drawing {
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: var(--page);
+}
+.drawing canvas {
+  display: block;
 }
 
 .quiet,
@@ -294,7 +336,11 @@ button:disabled {
   border: 1px solid var(--edge);
   border-radius: 6px;
 }
-.choices label {
+.choices.two {
+  grid-template-columns: repeat(2, 1fr);
+}
+.choices label,
+.speeds label {
   position: relative;
   padding: 0.4rem;
   font-size: 0.9rem;
@@ -302,17 +348,20 @@ button:disabled {
   border-radius: 5px;
   cursor: pointer;
 }
-.choices input {
+.choices input,
+.speeds input {
   position: absolute;
   inset: 0;
   min-height: 0;
   opacity: 0;
 }
-.choices label:has(:checked) {
+.choices label:has(:checked),
+.speeds label:has(:checked) {
   color: var(--text);
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
-.choices label:has(:focus-visible) {
+.choices label:has(:focus-visible),
+.speeds label:has(:focus-visible) {
   outline: 2px solid var(--accent);
 }
 .tasks li {

@@ -8,7 +8,7 @@ on:
     paths: &paths
       - "backend/**"
       - "dashboard/src/types.ts"
-      - "dashboard/public/demo.json"
+      - "dashboard/public/*"
       - "ros2_ws/src/inspector_bringup/config/**"
       - "ros2_ws/src/inspector_bringup/maps/**"
       - "ros2_ws/src/inspector_interfaces/**"
@@ -46,8 +46,12 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/pyproject.toml
+      # ffmpeg makes the videos of the demo
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: |
+          pip install -e ".[dev]"
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
       - name: Lint
         run: |
           ruff check .
