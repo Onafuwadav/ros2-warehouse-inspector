@@ -112,9 +112,9 @@ export const makeQuestion = (fields: Partial<Question> = {}): Question => ({
   answer: 'Shelf B1 was blurry [2][1].',
   doubts: [],
   sources: [
-    { number: 1, label: 'shelf B1: 1 of 2 failed', run_id: null, shelf: 'shelf_B1' },
-    { number: 2, label: 'shelf B1, marker 4: blurry', run_id: 'run-1', shelf: 'shelf_B1' },
-    { number: 3, label: 'shelf A1: 0 of 2 failed', run_id: null, shelf: 'shelf_A1' },
+    { number: 1, label: 'shelf B1: 1 of 2 failed', run_id: null, shelf: 'shelf_B1', at: null },
+    { number: 2, label: 'shelf B1, marker 4: blurry', run_id: 'run-1', shelf: 'shelf_B1', at: null },
+    { number: 3, label: 'shelf A1: 0 of 2 failed', run_id: null, shelf: 'shelf_A1', at: null },
   ],
   lookups: [
     {

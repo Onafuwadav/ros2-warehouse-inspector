@@ -35,6 +35,7 @@ from app.models import (
     TEXT_LENGTH,
     DeliveryOutcome,
     EventLevel,
+    IncidentKind,
     InspectionStatus,
     Kind,
     QuestionStatus,
@@ -104,6 +105,9 @@ def test_dashboard_knows_the_fields_of_the_backend():
         'Question': schemas.QuestionOut,
         'Citation': schemas.SourceOut,
         'Lookup': schemas.LookupOut,
+        'Incident': schemas.IncidentOut,
+        'RunRecording': schemas.RecordingOut,
+        'Signal': schemas.SignalOut,
     }.items():
         assert fields[name] == set(schema.model_fields), name
 
@@ -119,6 +123,7 @@ def test_dashboard_knows_the_fields_of_the_backend():
         ('EventLevel', EventLevel),
         ('QuestionStatus', QuestionStatus),
         ('CameraName', get_args(Camera)),
+        ('IncidentKind', IncidentKind),
     ],
 )
 def test_dashboard_knows_the_words_of_the_backend(name, values):

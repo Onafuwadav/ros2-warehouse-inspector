@@ -27,7 +27,7 @@ const makeRun = (id: string, kind: Kind, start: number) => {
 // Older than the runs with a video
 const answers = {
   runs: [makeRecording('run-0', -1000, 100)],
-  questions: [makeQuestion({ sources: [{ number: 1, label: 'Patrol', run_id: 'run-0', shelf: null }] })],
+  questions: [makeQuestion({ sources: [{ number: 1, label: 'Patrol', run_id: 'run-0', shelf: null, at: null }] })],
 }
 
 // Older still, with something that went wrong

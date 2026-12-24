@@ -92,7 +92,7 @@ test('a shelf is pointed out in the middle of its two places', () => {
 })
 
 test('a shelf that is not on the map is not pointed out', async () => {
-  const sources = [{ number: 1, label: 'shelf Z9', run_id: null, shelf: 'shelf_Z9' }]
+  const sources = [{ number: 1, label: 'shelf Z9', run_id: null, shelf: 'shelf_Z9', at: null }]
   await open([makeQuestion({ answer: 'Z9 was fine [1].', sources })])
   await screen.findByText('shelf Z9')
   expect(screen.queryByRole('button', { name: 'Show on the map' })).toBeNull()
