@@ -98,9 +98,24 @@ def test_a_recording_without_anything_in_it_has_no_incidents(drive):
 def test_a_corrected_position_is_found(drive):
     drive.shift(30.0, 0.3, 0.4)
     rows, details = drive.find()
-    # From the first position before it that is no longer in line, to the last one
-    assert rows == [(IncidentKind.POSITION_JUMP, 20, 39)]
-    assert details == ['The robot corrected its position by 50 cm and 0 degrees']
+    assert rows == [(IncidentKind.POSITION_JUMP, 30, 30)]
+    assert details == ["The robot's place on the map jumped by 50 cm and 0 degrees"]
+
+
+def test_corrections_soon_after_each_other_are_one_incident(drive):
+    drive.shift(10.0, 0.4)
+    drive.shift(13.0, 0.9)
+    drive.shift(30.0, 0.5)
+    rows, details = drive.find()
+    assert rows == [(IncidentKind.POSITION_JUMP, 10, 13), (IncidentKind.POSITION_JUMP, 30, 30)]
+    assert ['90 cm' in details[0], '40 cm' in details[1]] == [True, True]
+
+
+# 5.5 cm a second are more than 30 cm after 6 s
+def test_a_correction_in_small_steps_is_found(drive):
+    for step in range(1, 9):
+        drive.shift(20.0 + step, 0.055 * step)
+    assert drive.find()[0] == [(IncidentKind.POSITION_JUMP, 26, 26)]
 
 
 def test_a_corrected_heading_is_found(drive):
@@ -170,6 +185,15 @@ def test_times_are_those_of_the_robots_clock():
     assert kind == IncidentKind.STUCK
     # But they are told as those of the recording
     assert start == pytest.approx(40, abs=2) and end == pytest.approx(64, abs=2)
+
+
+# 6 s of real time are only 3 s for the robot, but the computer was busy for all of them
+def test_load_is_measured_in_real_time():
+    drive = Drive(slowness=2.0)
+    drive.measure('load', (20.0, 50.0), (23.0, 100.0), (99.0, 50.0))
+    rows, details = drive.find()
+    assert rows == [(IncidentKind.OVERLOADED, 40, 46)]
+    assert 'for 6 s' in details[0]
 
 
 def test_recoveries_that_follow_each_other_are_one_incident(drive):

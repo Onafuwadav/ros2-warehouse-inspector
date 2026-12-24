@@ -22,7 +22,7 @@ STUCK_M = 0.1
 STUCK_RAD = math.radians(15)
 # Less room than this around the robot, though it is not docking (m)
 CLOSE_M = 0.03
-# All cores busy for this long, so that the programs that steer the robot come too late
+# All cores busy for this long, in real time, so that what steers the robot comes too late
 BUSY_PERCENT = 95.0
 BUSY_S = 5.0
 # What happens again after less time than this is the same incident (s)
@@ -105,27 +105,36 @@ def find_position_jumps(odometry: np.ndarray, places: np.ndarray) -> list[Incide
         return []
     turns = np.unwrap(odometry[:, 3])
     driven = [_pose_at(odometry, turns, stamp) for stamp in places[:, 0]]
-    jumps: list[tuple[float, float, float, float]] = []
-    for i, (stamp, *place) in enumerate(places):
-        for j in range(i):
-            if stamp - places[j, 0] > JUMP_WINDOW_S:
-                continue
-            expected = _go(places[j, 1:], _way(driven[j], driven[i]))
-            off_m = math.hypot(place[0] - expected[0], place[1] - expected[1])
-            off_rad = abs(math.remainder(place[2] - expected[2], math.tau))
+
+    # indexes of two places -> how far the second is from where the robot drove to (m, rad)
+    def get_error(before: int, after: int) -> tuple[float, float]:
+        expected = _go(places[before, 1:], _way(driven[before], driven[after]))
+        x, y, yaw = places[after, 1:]
+        off_m = math.hypot(x - expected[0], y - expected[1])
+        return off_m, abs(math.remainder(yaw - expected[2], math.tau))
+
+    # Last place before each correction, and the one that it led to
+    jumps: list[tuple[int, int]] = []
+    for after in range(len(places)):
+        # A correction is only counted once
+        first = jumps[-1][1] if jumps else 0
+        for before in range(after - 1, first - 1, -1):
+            if places[after, 0] - places[before, 0] > JUMP_WINDOW_S:
+                break
+            off_m, off_rad = get_error(before, after)
             if off_m >= JUMP_M or off_rad >= JUMP_RAD:
-                jumps.append((places[j, 0], stamp, off_m, off_rad))
+                jumps.append((before, after))
+                break
     found = []
-    for start, end in join([jump[:2] for jump in jumps], SAME_S):
-        inside = [jump for jump in jumps if start <= jump[0] <= end]
-        off_m = max(jump[2] for jump in inside)
-        off_rad = max(jump[3] for jump in inside)
+    for start, end in join([(places[after, 0],) * 2 for _, after in jumps], SAME_S):
+        inside = [jump for jump in jumps if start <= places[jump[1], 0] <= end]
+        off_m, off_rad = get_error(inside[0][0], inside[-1][1])
         found.append(
             Incident(
                 IncidentKind.POSITION_JUMP,
                 start,
                 end,
-                f'The robot corrected its position by {off_m * 100:.0f} cm and '
+                f"The robot's place on the map jumped by {off_m * 100:.0f} cm and "
                 f'{math.degrees(off_rad):.0f} degrees',
             )
         )
@@ -283,12 +292,15 @@ def find_incidents(recording: Recording) -> list[Incident]:
         *find_recoveries(goals, end_s),
         *find_too_close(signal('room'), goals, end_s),
         *find_given_up(goals),
-        *find_overload(signal('load')),
     ]
     return sorted(
-        (
-            replace(one, start_s=to_recording(one.start_s), end_s=to_recording(one.end_s))
-            for one in found
-        ),
+        [
+            *(
+                replace(one, start_s=to_recording(one.start_s), end_s=to_recording(one.end_s))
+                for one in found
+            ),
+            # The computer has only real time
+            *find_overload(recording.signals.get('load', empty)),
+        ],
         key=lambda one: one.start_s,
     )
