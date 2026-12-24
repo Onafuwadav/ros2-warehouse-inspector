@@ -120,16 +120,22 @@ def make_video(run: dict[str, Any], cameras: list[pathlib.Path], video: pathlib.
 
 
 # folder with an older demo or none, what was exported, and folder with its videos -> the new demo
-# If anything fails, the older demo still has all of its files
+# Raises OSError if a file cannot be written, and then leaves the older demo as it was
 def replace_demo(output: pathlib.Path, exported: dict[str, Any], videos: pathlib.Path) -> None:
     file = output / 'demo.json'
     old = json.loads(file.read_text())['runs'] if file.exists() else []
     kept = {video.name for video in videos.iterdir()}
-    for name in kept:
-        shutil.move(videos / name, output / name)
     unfinished = file.with_suffix('.tmp')
-    unfinished.write_text(json.dumps(exported, separators=(',', ':')) + '\n')
-    unfinished.replace(file)
+    leftovers = [unfinished, *(output / name for name in kept if not (output / name).exists())]
+    try:
+        for name in kept:
+            shutil.move(videos / name, output / name)
+        unfinished.write_text(json.dumps(exported, separators=(',', ':')) + '\n')
+        unfinished.replace(file)
+    except OSError:
+        for leftover in leftovers:
+            leftover.unlink(missing_ok=True)
+        raise
     for name in {f'{part["run"]["id"]}.mp4' for part in old} - kept:
         (output / name).unlink(missing_ok=True)
 

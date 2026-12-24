@@ -157,9 +157,10 @@ export class Simulation implements Source {
     const task = this.tasks.find(({ id }) => id === taskId)
     if (!task) throw new Error('Task not found')
     if (!OPEN.includes(task.status)) throw new Error(`The task has already ${task.status}`)
+    if (task.status === 'pending') return this.changeTask(task, { status: 'cancelled' })
     // A robot that is paused could not stop
     this.clock.change({ isPlaying: true })
-    return this.changeTask(task, { status: task.status === 'pending' ? 'cancelled' : 'cancelling' })
+    return this.changeTask(task, { status: 'cancelling' })
   }
 
   // The time stands still while nobody listens

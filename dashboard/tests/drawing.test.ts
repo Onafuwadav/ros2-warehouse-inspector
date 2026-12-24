@@ -133,6 +133,9 @@ test('a picture is only drawn again if it would be another one', () => {
   resize()
   draw()
   expect(shown.count).toBe(count + 2)
+  holder.querySelector('canvas')?.dispatchEvent(new Event('webglcontextrestored'))
+  draw()
+  expect(shown.count).toBe(count + 3)
   drawing.dispose()
 })
 

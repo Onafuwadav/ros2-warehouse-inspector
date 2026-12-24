@@ -16,6 +16,8 @@ export function RecordedCamera({ replay, video: url }: { replay: Replay; video: 
   const { isPlaying, speed, time } = useClock(replay.clock)
   const video = useRef<HTMLVideoElement>(null)
   const [hasFailed, setFailed] = useState(false)
+  // Time that the video was last told to jump to (s)
+  const asked = useRef<number | null>(null)
   useEffect(() => {
     const { current } = video
     if (!current) return
@@ -30,7 +32,13 @@ export function RecordedCamera({ replay, video: url }: { replay: Replay; video: 
     if (!current || current.seeking) return
     const now = replay.clock.read()
     const most = now.isPlaying ? DRIFT_S * Math.max(1, now.speed) : JUMP_S
-    if (Math.abs(current.currentTime - now.time) > most) current.currentTime = now.time
+    if (Math.abs(current.currentTime - now.time) <= most) return
+    asked.current = now.time
+    current.currentTime = now.time
+  }
+  // A video that cannot get to a time must not be sent there over and over
+  const followOn = () => {
+    if (asked.current !== replay.clock.read().time) follow()
   }
   useEffect(follow, [replay, isPlaying, speed, time])
   return (
@@ -46,7 +54,7 @@ export function RecordedCamera({ replay, video: url }: { replay: Replay; video: 
           muted
           playsInline
           preload="auto"
-          onSeeked={follow}
+          onSeeked={followOn}
           onError={() => setFailed(true)}
         />
       )}

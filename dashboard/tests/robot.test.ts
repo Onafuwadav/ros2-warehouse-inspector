@@ -60,7 +60,8 @@ test('nothing moves with something inside the circle of the collision monitor', 
   expect(count * STEP_S).toBeCloseTo(5, 0)
 })
 
-test.each([0, Math.PI - 0.001])('a robot that only trembles is stuck, also facing %f', (yaw) => {
+// The first turn of the second one is over 180 degrees
+test.each([0, 0.001 - Math.PI])('a robot that only trembles is stuck, also facing %f', (yaw) => {
   let step = 0
   const robot = make(() => [0, step++ % 2 ? 0.05 : -0.05])
   robot.place = place(0, 0, yaw)
@@ -91,12 +92,26 @@ test('what is still on its way to the wheels is dropped when the robot stops', (
   expect(robot.speed[0]).toBeCloseTo(0)
 })
 
-test('the goal has to be close and in the right direction, by the latest path', () => {
+test('the goal has to be close and in the right direction', () => {
   const robot = make(() => [0, 0.2])
   // Turns on the spot of the goal until it faces about the right way
   expect(run(robot, robot.drive(place(0.02, 0, 1))).result).toBeNull()
   expect(robot.place.yaw).toBeGreaterThan(0.7)
   expect(robot.place.yaw).toBeLessThan(1.1)
+})
+
+test('a robot that has only passed the goal does not turn to its heading elsewhere', () => {
+  let step = 0
+  // Straight on for 3 s, then a turn to the left, and then nothing any more
+  const robot = make(() => {
+    step += 1
+    if (step < 30) return [1, 0]
+    return step < 60 ? [0, 0.3] : [0, 0]
+  })
+  const { result } = run(robot, robot.drive(place(0, 0, 1)))
+  expect(robot.place.x).toBeGreaterThan(0.5)
+  expect(robot.place.yaw).toBeGreaterThan(1)
+  expect(result).toBe('The robot got stuck on the way')
 })
 
 test('without a way to the goal the robot stays', () => {

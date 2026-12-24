@@ -2,6 +2,7 @@
 
 import datetime as dt
 import json
+import pathlib
 import subprocess
 import sys
 import uuid
@@ -138,11 +139,12 @@ def test_old_demo_stays_whole_if_the_new_one_cannot_be_written(tmp_path, monkeyp
     def fail(*_):
         raise OSError('the disk is full')
 
-    monkeypatch.setattr(export_demo.shutil, 'move', fail)
-    with pytest.raises(OSError):
+    # The last step, when all the new files are there
+    monkeypatch.setattr(pathlib.Path, 'replace', fail)
+    with pytest.raises(OSError, match='full'):
         export_demo.replace_demo(output, {'runs': []}, videos)
     assert (output / 'demo.json').read_text() == old
-    assert (output / 'old.mp4').exists()
+    assert {file.name for file in output.iterdir()} == {'demo.json', 'old.mp4'}
 
 
 def test_runs_can_be_exported_for_the_demo(client, connect_robot, settings, monkeypatch, tmp_path):

@@ -148,6 +148,10 @@ export class Drawing {
       this.scene.add(mesh)
     }
     this.scene.add(...file.markers.map(drawMarker))
+    // A phone can take the graphics card away from a page in the background, and the picture with it
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.drawn.view = null
+    })
     holder.append(this.renderer.domElement)
     this.observer = new ResizeObserver(() => this.fit())
     this.observer.observe(holder)

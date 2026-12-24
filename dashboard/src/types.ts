@@ -107,7 +107,7 @@ export interface Inspection {
   expected_marker: number
   observed_marker: number | null
   status: InspectionStatus
-  // Null in the simulation of the demo, which does not measure it
+  // 0 if it could not be measured, and null in the simulation of the demo, which never does
   focus_score: number | null
   marker_error_m: number | null
   dwell_s: number

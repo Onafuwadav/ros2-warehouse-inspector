@@ -224,6 +224,68 @@ test('a delivery that is cancelled after the box was placed still counts', async
   expect(task?.status).toBe('succeeded')
 })
 
+test('a box that was brought back stays there if the task is cancelled then', async () => {
+  const full = [0, 1, 2].map((slot) => ({ colour: 'green', station: 'shelf_B1', slot }))
+  const simulation = make({ boxes: [{ colour: 'red', station: 'shelf_A1', slot: 1 }, ...full] })
+  const request = { kind: 'move_box' as const, colour: 'red', sources: [], destination: 'shelf_B1' }
+  const { id } = await simulation.addTask(1, request)
+  const until = (isTime: () => boolean) => {
+    for (let step = 0; !isTime() && step < MOST_STEPS; step++) simulation.step()
+  }
+  until(() => simulation.carried !== null)
+  until(() => simulation.carried === null)
+  await simulation.cancelTask(id)
+  await finish(simulation, id)
+  const { deliveries } = await simulation.getReports(`simulated-${id}`)
+  expect(deliveries).toMatchObject([{ outcome: 'returned', message: 'shelf_B1 is full' }])
+  expect(simulation.boxes).toHaveLength(4)
+})
+
+test('a robot that gets stuck with a box says so, and the box is not lost', async () => {
+  const simulation = make()
+  const { robot } = simulation
+  const drive = robot.drive.bind(robot)
+  let drives = 0
+  // Only gets to the shelf
+  robot.drive = function* (goal) {
+    drives += 1
+    return drives === 1 ? yield* drive(goal) : 'The robot got stuck on the way'
+  }
+  const request = { kind: 'move_box' as const, colour: 'red', sources: [], destination: 'loading_bay' }
+  const { reports } = await carryOut(simulation, request)
+  expect(reports.deliveries).toMatchObject([
+    {
+      outcome: 'dock_failed',
+      message: 'could not dock at loading_bay, then could not dock at shelf_A1',
+    },
+  ])
+  expect(reports.events.map(({ message }) => message)).toContain(
+    'loading_bay: The robot got stuck on the way',
+  )
+  expect(simulation.boxes).toContainEqual({ colour: 'red', station: 'shelf_A1', slot: 1 })
+  const patrol = await carryOut(simulation, { kind: 'inspect', shelves: ['shelf_A1'], laps: 1 })
+  expect(patrol.reports.events.find(({ code }) => code === 'NAV_FAILED')?.message).toBe(
+    'The robot got stuck on the way',
+  )
+})
+
+test('a paused simulation goes on for a new task, and to stop a running one', async () => {
+  const simulation = make()
+  const goal = { kind: 'drive' as const, x: 2, y: 0, yaw: 0 }
+  const isPlaying = () => simulation.clock.read().isPlaying
+  const pause = () => simulation.clock.change({ isPlaying: false })
+  pause()
+  const running = await simulation.addTask(1, goal)
+  expect(isPlaying()).toBe(true)
+  const waiting = await simulation.addTask(1, goal)
+  simulation.step()
+  pause()
+  await simulation.cancelTask(waiting.id)
+  expect(isPlaying()).toBe(false)
+  await simulation.cancelTask(running.id)
+  expect(isPlaying()).toBe(true)
+})
+
 test('a patrol that is cancelled says so', async () => {
   const simulation = make()
   const { id } = await simulation.addTask(1, { kind: 'inspect', shelves: [], laps: 1 })
@@ -333,15 +395,12 @@ test('the first patrol ends as soon as somebody sends a task', async () => {
   const simulation = make()
   simulation.greet()
   simulation.step()
-  simulation.clock.change({ isPlaying: false })
   const { task } = await carryOut(simulation, { kind: 'drive', x: 1, y: 0, yaw: 0 })
   expect(task?.status).toBe('succeeded')
   expect((await simulation.getTasks()).map(({ status }) => status)).toEqual([
     'succeeded',
     'cancelled',
   ])
-  // A task would wait for ever in a simulation that is paused
-  expect(simulation.clock.read().isPlaying).toBe(true)
   // Only that one
   await simulation.addTask(1, { kind: 'drive', x: 2, y: 0, yaw: 0 })
   await simulation.addTask(1, { kind: 'drive', x: 3, y: 0, yaw: 0 })

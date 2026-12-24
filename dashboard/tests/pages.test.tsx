@@ -357,6 +357,16 @@ test('live page follows the robot', async () => {
   expect(results).toEqual(['Result', '✓ read', '? missing'])
 })
 
+test('a focus score is only shown if it was measured', async () => {
+  const scores = [4000, 0, null]
+  const inspections = scores.map((score, i) => ({ ...makeInspection(i, i), focus_score: score }))
+  const reports = { ...makeRecording('run-1', 0, 4), inspections }
+  await open({ getReports: async () => reports }, '#/runs/run-1')
+  await screen.findByText('Focus score')
+  const cells = screen.getAllByRole('row').map((row) => row.children[4]?.textContent)
+  expect(cells).toEqual(['Focus score', '4000', '', ''])
+})
+
 test('runs are listed in steps, and each one can be opened', async () => {
   const runs = Array.from({ length: 60 }, (_, i) =>
     makeRun({ id: `run-${i}`, status: 'succeeded', ended_at: '2026-01-01T12:06:05Z' }),

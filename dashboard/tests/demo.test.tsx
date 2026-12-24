@@ -121,6 +121,12 @@ test('a jump during another one comes right after it', async () => {
   seeking.mockReturnValue(false)
   fireEvent.seeked(video())
   expect(video().currentTime).toBe(20)
+  // A video that ends up elsewhere is not sent there again and again
+  const jump = vi.fn()
+  vi.spyOn(video(), 'currentTime', 'get').mockReturnValue(5)
+  vi.spyOn(video(), 'currentTime', 'set').mockImplementation(jump)
+  fireEvent.seeked(video())
+  expect(jump).not.toHaveBeenCalled()
 })
 
 test('no goal can be picked during a recorded run', async () => {
@@ -129,8 +135,15 @@ test('no goal can be picked during a recorded run', async () => {
   map.setPointerCapture = vi.fn()
   fireEvent.pointerDown(map, { clientX: 100, clientY: 100, button: 0, isPrimary: true })
   expect(document.querySelector('.goal')).toBeNull()
-  // The time is that of the recording
-  expect(await screen.findByText(/^\d+ s$/)).toBeTruthy()
+})
+
+test('the duration goes by the time of the recording', async () => {
+  const { demo } = await open('#/watch/run-1')
+  await screen.findByText('Current run')
+  // From the start, and when it is counted on after a second
+  expect(screen.getByText(/^\d s$/)).toBeTruthy()
+  act(() => demo.replay('run-1')?.clock.change({ isPlaying: false, time: 42 }))
+  expect(await screen.findByText('42 s', {}, { timeout: 3000 })).toBeTruthy()
 })
 
 test('play starts a run over that has ended', async () => {
@@ -147,6 +160,12 @@ test('a video that is missing, and a run that was not recorded, are told', async
   await open('#/watch/run-1')
   fireEvent.error(video())
   expect(screen.getByText('The video could not be loaded')).toBeTruthy()
+  // Which says nothing about the video of another run
+  act(() => {
+    window.location.hash = '#/watch/run-2'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+  })
+  expect(video().getAttribute('src')).toBe('/folder/run-2.mp4')
   act(() => {
     window.location.hash = '#/watch/run-9'
     window.dispatchEvent(new HashChangeEvent('hashchange'))
