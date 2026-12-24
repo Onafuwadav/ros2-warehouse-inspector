@@ -98,8 +98,7 @@ def choose_pictures(
     return chosen
 
 
-# run as exported, and folders of the cameras -> video that lasts as long as the run
-# Pictures of several cameras are put below each other
+# run as exported, and folders of the cameras -> video of the run, one camera below the other
 # Raises SystemExit if there are no pictures of the run, or ffmpeg fails
 def make_video(run: dict[str, Any], cameras: list[pathlib.Path], video: pathlib.Path) -> None:
     start, end = (dt.datetime.fromisoformat(run[name]) for name in ('started_at', 'ended_at'))
@@ -108,10 +107,10 @@ def make_video(run: dict[str, Any], cameras: list[pathlib.Path], video: pathlib.
         raise SystemExit(f'There are no pictures of run {run["id"]}')
     with tempfile.TemporaryDirectory() as folder:
         inputs = []
-        for name, pictures in enumerate(views):
+        for camera, pictures in enumerate(views):
             for number, picture in enumerate(pictures):
-                pathlib.Path(folder, f'{name}_{number:06}.jpg').symlink_to(picture.resolve())
-            inputs += ['-framerate', str(VIDEO_FPS), '-i', f'{folder}/{name}_%06d.jpg']
+                pathlib.Path(folder, f'{camera}_{number:06}.jpg').symlink_to(picture.resolve())
+            inputs += ['-framerate', str(VIDEO_FPS), '-i', f'{folder}/{camera}_%06d.jpg']
         stack = ['-filter_complex', f'vstack=inputs={len(views)}'] if len(views) > 1 else []
         made = subprocess.run(
             ['ffmpeg', '-v', 'error', '-y', *inputs, *stack, *VIDEO_OPTIONS, str(video)]
@@ -121,14 +120,18 @@ def make_video(run: dict[str, Any], cameras: list[pathlib.Path], video: pathlib.
 
 
 # folder with an older demo or none, what was exported, and folder with its videos -> the new demo
+# If anything fails, the older demo still has all of its files
 def replace_demo(output: pathlib.Path, exported: dict[str, Any], videos: pathlib.Path) -> None:
     file = output / 'demo.json'
     old = json.loads(file.read_text())['runs'] if file.exists() else []
-    for part in old:
-        (output / f'{part["run"]["id"]}.mp4').unlink(missing_ok=True)
-    for video in videos.iterdir():
-        shutil.move(video, output / video.name)
-    file.write_text(json.dumps(exported, separators=(',', ':')) + '\n')
+    kept = {video.name for video in videos.iterdir()}
+    for name in kept:
+        shutil.move(videos / name, output / name)
+    unfinished = file.with_suffix('.tmp')
+    unfinished.write_text(json.dumps(exported, separators=(',', ':')) + '\n')
+    unfinished.replace(file)
+    for name in {f'{part["run"]["id"]}.mp4' for part in old} - kept:
+        (output / name).unlink(missing_ok=True)
 
 
 def main() -> None:
@@ -139,6 +142,8 @@ def main() -> None:
     args = parser.parse_args()
     if shutil.which('ffmpeg') is None:
         parser.error('ffmpeg is not installed')
+    if not args.output.is_dir():
+        parser.error('--output must be a folder')
     exported = asyncio.run(export(args.runs))
     with tempfile.TemporaryDirectory() as folder:
         for part in exported['runs']:

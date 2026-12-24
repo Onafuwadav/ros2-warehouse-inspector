@@ -70,7 +70,15 @@ const READ_ANGLE = 0.45
 const TASKS_LISTED = 20
 
 type Ending = Pick<Task, 'detail'> & { status: 'succeeded' | 'failed' | 'cancelled' }
-type Delivering = { colour: string; destination: string; from: StockedBox | null; start: number }
+type Delivering = {
+  colour: string
+  destination: string
+  // Slot that the box was taken from
+  from: StockedBox | null
+  start: number
+  // Set once the box stands where it stays, after which a cancel changes nothing about it
+  decided: [DeliveryOutcome, message: string] | null
+}
 
 const OPEN: Task['status'][] = ['pending', 'running', 'cancelling']
 
@@ -141,6 +149,7 @@ export class Simulation implements Source {
     const greeting = this.tasks.find(({ id }) => id === this.greeting)
     if (greeting && OPEN.includes(greeting.status)) await this.cancelTask(greeting.id)
     this.greeting = null
+    this.clock.change({ isPlaying: true })
     return task
   }
 
@@ -148,6 +157,8 @@ export class Simulation implements Source {
     const task = this.tasks.find(({ id }) => id === taskId)
     if (!task) throw new Error('Task not found')
     if (!OPEN.includes(task.status)) throw new Error(`The task has already ${task.status}`)
+    // A robot that is paused could not stop
+    this.clock.change({ isPlaying: true })
     return this.changeTask(task, { status: task.status === 'pending' ? 'cancelled' : 'cancelling' })
   }
 
@@ -233,10 +244,8 @@ export class Simulation implements Source {
   }
 
   private *driveTo(goal: Place): Steps<Ending> {
-    const isThere = yield* this.robot.drive(goal)
-    return isThere
-      ? { status: 'succeeded', detail: '' }
-      : { status: 'failed', detail: 'The robot could not get there, the goal may be too close to something' }
+    const problem = yield* this.robot.drive(goal)
+    return problem ? { status: 'failed', detail: problem } : { status: 'succeeded', detail: '' }
   }
 
   private *inspect(shelves: string[], laps: number): Steps<Ending> {
@@ -255,12 +264,13 @@ export class Simulation implements Source {
 
   private *inspectOne(waypoint: Waypoint): Steps {
     let status: InspectionStatus = 'nav_failed'
-    if (yield* this.robot.drive(waypoint)) {
+    const problem = yield* this.robot.drive(waypoint)
+    if (problem) {
+      this.reportEvent('warn', 'mission_node', 'NAV_FAILED', problem)
+    } else {
       this.reportEvent('info', 'mission_node', 'WAYPOINT_REACHED', 'Reached waypoint')
       yield* wait(READ_S)
       status = this.reads(waypoint.marker_id) ? 'ok' : 'missing'
-    } else {
-      this.reportEvent('warn', 'mission_node', 'NAV_FAILED', 'Did not reach the waypoint')
     }
     const isRead = status === 'ok'
     const data = {
@@ -270,7 +280,7 @@ export class Simulation implements Source {
       observed_marker: isRead ? waypoint.marker_id : null,
       status,
       // Without a camera picture there is nothing to measure
-      focus_score: 0,
+      focus_score: null,
       marker_error_m: null,
       dwell_s: status === 'nav_failed' ? 0 : READ_S,
     }
@@ -286,7 +296,7 @@ export class Simulation implements Source {
   }
 
   private *moveBox(colour: string, sources: string[], destination: string): Steps<Ending> {
-    this.delivering = { colour, destination, from: null, start: this.now() }
+    this.delivering = { colour, destination, from: null, start: this.now(), decided: null }
     this.reportEvent('info', 'delivery_node', 'DELIVERY_STARTED', `${colour} box to ${destination}`)
     // Like the robot, which does not know where the boxes are
     const stations = sources.length
@@ -312,16 +322,17 @@ export class Simulation implements Source {
     const { destination } = this.delivering as Delivering
     let problem = `could not dock at ${destination}`
     if (yield* this.dockAt(destination)) {
-      const isPlaced = yield* this.place(destination)
+      const message = `delivered to ${destination}`
+      const isPlaced = yield* this.place(destination, 'delivered', message)
       yield* this.robot.undock(STAGING_M)
-      if (isPlaced) return this.finishDelivery('delivered', `delivered to ${destination}`)
+      if (isPlaced) return this.finishDelivery('delivered', message)
       problem = `${destination} is full`
     }
     if (!(yield* this.dockAt(source))) {
       this.putBack()
       return this.finishDelivery('dock_failed', `${problem}, then could not dock at ${source}`)
     }
-    yield* this.place(source)
+    yield* this.place(source, 'returned', problem)
     yield* this.robot.undock(STAGING_M)
     return this.finishDelivery('returned', problem)
   }
@@ -334,8 +345,9 @@ export class Simulation implements Source {
       y: station.y - STAGING_M * Math.sin(station.yaw),
       yaw: station.yaw,
     }
-    if (!(yield* this.robot.drive(staging))) {
-      this.reportEvent('warn', 'delivery_node', 'DOCK_FAILED', name)
+    const problem = yield* this.robot.drive(staging)
+    if (problem) {
+      this.reportEvent('warn', 'delivery_node', 'DOCK_FAILED', `${name}: ${problem}`)
       return false
     }
     yield* this.robot.dock(station)
@@ -367,8 +379,9 @@ export class Simulation implements Source {
     return true
   }
 
+  // Station, and how the delivery ends once the box stands there
   // -> whether there was a free slot for the box in the gripper
-  private *place(station: string): Steps<boolean> {
+  private *place(station: string, outcome: DeliveryOutcome, message: string): Steps<boolean> {
     yield* wait(LOOK_S)
     const taken = this.boxes.filter((box) => box.station === station).map(({ slot }) => slot)
     const slot = (this.file.slots[station] ?? []).findIndex((_, i) => !taken.includes(i))
@@ -379,6 +392,8 @@ export class Simulation implements Source {
     yield* wait(ARM_S / 2)
     this.boxes = [...this.boxes, { colour: this.carried as string, station, slot }]
     this.carried = null
+    const delivering = this.delivering as Delivering
+    delivering.decided = [outcome, message]
     yield* wait(ARM_S / 2)
     this.reportEvent('info', 'delivery_node', 'BOX_PLACED', `${station}: placed the box`)
     return true
@@ -419,7 +434,9 @@ export class Simulation implements Source {
   // What the robot does instead of the rest of a cancelled task
   private *breakOff(): Steps<Ending> {
     yield* this.robot.stop()
-    if (this.delivering) {
+    if (this.delivering?.decided) {
+      this.finishDelivery(...this.delivering.decided)
+    } else if (this.delivering) {
       const isBack = this.carried !== null
       this.putBack()
       this.finishDelivery('canceled', isBack ? 'canceled, the box is back in its slot' : 'canceled')
@@ -437,7 +454,8 @@ export class Simulation implements Source {
     return Math.hypot(x, y) < READ_DISTANCE_M && Math.abs(Math.atan2(y, x)) < READ_ANGLE
   }
 
-  // -> why the robot could never do a task, as in backend/app/tasks.py
+  // -> why the robot could never do a task, null if it could
+  // Names are not checked, since the page only offers those of the warehouse
   private findProblem(request: TaskRequest): string | null {
     if (request.kind === 'drive') {
       const { x, y } = request

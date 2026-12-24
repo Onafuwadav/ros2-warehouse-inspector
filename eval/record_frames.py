@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-# Saves pictures of a camera topic while a run goes on, for the demo of the dashboard
+# Camera topic -> a JPEG for each picture, named by the time it arrived (ms since 1970)
 
-# Each picture is a JPEG named by the time it arrived (ms since 1970), see backend/export_demo.py
-# Usage, until Ctrl+C, with inspection.launch.py debug_image:=true for the drawn markers:
+# Usage during a run, until Ctrl+C; inspection.launch.py needs debug_image:=true for the first one:
 #   python3 eval/record_frames.py /aruco_detector/debug_image eval/runs/frames/robot
 #   python3 eval/record_frames.py /wrist_camera/image eval/runs/frames/arm
 

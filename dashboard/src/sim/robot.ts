@@ -61,8 +61,8 @@ export class Robot {
     private random: () => number,
   ) {}
 
-  // Drives to a goal like policy_node, -> whether it got there
-  *drive(goal: Place): Steps<boolean> {
+  // Drives to a goal like policy_node, -> what went wrong, null if it got there
+  *drive(goal: Place): Steps<string | null> {
     let [ranges, scannedAt] = [this.scan(), this.place]
     let path: Point[] = []
     let isThere = false
@@ -74,7 +74,7 @@ export class Robot {
         try {
           path = this.floor.plan(this.place, goal)
         } catch {
-          return false
+          return 'There is no way to the goal'
         }
         // Nav2's goal checker starts over with every new path
         isThere = false
@@ -97,16 +97,16 @@ export class Robot {
 
       const isStill =
         Math.max(Math.abs(this.place.x - stoodAt.x), Math.abs(this.place.y - stoodAt.y)) <= MOVED_M &&
-        Math.abs(this.place.yaw - stoodAt.yaw) <= MOVED_RAD
+        Math.abs(wrap(this.place.yaw - stoodAt.yaw)) <= MOVED_RAD
       if (!isStill) stoodAt = this.place
       still = isStill ? still + STEP_S : 0
       if (still >= STUCK_S) {
         yield* this.stop()
-        return false
+        return 'The robot got stuck on the way'
       }
     }
     yield* this.stop()
-    return true
+    return null
   }
 
   // Goes straight on to a place in front of a station, without the network or the laser

@@ -145,6 +145,7 @@ export class Floor {
   }
 
   // -> way left as the planner sees it, where a metre in the open is 1
+  // Only the tests need it, to compare all routes to a goal with those of the Python code
   toGo(from: Point, goal: Point): number {
     return ((this.route(goal).costs[this.nearestCell(from)] as number) * CELL_M) / FREE_COST
   }

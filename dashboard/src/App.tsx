@@ -69,6 +69,7 @@ export function Pages({ source, demo, onLogOut }: PagesProps) {
   const robot = robotId ?? value?.robots[0]?.id
   const isRecorded = demo !== undefined && page === 'watch' && runId !== undefined
   const replay = isRecorded ? demo.replay(runId) : undefined
+  const watched = isRecorded ? (replay ?? null) : demo?.simulation
   return (
     <>
       <header>
@@ -101,7 +102,7 @@ export function Pages({ source, demo, onLogOut }: PagesProps) {
         )}
       </header>
       <main>
-        {demo && isLive && <DemoBar demo={demo} replay={replay} />}
+        {demo && isLive && <DemoBar demo={demo} watched={watched ?? null} />}
         <Problem onRetry={retry}>{error}</Problem>
         {!value && !error && (
           <>
@@ -135,7 +136,12 @@ export function Pages({ source, demo, onLogOut }: PagesProps) {
           <RunsPage key={robot} source={source} robotId={robot} />
         )}
         {value && !isLive && runId && (
-          <RunPage source={source} warehouse={value.warehouse} runId={runId} recording={demo?.replay(runId) && `#/watch/${runId}`} />
+          <RunPage
+            source={source}
+            warehouse={value.warehouse}
+            runId={runId}
+            recording={demo?.replay(runId) && `#/watch/${runId}`}
+          />
         )}
       </main>
     </>

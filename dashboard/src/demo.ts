@@ -25,6 +25,7 @@ export class Demo {
   ) {
     const simulation = new Simulation(file.warehouse, simulationFile)
     this.simulation = simulation
+    simulation.greet()
     this.source = {
       readOnly: false,
       now: simulation.now,

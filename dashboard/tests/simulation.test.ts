@@ -13,8 +13,13 @@ const { warehouse }: { warehouse: Warehouse } = read('public/demo.json')
 const floor = new Floor(file.obstacles)
 // Longest that any task here may take (steps of 0.1 s)
 const MOST_STEPS = 10000
+// Minutes of driving take seconds, and more on a busy computer
+vi.setConfig({ testTimeout: 60000 })
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 // Generator of Park and Miller, for the same numbers every time
 function makeRandom() {
@@ -103,7 +108,7 @@ test('a place that cannot be reached fails the task', async () => {
   const obstacles = [...file.obstacles, [5.9, -5, 6.1, 5] as [number, number, number, number]]
   const simulation = make({ obstacles })
   const { task, run } = await carryOut(simulation, { kind: 'drive', x: 9, y: 0, yaw: 0 })
-  expect(task).toMatchObject({ status: 'failed', detail: expect.stringContaining('could not get') })
+  expect(task).toMatchObject({ status: 'failed', detail: 'There is no way to the goal' })
   expect(run.status).toBe('failed')
   const patrol = await carryOut(simulation, { kind: 'inspect', shelves: ['shelf_A4'], laps: 1 })
   expect(patrol.run).toMatchObject({ status: 'succeeded', inspections: { nav_failed: 2 } })
@@ -116,6 +121,7 @@ test('a place that cannot be reached fails the task', async () => {
     source: 'shelf_A1',
   })
   expect(simulation.boxes).toContainEqual({ colour: 'red', station: 'shelf_A1', slot: 0 })
+  expect(moved.task?.detail).toBe('could not dock at shelf_A4')
 })
 
 test('a box is fetched, brought, and stands in a free slot', async () => {
@@ -187,6 +193,123 @@ test('a cancelled robot brakes, and a box on board goes back to its slot', async
   await expect(simulation.cancelTask(99)).rejects.toThrow('not found')
 })
 
+// Cancels a delivery once this is true, -> its report and the simulation
+async function cancelWhen(isTime: (simulation: Simulation) => boolean, destination: string) {
+  const simulation = make()
+  const request = { kind: 'move_box' as const, colour: 'red', sources: [], destination }
+  const { id } = await simulation.addTask(1, request)
+  for (let step = 0; !isTime(simulation) && step < MOST_STEPS; step++) simulation.step()
+  await simulation.cancelTask(id)
+  await finish(simulation, id)
+  const { deliveries } = await simulation.getReports(`simulated-${id}`)
+  expect(deliveries).toHaveLength(1)
+  expect(simulation.boxes).toHaveLength(file.boxes.length)
+  expect((await findTask(simulation, id))?.status).toBe('cancelled')
+  return { delivery: deliveries[0], simulation }
+}
+
+test('a delivery that is cancelled before the box is picked leaves it there', async () => {
+  const { delivery, simulation } = await cancelWhen(({ robot }) => robot.driven > 1, 'loading_bay')
+  expect(delivery).toMatchObject({ outcome: 'canceled', message: 'canceled', pick_attempts: 0 })
+  expect(simulation.boxes).toEqual(file.boxes)
+})
+
+test('a delivery that is cancelled after the box was placed still counts', async () => {
+  const isPlaced = ({ boxes }: Simulation) => boxes.some((box) => box.station === 'loading_bay')
+  const { delivery, simulation } = await cancelWhen(isPlaced, 'loading_bay')
+  expect(delivery).toMatchObject({ outcome: 'delivered', message: 'delivered to loading_bay' })
+  expect(simulation.boxes).toContainEqual({ colour: 'red', station: 'loading_bay', slot: 0 })
+  // The next task starts right in front of the bay
+  const { task } = await carryOut(simulation, { kind: 'drive', x: 2, y: 0, yaw: 0 })
+  expect(task?.status).toBe('succeeded')
+})
+
+test('a patrol that is cancelled says so', async () => {
+  const simulation = make()
+  const { id } = await simulation.addTask(1, { kind: 'inspect', shelves: [], laps: 1 })
+  for (let step = 0; step < 100; step++) simulation.step()
+  await simulation.cancelTask(id)
+  await finish(simulation, id)
+  const { events } = await simulation.getReports(`simulated-${id}`)
+  expect(events.at(-1)).toMatchObject({ code: 'MISSION_CANCELED', level: 'warn' })
+})
+
+test('a source that cannot be reached is told, and the destination is not searched', async () => {
+  const obstacles = [...file.obstacles, [5.9, -5, 6.1, 5] as [number, number, number, number]]
+  const boxes = [{ colour: 'red', station: 'shelf_A1', slot: 0 }]
+  const simulation = make({ obstacles, boxes })
+  const request = { kind: 'move_box' as const, colour: 'red', sources: [], destination: 'shelf_A1' }
+  const { reports } = await carryOut(simulation, request)
+  expect(reports.deliveries[0]).toMatchObject({
+    outcome: 'dock_failed',
+    message: 'could not dock at shelf_B4',
+    source: null,
+  })
+  expect(simulation.boxes).toEqual(boxes)
+})
+
+test('reports tell how long and how far', async () => {
+  const simulation = make()
+  await carryOut(simulation, { kind: 'drive', x: 2, y: 0, yaw: 0 })
+  const { run } = await carryOut(simulation, { kind: 'drive', x: 3, y: 0, yaw: 0 })
+  // Only this run
+  expect(run.distance_m).toBeGreaterThan(0.8)
+  expect(run.distance_m).toBeLessThan(1.4)
+  const request = { kind: 'move_box' as const, colour: 'red', sources: [], destination: 'loading_bay' }
+  const moved = await carryOut(simulation, request)
+  const seconds = (Date.parse(moved.run.ended_at ?? '') - Date.parse(moved.run.started_at)) / 1000
+  expect(moved.reports.deliveries[0]).toMatchObject({ pick_attempts: 1 })
+  expect(moved.reports.deliveries[0]?.duration_s).toBeCloseTo(seconds, 0)
+  // A position for each 0.2 s
+  expect(moved.reports.poses.length / seconds).toBeCloseTo(5, 0)
+  const inspected = await carryOut(simulation, { kind: 'inspect', shelves: ['shelf_A1'], laps: 1 })
+  expect(inspected.reports.inspections[0]).toMatchObject({ dwell_s: 0.5, focus_score: null })
+  expect(await simulation.getRuns(1, 2)).toHaveLength(2)
+})
+
+test.each([
+  ['too far away', 0, 0.8],
+  ['too far to the side', 0.7, 0],
+])('a marker %s is not read', async (_, aside, behind) => {
+  const markers = file.markers.map((marker) => {
+    const [x, y, z] = marker.at
+    const at: [number, number, number] = [x + aside, y + behind, z]
+    return marker.id === 0 ? { ...marker, at } : marker
+  })
+  const request = { kind: 'inspect' as const, shelves: ['shelf_A1'], laps: 1 }
+  const { reports } = await carryOut(make({ markers }), request)
+  expect(reports.inspections.map(({ status }) => status)).toEqual(['missing', 'ok'])
+})
+
+test('reports that were handed out do not change any more', async () => {
+  const simulation = make()
+  const { id } = await simulation.addTask(1, { kind: 'inspect', shelves: ['shelf_A1'], laps: 1 })
+  for (let step = 0; step < 10; step++) simulation.step()
+  const early = await simulation.getReports(`simulated-${id}`)
+  const counts = () => Object.values(early).map((list) => list.length)
+  const before = counts()
+  await finish(simulation, id)
+  expect(counts()).toEqual(before)
+})
+
+test('a slow computer falls behind instead of freezing the page', async () => {
+  vi.useFakeTimers()
+  const simulation = make()
+  // Each look at the clock costs 20 ms, so only a few steps fit into a tick
+  let now = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => (now += 20))
+  simulation.clock.change({ speed: 16 })
+  await simulation.addTask(1, { kind: 'drive', x: 6, y: 0, yaw: 0 })
+  const stop = simulation.listen(() => undefined)
+  const start = simulation.now()
+  vi.advanceTimersByTime(500)
+  const simulated = (simulation.now() - start) / 1000
+  expect(simulated).toBeGreaterThan(0)
+  expect(simulated).toBeLessThan(5)
+  expect(simulation.clock.read().time).toBeCloseTo(simulated)
+  stop()
+})
+
 test('tasks wait for each other, and one that waits is cancelled at once', async () => {
   const simulation = make()
   const goals = [1, 2, 3].map((x) => ({ kind: 'drive' as const, x, y: 0, yaw: 0 }))
@@ -210,12 +333,15 @@ test('the first patrol ends as soon as somebody sends a task', async () => {
   const simulation = make()
   simulation.greet()
   simulation.step()
+  simulation.clock.change({ isPlaying: false })
   const { task } = await carryOut(simulation, { kind: 'drive', x: 1, y: 0, yaw: 0 })
   expect(task?.status).toBe('succeeded')
   expect((await simulation.getTasks()).map(({ status }) => status)).toEqual([
     'succeeded',
     'cancelled',
   ])
+  // A task would wait for ever in a simulation that is paused
+  expect(simulation.clock.read().isPlaying).toBe(true)
   // Only that one
   await simulation.addTask(1, { kind: 'drive', x: 2, y: 0, yaw: 0 })
   await simulation.addTask(1, { kind: 'drive', x: 3, y: 0, yaw: 0 })

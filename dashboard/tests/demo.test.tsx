@@ -48,18 +48,22 @@ const slider = () => screen.getByRole<HTMLInputElement>('slider', { name: 'Time 
 
 test('visitors can drive the simulated robot, and are told what it is', async () => {
   const { demo, user } = await open()
-  expect(screen.getByText(/not Gazebo/)).toBeTruthy()
+  const notice = screen.getByText(/not Gazebo/).textContent
+  expect(notice).toContain('The camera picture is drawn')
+  expect(notice).toContain('without its motions being simulated')
   expect(await screen.findByText(/cannot draw in 3D/)).toBeTruthy()
   expect(screen.queryByRole('slider')).toBeNull()
   await user.click(screen.getByRole('radio', { name: 'Inspect' }))
   await user.click(screen.getByRole('button', { name: 'Send task' }))
-  expect(await screen.findByText('Inspect every shelf')).toBeTruthy()
+  expect(await screen.findAllByText('Inspect every shelf')).toHaveLength(2)
   expect(await screen.findByText('Current run')).toBeTruthy()
 
   await user.click(screen.getByRole('radio', { name: '16×' }))
   expect(demo.simulation.clock.read().speed).toBe(16)
   await user.click(screen.getByRole('button', { name: 'Pause' }))
   expect(demo.simulation.clock.read().isPlaying).toBe(false)
+  // The first patrol, which gave way to the task
+  expect((await demo.simulation.getTasks()).map(({ kind }) => kind)).toEqual(['inspect', 'inspect'])
   expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy()
 })
 
@@ -89,6 +93,7 @@ test('the video follows the replay', async () => {
   fireEvent.change(slider(), { target: { value: '42' } })
   expect(video().currentTime).toBe(42)
   expect(screen.getByText('0:42 / 1:40')).toBeTruthy()
+  expect(slider().getAttribute('aria-valuetext')).toBe('0:42 of 1:40')
   // The run as it was then
   expect(await screen.findByText('✓ read')).toBeTruthy()
   fireEvent.change(slider(), { target: { value: '0' } })
@@ -101,6 +106,31 @@ test('the video follows the replay', async () => {
   expect(video().currentTime).toBe(10)
   act(() => demo.replay('run-1')?.clock.change({ time: 10.4 }))
   expect(video().currentTime).toBe(10.4)
+  // At a higher speed it takes more
+  act(() => demo.replay('run-1')?.clock.change({ speed: 4, time: 11.2 }))
+  expect(video().currentTime).toBe(10.4)
+})
+
+test('a jump during another one comes right after it', async () => {
+  const { user } = await open('#/watch/run-1')
+  await user.click(screen.getByRole('button', { name: 'Pause' }))
+  fireEvent.change(slider(), { target: { value: '80' } })
+  const seeking = vi.spyOn(video(), 'seeking', 'get').mockReturnValue(true)
+  fireEvent.change(slider(), { target: { value: '20' } })
+  expect(video().currentTime).toBe(80)
+  seeking.mockReturnValue(false)
+  fireEvent.seeked(video())
+  expect(video().currentTime).toBe(20)
+})
+
+test('no goal can be picked during a recorded run', async () => {
+  await open('#/watch/run-1')
+  const map = screen.getByRole('group', { name: 'Map of the warehouse' })
+  map.setPointerCapture = vi.fn()
+  fireEvent.pointerDown(map, { clientX: 100, clientY: 100, button: 0, isPrimary: true })
+  expect(document.querySelector('.goal')).toBeNull()
+  // The time is that of the recording
+  expect(await screen.findByText(/^\d+ s$/)).toBeTruthy()
 })
 
 test('play starts a run over that has ended', async () => {
@@ -123,16 +153,28 @@ test('a video that is missing, and a run that was not recorded, are told', async
   })
   expect(await screen.findByText('There is no recording of this run')).toBeTruthy()
   expect(document.querySelector('video')).toBeNull()
+  // Nothing here belongs to the simulation
+  expect(screen.queryByText(/not Gazebo/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+  const what = screen.getByRole('navigation', { name: 'What to watch' })
+  expect(within(what).getAllByRole('link').filter((link) => link.ariaCurrent)).toEqual([])
+})
+
+test('several recorded runs of a kind can be told apart', async () => {
+  const runs = [makeRun('run-1', 'inspect', 0), makeRun('run-2', 'inspect', 1000)]
+  const demo = new Demo({ warehouse, runs }, simulationFile, '/')
+  render(<App backendUrl="" demo={demo} />)
+  const link = await screen.findByRole('link', { name: 'Watch a patrol (2)' })
+  expect(link.getAttribute('href')).toBe('#/watch/run-1')
 })
 
 test('own runs and recorded ones are listed, and a recorded one links to its replay', async () => {
   const { demo, user } = await open()
-  await demo.simulation.addTask(1, { kind: 'drive', x: 1, y: 0, yaw: 0 })
   demo.simulation.step()
   await user.click(screen.getByRole('link', { name: 'Runs' }))
   await screen.findAllByRole('row')
   const kinds = screen.getAllByRole('row').map((row) => row.children[1]?.textContent)
-  expect(kinds).toEqual(['What', 'drive', 'move box', 'inspect'])
+  expect(kinds).toEqual(['What', 'inspect', 'move box', 'inspect'])
   await user.click(screen.getAllByRole('link').at(-1) as HTMLElement)
   const link = await screen.findByRole('link', { name: 'Watch it again' })
   expect(link.getAttribute('href')).toBe('#/watch/run-1')

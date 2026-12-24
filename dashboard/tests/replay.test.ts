@@ -37,14 +37,14 @@ test('reports come in the order of their times, and the end comes last', () => {
 test('a run is told as it goes on, up to its end', async () => {
   const { replay, heard, stop } = listen()
   // What has happened by then is loaded
-  expect(heard).toEqual(['logged_in'])
+  expect(heard).toEqual(['logged_in', 'pose'])
   expect((await replay.getReports()).events).toHaveLength(1)
   expect((await replay.getRuns())[0]).toMatchObject({ status: 'running', ended_at: null })
   vi.advanceTimersByTime(2500)
-  expect(heard.slice(1)).toEqual(['pose', 'inspection'])
+  expect(heard.slice(2)).toEqual(['pose', 'inspection'])
   expect(replay.now()).toBeCloseTo(Date.parse(stamp(102.5)), -1)
   vi.advanceTimersByTime(5000)
-  expect(heard.slice(3)).toEqual(['pose', 'run-1 succeeded'])
+  expect(heard.slice(4)).toEqual(['pose', 'run-1 succeeded'])
   expect((await replay.getRuns())[0]).toMatchObject({ status: 'succeeded', ended_at: stamp(104) })
   expect(replay.clock.read()).toMatchObject({ isPlaying: false, time: 4 })
   stop()
@@ -67,6 +67,19 @@ test('a jump back lets the page load the run as it was then', async () => {
   vi.advanceTimersByTime(1000)
   expect(heard.slice(2)).toEqual(['inspection'])
   stop()
+})
+
+test('at its start the robot stands where it was first seen', () => {
+  const { replay, stop } = listen()
+  stop()
+  const heard: LiveMessage[] = []
+  const stopAgain = replay.listen((message) => heard.push(message))
+  replay.seek(4)
+  replay.seek(0)
+  const poses = heard.flatMap((message) => (message.type === 'pose' ? [message.data.x] : []))
+  // The first position is reported after 1 s, and the last one is at 3
+  expect(poses).toEqual([1, 3, 1])
+  stopAgain()
 })
 
 test('nothing goes on after the page is left, and it goes on from there later', () => {

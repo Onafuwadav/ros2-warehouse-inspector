@@ -5,9 +5,9 @@ name: ROS 2
 on:
   push:
     branches: [main]
-    paths: ["ros2_ws/**", "eval/**", "learning/**", ".github/workflows/ros.yml"]
+    paths: ["ros2_ws/**", "eval/**", "learning/**", "dashboard/public/simulation.json", "dashboard/tests/steering.json", ".github/workflows/ros.yml"]
   pull_request:
-    paths: ["ros2_ws/**", "eval/**", "learning/**", ".github/workflows/ros.yml"]
+    paths: ["ros2_ws/**", "eval/**", "learning/**", "dashboard/public/simulation.json", "dashboard/tests/steering.json", ".github/workflows/ros.yml"]
   workflow_dispatch: {}
 
 

@@ -108,7 +108,9 @@ export class Replay implements Source {
     const next = this.moments.findIndex(({ at }) => at > time)
     this.next = next < 0 ? this.moments.length : next
     this.emit({ type: 'logged_in' })
-    const pose = this.moments.slice(0, this.next).findLast(({ message }) => message.type === 'pose')
+    const isPose = ({ message }: Moment) => message.type === 'pose'
+    // Before the first position is reported, the robot stands there already
+    const pose = this.moments.slice(0, this.next).findLast(isPose) ?? this.moments.find(isPose)
     if (pose) this.emit(pose.message)
   }
 

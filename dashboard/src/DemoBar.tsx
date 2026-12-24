@@ -2,10 +2,18 @@
 
 import { type Clock, useClock } from './clock'
 import type { Demo } from './demo'
-import type { Replay } from './replay'
-import type { Kind } from './types'
+import { Replay } from './replay'
+import type { Simulation } from './sim/Simulation'
+import type { Kind, Run } from './types'
 
 const SPEEDS = [1, 2, 4, 8, 16]
+
+const RECORDED_NOTICE =
+  'Recorded while the full robot ran in the Gazebo simulation, with the pictures of its cameras.'
+const SIMULATED_NOTICE =
+  'A simplified simulation that runs in your browser, not Gazebo. The neural network that was ' +
+  'trained for the robot steers it. The camera picture is drawn, a marker counts as read once the ' +
+  'robot stands in front of it, and the arm moves boxes without its motions being simulated.'
 
 const RECORDED: Record<Kind, string> = {
   drive: 'Watch a drive',
@@ -13,35 +21,46 @@ const RECORDED: Record<Kind, string> = {
   move_box: 'Watch a box delivery',
 }
 
+// runs -> what each is called, with a number if there are several of a kind
+function nameRuns(runs: Run[]): { id: string; name: string }[] {
+  return runs.map(({ id, kind }) => {
+    const same = runs.filter((run) => run.kind === kind)
+    const number = same.findIndex((run) => run.id === id) + 1
+    return { id, name: same.length > 1 ? `${RECORDED[kind]} (${number})` : RECORDED[kind] }
+  })
+}
+
 // seconds -> 1:05
 const minutes = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
 
-export function DemoBar({ demo, replay }: { demo: Demo; replay?: Replay }) {
+// watched is what is on the page, null if the address names a run that was not recorded
+export function DemoBar({ demo, watched }: { demo: Demo; watched: Simulation | Replay | null }) {
   return (
     <section className="panel demo">
       <nav className="tabs" aria-label="What to watch">
-        <a href="#/" aria-current={replay ? undefined : 'page'}>
+        <a href="#/" aria-current={watched === demo.simulation ? 'page' : undefined}>
           Drive it yourself
         </a>
-        {demo.recordings.map(({ id, kind }) => (
+        {nameRuns(demo.recordings).map(({ id, name }) => (
           <a
             key={id}
             href={`#/watch/${id}`}
-            aria-current={replay && demo.replay(id) === replay ? 'page' : undefined}
+            aria-current={watched === demo.replay(id) ? 'page' : undefined}
           >
-            {RECORDED[kind]}
+            {name}
           </a>
         ))}
       </nav>
-      <Player clock={replay?.clock ?? demo.simulation.clock} onSeek={replay?.seek} />
-      <p className="notice">
-        {replay
-          ? 'Recorded while the full robot ran in the Gazebo simulation, with the pictures of its cameras.'
-          : 'A simplified simulation that runs in your browser, not Gazebo. The neural network ' +
-            'that was trained for the robot steers it. The camera picture is drawn, and the arm ' +
-            'moves boxes without its motions being simulated.'}
-      </p>
+      {watched && (
+        <>
+          <Player
+            clock={watched.clock}
+            onSeek={watched instanceof Replay ? watched.seek : undefined}
+          />
+          <p className="notice">{watched instanceof Replay ? RECORDED_NOTICE : SIMULATED_NOTICE}</p>
+        </>
+      )}
     </section>
   )
 }
@@ -67,7 +86,7 @@ function Player({ clock, onSeek }: { clock: Clock; onSeek?: (time: number) => vo
             aria-valuetext={`${minutes(time)} of ${minutes(length)}`}
             min={0}
             max={length}
-            step={0.1}
+            step={1}
             value={time}
             onChange={(e) => onSeek(Number(e.target.value))}
           />

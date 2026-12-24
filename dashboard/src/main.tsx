@@ -14,9 +14,7 @@ async function loadDemo(): Promise<Demo> {
       return response.json()
     }),
   )
-  const demo = new Demo(runs, simulation, import.meta.env.BASE_URL)
-  demo.simulation.greet()
-  return demo
+  return new Demo(runs, simulation, import.meta.env.BASE_URL)
 }
 
 // Address of the backend, or VITE_DEMO=true for the demo in public/, which needs none

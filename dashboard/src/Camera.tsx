@@ -9,6 +9,8 @@ import type { Simulation } from './sim/Simulation'
 
 // The video may be this far from the time of the replay (s), and more at a higher speed
 const DRIFT_S = 0.25
+// And this far while it is paused, as browsers round the time that they jump to (s)
+const JUMP_S = 0.01
 
 export function RecordedCamera({ replay, video: url }: { replay: Replay; video: string }) {
   const { isPlaying, speed, time } = useClock(replay.clock)
@@ -22,20 +24,31 @@ export function RecordedCamera({ replay, video: url }: { replay: Replay; video: 
     if (isPlaying) current.play()?.catch(() => undefined)
     else current.pause()
   }, [isPlaying, speed])
-  useEffect(() => {
+  const follow = () => {
     const { current } = video
-    // A jump that is not finished would only begin again
+    // A jump that is not finished would only begin again, so this is called once more after it
     if (!current || current.seeking) return
-    const most = isPlaying ? DRIFT_S * Math.max(1, speed) : 0
-    if (Math.abs(current.currentTime - time) > most) current.currentTime = time
-  }, [isPlaying, speed, time])
+    const now = replay.clock.read()
+    const most = now.isPlaying ? DRIFT_S * Math.max(1, now.speed) : JUMP_S
+    if (Math.abs(current.currentTime - now.time) > most) current.currentTime = now.time
+  }
+  useEffect(follow, [replay, isPlaying, speed, time])
   return (
     <section className="panel camera">
       <h2>What the robot saw</h2>
       {hasFailed ? (
         <Problem>The video could not be loaded</Problem>
       ) : (
-        <video ref={video} src={url} muted playsInline preload="auto" onError={() => setFailed(true)} />
+        <video
+          ref={video}
+          src={url}
+          aria-label="Pictures of the robot's cameras during the run"
+          muted
+          playsInline
+          preload="auto"
+          onSeeked={follow}
+          onError={() => setFailed(true)}
+        />
       )}
     </section>
   )
@@ -83,7 +96,7 @@ export function DrawnCamera({ simulation }: { simulation: Simulation }) {
         <p className="quiet">This browser cannot draw in 3D, so there is only the map.</p>
       ) : (
         <>
-          <div ref={holder} className="drawing" />
+          <div ref={holder} className="drawing" role="img" aria-label="The robot in the warehouse" />
           <div className="choices two" role="radiogroup" aria-label="Camera">
             {VIEWS.map((choice) => (
               <label key={choice.view}>

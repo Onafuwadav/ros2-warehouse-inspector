@@ -112,10 +112,37 @@ def test_missing_pictures_and_a_failing_ffmpeg_are_told(tmp_path, monkeypatch):
     (folder / f'{START_MS}.jpg').write_text('not a picture')
     with pytest.raises(SystemExit, match='ffmpeg could not'):
         export_demo.make_video(make_run(1), [folder], tmp_path / 'broken.mp4')
-    monkeypatch.setattr(sys, 'argv', ['export_demo.py', '--runs', RUN, '--cameras', str(folder)])
+
+
+def test_problems_are_told_before_anything_is_exported(tmp_path, monkeypatch, capsys):
+    options = ['--runs', RUN, '--cameras', str(tmp_path), '--output', str(tmp_path / 'none')]
+    monkeypatch.setattr(sys, 'argv', ['export_demo.py', *options])
+    with pytest.raises(SystemExit):
+        export_demo.main()
+    assert '--output must be a folder' in capsys.readouterr().err
     monkeypatch.setattr(export_demo.shutil, 'which', lambda _: None)
     with pytest.raises(SystemExit):
         export_demo.main()
+    assert 'ffmpeg is not installed' in capsys.readouterr().err
+
+
+def test_old_demo_stays_whole_if_the_new_one_cannot_be_written(tmp_path, monkeypatch):
+    output, videos = tmp_path / 'public', tmp_path / 'videos'
+    output.mkdir()
+    videos.mkdir()
+    old = json.dumps({'runs': [{'run': {'id': 'old'}}]})
+    (output / 'demo.json').write_text(old)
+    (output / 'old.mp4').write_text('old')
+    (videos / 'new.mp4').write_text('new')
+
+    def fail(*_):
+        raise OSError('the disk is full')
+
+    monkeypatch.setattr(export_demo.shutil, 'move', fail)
+    with pytest.raises(OSError):
+        export_demo.replace_demo(output, {'runs': []}, videos)
+    assert (output / 'demo.json').read_text() == old
+    assert (output / 'old.mp4').exists()
 
 
 def test_runs_can_be_exported_for_the_demo(client, connect_robot, settings, monkeypatch, tmp_path):

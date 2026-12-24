@@ -1,6 +1,5 @@
-# Trained network and warehouse -> JSON with which the dashboard's demo simulates them in a browser
+# Trained network and warehouse -> JSON for the dashboard's demo, and answers for its tests
 
-# Writes the demo's data, and the Python code's answers in a few places for the dashboard's tests
 # Usage, after a change of the network, the warehouse or how the robot steers:
 #   PYTHONPATH=ros2_ws/src/inspector_learning python3 learning/export_simulation.py
 
@@ -137,17 +136,17 @@ def describe_simulation() -> dict:
     }
 
 
-# -> what each part of the steering gives in SITUATIONS
-def answer() -> list:
+# path to use in each of SITUATIONS, or None to plan them -> what the steering gives there
+def answer(paths: list | None = None) -> list:
     warehouse = Warehouse()
     policy = Policy(MODEL)
     max_accel = yaml.safe_load(
         POLICY_CONFIG.read_text())['policy_node']['ros__parameters']['max_accel']
     answers = []
-    for pose, goal, last, moved in SITUATIONS:
+    for number, (pose, goal, last, moved) in enumerate(SITUATIONS):
         # The browser gets the same rounded numbers
         ranges = np.round(warehouse.scan(pose), 4)
-        path = np.round(warehouse.plan(pose[:2], goal[:2]), 4)
+        path = paths[number] if paths else np.round(warehouse.plan(pose[:2], goal[:2]), 4)
         seen = observe(bin_scan(ranges), path_ahead(path, pose), goal_ahead(goal, pose))
         action = policy.act(seen)
         points = to_robot(laser_points(ranges), moved)

@@ -42,6 +42,8 @@ const BEHIND_ROOM_M = 0.05
 // The picture follows the robot's steps smoothly, and is this much behind (s)
 const LAG_S = 0.08
 const MARKER_M = 0.2
+// Way (m) and turn (rad) together that nobody would see
+const SMALLEST_WAY = 1e-4
 const FLOOR_M = 30
 // Where the robot holds a box (m)
 const GRIPPER = new Vector3(0.13, 0, 0.3)
@@ -120,7 +122,7 @@ export class Drawing {
   private robot = drawRobot()
   private boxes = new Group()
   // What was drawn last
-  private drawn: { place: Place; boxes: Simulation['boxes'] | null }
+  private drawn: { place: Place; boxes: Simulation['boxes'] | null; view: View | null }
   private frame = 0
   private last = performance.now()
   private observer: ResizeObserver
@@ -133,7 +135,7 @@ export class Drawing {
     this.renderer = new WebGLRenderer({ antialias: true })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     const { file, robot } = simulation
-    this.drawn = { place: robot.place, boxes: null }
+    this.drawn = { place: robot.place, boxes: null, view: null }
     this.scene.background = new Color(...SKY)
     this.camera.up.set(0, 0, 1)
     const sun = new DirectionalLight(0xffffff, SUNLIGHT)
@@ -165,6 +167,8 @@ export class Drawing {
   private fit() {
     const width = this.holder.clientWidth
     this.renderer.setSize(width, width / ASPECT)
+    // That cleared the picture
+    this.drawn.view = null
   }
 
   private draw = () => {
@@ -179,7 +183,12 @@ export class Drawing {
       y: place.y + share * (real.y - place.y),
       yaw: place.yaw + share * wrap(real.yaw - place.yaw),
     }
+    const way = Math.hypot(next.x - place.x, next.y - place.y) + Math.abs(next.yaw - place.yaw)
+    const isSame = this.drawn.boxes === this.simulation.boxes && this.drawn.view === this.view
+    // Drawing the same picture again would only use up the battery
+    if (isSame && way < SMALLEST_WAY) return
     this.drawn.place = next
+    this.drawn.view = this.view
     this.robot.position.set(next.x, next.y, 0)
     this.robot.rotation.z = next.yaw
     this.stackBoxes()
