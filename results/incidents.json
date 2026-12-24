@@ -1,0 +1,83 @@
+{
+  "meta": {
+    "script": "backend/measure_incidents.py",
+    "git_sha": "b5ea5be",
+    "generated_utc": "2026-12-24T22:41:47+00:00",
+    "environment": "simulation",
+    "runs": [
+      "eval/runs/faults/crowd_1",
+      "eval/runs/faults/crowd_2",
+      "eval/runs/faults/crowd_3",
+      "eval/runs/faults/deliveries_1",
+      "eval/runs/faults/deliveries_2",
+      "eval/runs/faults/deliveries_3",
+      "eval/runs/faults/load_1",
+      "eval/runs/faults/load_2",
+      "eval/runs/faults/load_3",
+      "eval/runs/faults/patrol_1",
+      "eval/runs/faults/patrol_2",
+      "eval/runs/faults/patrol_3",
+      "eval/runs/faults/push_1",
+      "eval/runs/faults/push_2",
+      "eval/runs/faults/push_3",
+      "eval/runs/faults/trained_1",
+      "eval/runs/faults/trained_2",
+      "eval/runs/faults/trained_3",
+      "eval/runs/faults/wall_in_1",
+      "eval/runs/faults/wall_in_2",
+      "eval/runs/faults/wall_in_3"
+    ]
+  },
+  "metrics": {
+    "faults": [
+      {
+        "fault": "push",
+        "kind": "position_jump",
+        "staged": 3,
+        "found": 3,
+        "others": {
+          "recovery": 1,
+          "gave_up": 2
+        },
+        "mean_after_s": 1.9
+      },
+      {
+        "fault": "wall_in",
+        "kind": "stuck",
+        "staged": 3,
+        "found": 3,
+        "others": {
+          "too_close": 3,
+          "recovery": 3,
+          "gave_up": 3
+        },
+        "mean_after_s": 1.2
+      },
+      {
+        "fault": "crowd",
+        "kind": "too_close",
+        "staged": 3,
+        "found": 3,
+        "others": {
+          "stuck": 3,
+          "recovery": 5
+        },
+        "mean_after_s": 0.9
+      },
+      {
+        "fault": "load",
+        "kind": "overloaded",
+        "staged": 3,
+        "found": 3,
+        "others": {},
+        "mean_after_s": 1.1
+      }
+    ],
+    "normal": {
+      "minutes": 45.7,
+      "incidents": {}
+    },
+    "recorded_minutes": 63.8,
+    "s_per_10_minutes": 0.59
+  }
+}

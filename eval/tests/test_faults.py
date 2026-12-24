@@ -262,8 +262,8 @@ def test_the_table_of_incidents_says_what_was_missed():
         'normal': {'minutes': 25.5, 'incidents': {'too_close': 2, 'recovery': 1}},
         's_per_10_minutes': 0.6}
     body = update_readme.incident_body(metrics)
-    row = '| Moved back by 1 m and turned by 30 degrees | Position jump | 3 | 0 | - | 2 x "Stuck" |'
-    assert row in body
+    assert ('| Moved back by 1 m and turned by 30 degrees | Position jump | 3 | 0 | - '
+            '| 2 x "Stuck" |') in body
     assert '25.5 minutes without a fault: 1 x "Nav2 recovery", 2 x "Too close". ' in body
     metrics['normal']['incidents'] = {}
     assert 'without a fault: none. ' in update_readme.incident_body(metrics)

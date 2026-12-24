@@ -618,6 +618,16 @@ _From `backend/measure_assistant.py` at commit `574b22c`_
 This data from `backend/measure_incidents.py` shows whether the recorder's rules find what really went wrong. `eval/run_faults.sh` does something bad to the robot while it drives in the simulation, three times each. The kind of incident that belongs to it has to begin within a minute, and "Begins after" is how long after the fault it did, not how long the rule needs to be sure. A fault can cause other incidents too, which the last column has. The same rules also ran over normal patrols and deliveries, and the time before each fault, where nothing should be found. The limits of the rules were set on earlier trials of the same faults and routes, so other warehouses may need other limits
 
 <!-- results:incidents:start -->
+| What was done to the robot | Incident that shows it | Runs | Found | Begins after (s) | Also found after it |
+|---|---|---|---|---|---|
+| Moved back by 1 m and turned by 30 degrees | Position jump | 3 | 3 | 1.9 | 2 x "Drive given up", 1 x "Nav2 recovery" |
+| Walls around it | Stuck | 3 | 3 | 1.2 | 3 x "Drive given up", 3 x "Nav2 recovery", 3 x "Too close" |
+| Crate 1.5 cm beside it | Too close | 3 | 3 | 0.9 | 5 x "Nav2 recovery", 3 x "Stuck" |
+| Twice as many busy programs as CPU cores for 20 s | Computer overloaded | 3 | 3 | 1.1 | none |
+
+Incidents in 45.7 minutes without a fault: none. Reading 10 minutes of recording and searching it takes 0.59 s
+
+_From `backend/measure_incidents.py` at commit `b5ea5be`_
 <!-- results:incidents:end -->
 
 </details>
