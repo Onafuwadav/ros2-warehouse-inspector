@@ -100,6 +100,12 @@ class Task:
     is_cancelled: bool = False
 
 
+# node and kind of run -> publishers of the status of its action, whose names are never used again
+def status_publishers(node: Node, kind: str) -> set[bytes]:
+    topic = ACTIONS[kind][1] + '/_action/status'
+    return {bytes(info.endpoint_gid) for info in node.get_publishers_info_by_topic(topic)}
+
+
 class BridgeNode(Node):
 
     # Raises ValueError or InvalidURI if a setting is wrong
@@ -205,14 +211,9 @@ class BridgeNode(Node):
             self._is_started = True
             self._link.start()
 
-    # Publishers of the status of an action, each has a name that is never used again
-    def _status_publishers(self, kind: str) -> set[bytes]:
-        topic = ACTIONS[kind][1] + '/_action/status'
-        return {bytes(info.endpoint_gid) for info in self.get_publishers_info_by_topic(topic)}
-
     # Notes when the server that carries out the run was last there, a new one does not count
     def _look_for_server(self, run: Run):
-        servers = self._status_publishers(run.kind)
+        servers = status_publishers(self, run.kind)
         run.servers = run.servers or servers
         if run.servers & servers:
             run.server_seen = time.monotonic()
@@ -335,7 +336,7 @@ class BridgeNode(Node):
                     self._settle(self._end_run, run)
 
     def _start_run(self, run_id: str, kind: str, accepted_at: Time, is_task: bool) -> Run:
-        run = Run(run_id, kind, accepted_at.nanoseconds, is_task, self._status_publishers(kind),
+        run = Run(run_id, kind, accepted_at.nanoseconds, is_task, status_publishers(self, kind),
                   time.monotonic())
         self._runs.append(run)
         self._outbox.add(

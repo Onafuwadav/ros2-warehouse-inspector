@@ -11,6 +11,7 @@
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>action_msgs</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
   <exec_depend>cv_bridge</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>inspector_bridge</exec_depend>
@@ -29,6 +30,9 @@
   <test_depend>ament_pep257</test_depend>
   <test_depend>domain_coordinator</test_depend>
   <test_depend>python3-pytest</test_depend>
+  <test_depend>rcl_interfaces</test_depend>
+  <test_depend>rosidl_runtime_py</test_depend>
+  <test_depend>unique_identifier_msgs</test_depend>
 
   <export>
     <build_type>ament_python</build_type>

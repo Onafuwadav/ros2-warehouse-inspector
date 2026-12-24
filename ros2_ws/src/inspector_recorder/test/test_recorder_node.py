@@ -3,7 +3,9 @@
 import json
 import os
 import pathlib
+import shutil
 import time
+import types
 import uuid
 
 from action_msgs.msg import GoalInfo, GoalStatus, GoalStatusArray
@@ -13,7 +15,7 @@ from inspector_bridge.bridge_node import ACTIONS
 from inspector_bridge.cameras import TOPICS as CAMERAS
 from inspector_interfaces.msg import RunEvent
 from inspector_recorder import recorder_node
-from inspector_recorder.recorder_node import RecorderNode
+from inspector_recorder.recorder_node import RecorderNode, Tape
 import pytest
 from rcl_interfaces.msg import Log
 import rclpy
@@ -94,11 +96,16 @@ class Robot:
         self._executor.shutdown()
 
 
-# folder of a recording -> its messages in order, as (topic, message)
-def read(place: pathlib.Path) -> list[tuple]:
+def open_recording(place: pathlib.Path) -> rosbag2_py.SequentialReader:
     reader = rosbag2_py.SequentialReader()
     reader.open(rosbag2_py.StorageOptions(uri=str(place), storage_id='mcap'),
                 rosbag2_py.ConverterOptions('cdr', 'cdr'))
+    return reader
+
+
+# folder of a recording -> its messages in order, as (topic, message)
+def read(place: pathlib.Path) -> list[tuple]:
+    reader = open_recording(place)
     types = {topic.name: get_message(topic.type) for topic in reader.get_all_topics_and_types()}
     messages = []
     while reader.has_next():
@@ -289,22 +296,168 @@ def test_only_the_newest_recordings_are_kept(make_robot):
     mine = [robot.folder / 'notes', robot.folder / '20260101-120000_inspect_0123abcd_copy']
     for place in old + mine:
         place.mkdir(parents=True)
+        (place / 'run_0.mcap').touch()
+    # Named like recordings, but one is empty and the other is only a link to a recording
+    mine += [robot.folder / f'2026010{day}-110000_inspect_0123abcd' for day in (1, 2)]
+    mine[-2].mkdir()
+    mine[-1].symlink_to(mine[0])
     robot.start()
     do_run(robot, 'inspect', uuid.uuid4())
     left = robot.recordings()
     assert set(mine) | {old[-1]} < set(left)
-    assert len(left) == 4
+    assert len(left) == 6
+    assert (mine[0] / 'run_0.mcap').exists()
 
 
-def test_a_folder_that_cannot_be_written_does_not_stop_the_robot(make_robot, tmp_path):
+def test_a_recording_that_cannot_be_deleted_stays(make_robot, monkeypatch):
+    robot = make_robot(keep=1)
+    old = [robot.folder / f'2026010{day}-120000_inspect_0123abcd' for day in (1, 2)]
+    for place in old:
+        place.mkdir(parents=True)
+        (place / 'run_0.mcap').touch()
+    remove = shutil.rmtree
+
+    def refuse_first(place, **options):
+        if place == old[0]:
+            raise PermissionError(1, 'Not yours')
+        remove(place, **options)
+    monkeypatch.setattr(recorder_node.shutil, 'rmtree', refuse_first)
+    robot.start()
+    do_run(robot, 'inspect', uuid.uuid4())
+    assert robot.heard('Cannot delete 20260101-120000_inspect_0123abcd: Not yours') == 1
+    assert len(robot.recordings()) == 2 and old[0] in robot.recordings()
+
+
+def test_a_run_is_recorded_once_that_is_possible(make_robot, tmp_path, monkeypatch):
+    monkeypatch.setattr(recorder_node, 'RETRY_S', 0.2)
     (tmp_path / 'recordings').write_text('a file')
     robot = make_robot()
     robot.start()
-    robot.say('inspect', (uuid.uuid4(), RUNNING))
-    robot.wait_for(lambda: robot.heard('Cannot record this run'))
+    patrol = uuid.uuid4()
+    robot.say('inspect', (patrol, RUNNING))
+    robot.wait_for(lambda: robot.heard('Cannot record this run now') > 1)
+    # One of its drives is still no run of its own
+    robot.say('drive', (uuid.uuid4(), RUNNING))
     robot.say_event('LATER')
     kept = robot.recorder._tape._recent
     robot.wait_for(lambda: any(topic == '/run_events' for _, topic, _ in kept))
+    (tmp_path / 'recordings').unlink()
+    robot.wait_for(lambda: robot.heard('Recording '))
+    robot.say('inspect', (patrol, DONE))
+    robot.wait_for(lambda: robot.heard('Recorded '))
+    place, = robot.recordings()
+    assert place.name.endswith(f'_inspect_{str(patrol)[:8]}')
+    assert named(read(place))['run_id'] == str(patrol)
+
+
+# A disk that fails, now or while the last seconds are written
+def fail_after(monkeypatch, count):
+    write = Tape._write
+
+    def fail(tape, *item):
+        nonlocal count
+        count -= 1
+        if count < 0:
+            raise RuntimeError('no more room')
+        write(tape, *item)
+    monkeypatch.setattr(Tape, '_write', fail)
+
+
+def test_nothing_is_left_of_a_recording_that_could_not_begin(robot, monkeypatch):
+    kept = robot.recorder._tape._recent
+    robot.say_event('BEFORE')
+    robot.wait_for(lambda: any(topic == '/run_events' for _, topic, _ in kept))
+    with monkeypatch.context() as patch:
+        fail_after(patch, 1)
+        robot.say('inspect', (uuid.uuid4(), RUNNING))
+        robot.wait_for(lambda: robot.heard('Cannot record this run now: no more room'))
+    assert robot.recordings() == []
+    do_run(robot, 'move_box', uuid.uuid4())
+    assert codes(read(robot.recordings()[0])) == ['BEFORE', 'MIDDLE']
+
+
+def test_a_recording_that_cannot_go_on_is_closed(robot, monkeypatch):
+    patrol = uuid.uuid4()
+    robot.say('inspect', (patrol, RUNNING))
+    robot.wait_for(lambda: robot.heard('Recording '))
+    with monkeypatch.context() as patch:
+        fail_after(patch, 0)
+        robot.wait_for(lambda: robot.heard('it cannot be written: no more room'))
+    robot.wait_for(lambda: robot.heard('Recorded '))
+    assert named(read(robot.recordings()[0]))['run_id'] == str(patrol)
+    robot.say('inspect', (patrol, DONE))
+    robot.wait_for(lambda: robot.recorder._run is None)
+    do_run(robot, 'move_box', uuid.uuid4())
+    assert len(robot.recordings()) == 2
+
+
+def test_the_disk_is_never_filled(robot, monkeypatch):
+    free = [recorder_node.LEAST_FREE_BYTES]
+    monkeypatch.setattr(
+        recorder_node.shutil, 'disk_usage', lambda _: types.SimpleNamespace(free=free[0]))
+    robot.say('inspect', (uuid.uuid4(), RUNNING))
+    robot.wait_for(lambda: robot.heard('Recording '))
+    free[0] -= 1
+    robot.wait_for(lambda: robot.heard('ends here: the disk is nearly full'))
+    robot.wait_for(lambda: robot.heard('Recorded '))
+    robot.say('move_box', (uuid.uuid4(), RUNNING))
+    robot.wait_for(lambda: robot.heard('Cannot record this run now: the disk is nearly full'))
+    assert len(robot.recordings()) == 1
+
+
+# If the robot is switched off, all but the last part is in the file already
+def test_recordings_are_written_in_small_parts(robot):
+    robot.say('inspect', (uuid.uuid4(), RUNNING))
+    robot.wait_for(lambda: robot.heard('Recording '))
+    for _ in range(3):
+        # Text that cannot be packed any smaller
+        robot.events.publish(RunEvent(message=os.urandom(50_000).hex()))
+    size = 100_000
+    robot.wait_for(lambda: next(robot.recordings()[0].glob('*.mcap')).stat().st_size > size)
+
+
+def test_a_run_ends_when_its_server_goes_away(robot, monkeypatch):
+    monkeypatch.setattr(recorder_node, 'SERVER_TIMEOUT_S', 0.3)
+    robot.say('inspect', (uuid.uuid4(), RUNNING))
+    robot.wait_for(lambda: robot.heard('Recording '))
+    robot.wait_for(lambda: robot.recorder._run.servers)
+    # Another one, which was started in its place
+    monkeypatch.setattr(recorder_node, 'status_publishers', lambda *_: {b'new'})
+    robot.wait_for(lambda: robot.heard('Recorded '))
+    assert robot.heard('/inspect_shelves went away') == 1
+
+
+def test_a_patrol_during_another_drive_has_a_recording_of_its_own(robot, monkeypatch):
+    monkeypatch.setattr(recorder_node, 'TOGETHER_S', 0.0)
+    drive, patrol = uuid.uuid4(), uuid.uuid4()
+    robot.say('drive', (drive, RUNNING))
+    robot.wait_for(lambda: robot.heard('Recording '))
+    robot.say('inspect', (patrol, RUNNING))
+    robot.wait_for(lambda: robot.heard('Recording ') == 2)
+    robot.recorder.close()
+    names = [named(read(place)) for place in robot.recordings()]
+    assert sorted(name['kind'] for name in names) == ['drive', 'inspect']
+
+
+# Someone sets the clock of the computer, which must not mix up the order
+def test_the_real_clock_only_counts_at_the_start(robot, monkeypatch):
+    now = [time.time_ns()]
+    monkeypatch.setattr(recorder_node.time, 'time_ns', lambda: now[0])
+    kept = robot.recorder._tape._recent
+    robot.say_event('BEFORE')
+    robot.wait_for(lambda: any(topic == '/run_events' for _, topic, _ in kept))
+    robot.say('inspect', (uuid.uuid4(), RUNNING))
+    robot.wait_for(lambda: robot.heard('Recording '))
+    now[0] -= 3600 * 10**9
+    robot.say_event('AFTER')
+    robot.wait_for(lambda: sum(topic == '/run_events' for _, topic, _ in kept) == 2)
+    robot.recorder.close()
+    reader = open_recording(robot.recordings()[0])
+    stamps = []
+    while reader.has_next():
+        stamps.append(reader.read_next()[2])
+    assert stamps == sorted(stamps)
+    assert abs(stamps[-1] - now[0] - 3600 * 10**9) < TIMEOUT_S * 1e9
 
 
 @pytest.mark.parametrize('settings', [{'folder': ''}, {'camera_rate_hz': 0.0}, {'keep': 0}])

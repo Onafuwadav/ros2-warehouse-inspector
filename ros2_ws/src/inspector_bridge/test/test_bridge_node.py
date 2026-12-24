@@ -558,7 +558,7 @@ def test_drive_does_not_go_on_when_its_server_is_out_of_sight(backend, robot, mo
     wait_for(lambda: robot.drive.requests, 'the drive')
     backend.wait_for('run_start')
     robot.drive.obeys = False
-    monkeypatch.setattr(robot.bridge, '_status_publishers', lambda _: set())
+    monkeypatch.setattr(bridge_node, 'status_publishers', lambda *_: set())
     assert backend.wait_for('run_end')['status'] == 'failed'
     wait_for(lambda: robot.drive.cancels == 1, 'the cancel')
     # It is told again when the status of the drive comes back
@@ -572,7 +572,7 @@ def test_task_waits_for_a_patrol_that_was_only_out_of_sight(backend, robot, monk
     wait_for(lambda: robot.inspect.requests, 'the patrol')
     backend.wait_for('run_start')
     with monkeypatch.context() as patch:
-        patch.setattr(robot.bridge, '_status_publishers', lambda _: set())
+        patch.setattr(bridge_node, 'status_publishers', lambda *_: set())
         assert backend.wait_for('run_end')['status'] == 'failed'
     robot.inspect.say_status()
     wait_for(lambda: robot.bridge._runs[0].is_back, 'the status')
@@ -589,7 +589,7 @@ def test_task_does_not_wait_for_a_patrol_that_is_gone_again(backend, robot, monk
     robot.start_patrol()
     wait_for(lambda: robot.inspect.requests, 'the patrol')
     backend.wait_for('run_start')
-    monkeypatch.setattr(robot.bridge, '_status_publishers', lambda _: set())
+    monkeypatch.setattr(bridge_node, 'status_publishers', lambda *_: set())
     backend.wait_for('run_end')
     robot.inspect.say_status()
     wait_for(lambda: robot.bridge._runs[0].is_back, 'the status')
@@ -598,10 +598,11 @@ def test_task_does_not_wait_for_a_patrol_that_is_gone_again(backend, robot, monk
 
 
 def test_run_goes_on_if_its_server_is_seen_late(backend, robot, monkeypatch):
-    see = robot.bridge._status_publishers
+    see = bridge_node.status_publishers
     first = [set()]
     monkeypatch.setattr(
-        robot.bridge, '_status_publishers', lambda kind: first.pop() if first else see(kind))
+        bridge_node, 'status_publishers',
+        lambda *args: first.pop() if first else see(*args))
     robot.start_patrol()
     backend.wait_for('run_start')
     time.sleep(1.5)
@@ -628,7 +629,7 @@ def test_run_that_was_done_before_its_server_went_away(backend, robot, monkeypat
     wait_for(lambda: robot.drive.requests, 'the drive')
     robot.drive.end('succeed')
     wait_for(lambda: robot.bridge._run and robot.bridge._run.outcome, 'the end')
-    monkeypatch.setattr(robot.bridge, '_status_publishers', lambda _: set())
+    monkeypatch.setattr(bridge_node, 'status_publishers', lambda *_: set())
     assert backend.wait_for('run_end')['status'] == 'succeeded'
     assert backend.wait_for('task_status', index=1)['detail'] == ''
     time.sleep(2.0)
