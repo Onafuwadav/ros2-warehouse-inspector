@@ -114,7 +114,7 @@ def test_only_the_allowed_web_pages_may_use_the_api(client):
 
 def test_every_other_route_needs_a_login(client):
     del client.headers['Authorization']
-    ids = {'robot_id': 1, 'task_id': 1, 'question_id': 1}
+    ids = {'robot_id': 1, 'task_id': 1, 'question_id': 1, 'camera': 'front', 'number': 0}
     ids['run_id'] = '00000000-0000-0000-0000-000000000001'
     paths = client.get('/openapi.json').json()['paths']
     tried = {

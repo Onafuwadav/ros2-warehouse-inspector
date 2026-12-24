@@ -8,8 +8,18 @@ import uuid
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, String, Text, func
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import (
+    BigInteger,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    LargeBinary,
+    String,
+    Text,
+    func,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
 from app.database import Base
@@ -74,6 +84,16 @@ class EventLevel(StrEnum):
     INFO = 'info'
     WARN = 'warn'
     ERROR = 'error'
+
+
+# What app/incidents.py finds in recordings
+class IncidentKind(StrEnum):
+    POSITION_JUMP = 'position_jump'
+    STUCK = 'stuck'
+    RECOVERY = 'recovery'
+    TOO_CLOSE = 'too_close'
+    GAVE_UP = 'gave_up'
+    OVERLOADED = 'overloaded'
 
 
 class QuestionStatus(StrEnum):
@@ -211,6 +231,65 @@ class Event(Report, Base):
     # For programs, such as DELIVERY_STARTED
     code: Mapped[str] = mapped_column(String(NAME_LENGTH))
     message: Mapped[str] = mapped_column(String(TEXT_LENGTH))
+
+
+# Run that was also recorded on the robot, from a little before it until after it
+class Recording(Base):
+    __tablename__ = 'recordings'
+
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey('runs.id', ondelete='CASCADE'), primary_key=True
+    )
+    started_at: Mapped[dt.datetime] = time_column()
+    length_s: Mapped[float]
+    # Whether the robot was switched off before the recording had ended
+    is_cut_off: Mapped[bool]
+
+
+# Columns of everything that comes from a recording, which goes with it when it is imported again
+class Recorded:
+    @declared_attr
+    def run_id(cls) -> Mapped[uuid.UUID]:
+        return mapped_column(
+            ForeignKey('recordings.run_id', ondelete='CASCADE'), primary_key=True, sort_order=-1
+        )
+
+
+# A measured value over the whole recording, always read as a whole
+class Signal(Recorded, Base):
+    __tablename__ = 'signals'
+
+    name: Mapped[str] = mapped_column(String(NAME_LENGTH), primary_key=True)
+    # Since the start of the recording (s)
+    stamps: Mapped[list[float]] = mapped_column(ARRAY(Float))
+    values: Mapped[list[float]] = mapped_column(ARRAY(Float))
+
+
+class Picture(Recorded, Base):
+    __tablename__ = 'pictures'
+
+    camera: Mapped[str] = mapped_column(String(NAME_LENGTH), primary_key=True)
+    # Counts from 0
+    number: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    stamp_s: Mapped[float]
+    jpeg: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+# Something that went wrong during a run
+class Incident(Recorded, Base):
+    __tablename__ = 'incidents'
+    __table_args__ = (Index(None, 'started_at'),)
+
+    # Counts from 1, in the order in which they began
+    number: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    kind: Mapped[str] = enum_column()
+    started_at: Mapped[dt.datetime] = time_column()
+    ended_at: Mapped[dt.datetime] = time_column()
+    # Where the robot was (m), and the shelf next to it, None if that is not known
+    x: Mapped[float | None]
+    y: Mapped[float | None]
+    shelf: Mapped[str | None] = mapped_column(String(NAME_LENGTH))
+    detail: Mapped[str] = mapped_column(String(TEXT_LENGTH))
 
 
 # What the assistant looked up, stored with what it found, so that an answer can be checked later

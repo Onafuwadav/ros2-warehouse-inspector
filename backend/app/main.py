@@ -22,7 +22,7 @@ from app.database import make_engine, make_sessions
 from app.dependencies import SessionDep
 from app.hub import Hub
 from app.language_model import LanguageModel
-from app.routes import auth, questions, robots, runs, tasks
+from app.routes import auth, questions, recordings, robots, runs, tasks
 from app.warehouse import load_warehouse
 
 
@@ -59,7 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=['GET', 'POST'],
         allow_headers=['Authorization', 'Content-Type'],
     )
-    for part in (auth, robots, runs, tasks, questions, sockets):
+    for part in (auth, robots, runs, recordings, tasks, questions, sockets):
         app.include_router(part.router)
     app.add_api_route('/health', check_health, tags=['health'])
     app.add_api_route('/ready', check_database, tags=['health'])

@@ -23,6 +23,7 @@ from app.models import (
     TEXT_LENGTH,
     DeliveryOutcome,
     EventLevel,
+    IncidentKind,
     InspectionStatus,
     Kind,
     QuestionStatus,
@@ -245,6 +246,38 @@ class EventData(ReportData):
     source: Name
     code: Name
     message: Text
+
+
+# Something that went wrong during a run, as its recording shows
+class IncidentOut(Output):
+    run_id: uuid.UUID
+    # Counts from 1 in each run
+    number: int
+    kind: IncidentKind
+    started_at: dt.datetime
+    ended_at: dt.datetime
+    # Where the robot was (m), and the shelf next to it, null if that is not known
+    x: float | None
+    y: float | None
+    shelf: str | None
+    detail: str
+
+
+# A measured value over time, stamps count from the start of the recording (s)
+class SignalOut(Output):
+    stamps: list[float]
+    values: list[float]
+
+
+class RecordingOut(BaseModel):
+    started_at: dt.datetime
+    length_s: float
+    # Whether it ends in the middle, because the robot was switched off
+    is_cut_off: bool
+    # By name: asked_speed and speed (m/s), room around the robot (m), focus score, load (%)
+    signals: dict[str, SignalOut]
+    # Camera -> when each of its pictures was taken, since the start of the recording (s)
+    pictures: dict[str, list[float]]
 
 
 class QuestionIn(Input):
