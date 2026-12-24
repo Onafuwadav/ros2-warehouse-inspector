@@ -88,7 +88,9 @@ questions:
 
   - text: What went wrong while the robot drove on 14 December?
     facts: ['jump|position', '\bstuck\b|not get on|no way', 'touch|close', 'overload|busy']
-    wrong: ['not (been )?(stuck|overloaded|busy)', '\bno (record|incident)s?\b', '^nothing']
+    # The position jumped first, and the computer was overloaded last
+    wrong: ['not (been )?(stuck|overloaded|busy)', '\bno (record|incident)s?\b', '^nothing',
+            '(overload|busy)[^\n]*\b(then|after that|afterwards|later|next)\b[^.]*(jump|stuck)']
     demo: true
 
   # The incident took 38 s, and says that the robot did not get on for 36 s

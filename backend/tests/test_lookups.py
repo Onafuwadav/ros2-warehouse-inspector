@@ -521,44 +521,45 @@ def test_incidents_are_listed_with_their_moment(find, incidents):
         'runs_not_recorded': '1, whether they had incidents is not known',
         'incidents': 2,
         'by_kind': {'recovery': 1, 'stuck': 1},
-        'newest_first': [
+        'oldest_first': [
             {
-                **{'source': '[2]', 'run': '1aaaaaaa', 'time': 'Mon 30 Mar 2026 09:02'},
-                **{'took': '9 s', 'kind': 'recovery', 'near_shelf': None},
-                'what_happened': 'It was recovery',
-            },
-            {
-                **{'source': '[3]', 'run': '1aaaaaaa', 'time': 'Mon 30 Mar 2026 09:01'},
+                **{'source': '[2]', 'run': '1aaaaaaa', 'time': 'Mon 30 Mar 2026 09:01'},
                 **{'took': '1 min 15 s', 'kind': 'stuck', 'near_shelf': 'shelf_A1'},
                 'what_happened': 'It was stuck',
             },
+            {
+                **{'source': '[3]', 'run': '1aaaaaaa', 'time': 'Mon 30 Mar 2026 09:02'},
+                **{'took': '9 s', 'kind': 'recovery', 'near_shelf': None},
+                'what_happened': 'It was recovery',
+            },
         ],
     }
-    assert [source.at for source in sources] == [None, at(30, 9, 2), at(30, 9, 1)]
-    assert (sources[2].run_id, sources[2].shelf) == (PATROL, 'shelf_A1')
-    assert sources[2].label == 'stuck, Mon 30 Mar 2026 09:01'
+    assert [source.at for source in sources] == [None, at(30, 9, 1), at(30, 9, 2)]
+    assert (sources[1].run_id, sources[1].shelf) == (PATROL, 'shelf_A1')
+    assert sources[1].label == 'stuck, Mon 30 Mar 2026 09:01'
 
 
 @pytest.mark.parametrize(
     'arguments, kinds, count, label',
     [
-        ({}, ['recovery', 'stuck', 'too close'], 3, 'Incidents, all time: 3'),
+        ({}, ['too close', 'stuck', 'recovery'], 3, 'Incidents, all time: 3'),
         # All are counted, whichever are listed
         ({'kind': 'stuck'}, ['stuck'], 3, 'Incidents, all time: 3'),
-        ({'shelf': 'a1'}, ['stuck', 'too close'], 2, 'Incidents near shelf A1, all time: 2'),
+        ({'shelf': 'a1'}, ['too close', 'stuck'], 2, 'Incidents near shelf A1, all time: 2'),
         ({'day': '2026-03-29'}, ['too close'], 1, 'Incidents, 2026-03-29: 1'),
+        # The newest are kept if there are too many
         ({'limit': 1}, ['recovery'], 3, 'Incidents, all time: 3'),
     ],
 )
 def test_incidents_can_be_chosen(find, incidents, arguments, kinds, count, label):
     found, sources = find('list_incidents', **arguments)
-    assert [incident['kind'] for incident in found['newest_first']] == kinds
+    assert [incident['kind'] for incident in found['oldest_first']] == kinds
     assert (found['incidents'], sources[0].label) == (count, label)
 
 
 def test_a_recorded_run_is_told_with_its_incidents(find, incidents):
     found, _ = find('get_run', kind='inspect')
-    assert [one['kind'] for one in found['incidents_in_recording']] == ['recovery', 'stuck']
+    assert [one['kind'] for one in found['incidents_in_recording']] == ['stuck', 'recovery']
     assert found['incidents_by_kind'] == {'recovery': 1, 'stuck': 1}
     assert 'recording' not in found
     unknown, _ = find('get_run', run=str(OLD_PATROL))

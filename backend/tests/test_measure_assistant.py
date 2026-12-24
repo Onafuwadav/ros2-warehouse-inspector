@@ -154,6 +154,11 @@ def test_right_answers_in_other_words_pass(part, said):
             'Nothing is known of its position, it was close to the end, not stuck and not busy.',
         ),
         ('went wrong', 'The position jumped, it was stuck, and the computer was overloaded.'),
+        (
+            'went wrong',
+            'It was overloaded near shelf A2. It then experienced a position jump. After that, it '
+            'got stuck and came too close to something.',
+        ),
         ('get stuck, and', 'On 14 Dec 2026 for 12 s, and it turned for 38 s.'),
         ('overloaded', 'The computer was not overloaded on 14 Dec 2026.'),
         (
@@ -281,7 +286,7 @@ def test_incidents_of_the_recorded_runs_can_be_looked_up(ask, monkeypatch):
     (one,) = ask(Reply('', [Call('a', 'list_incidents', '{}')]), Reply(f'{count} [1].', []))
     found = one.lookups[0].result
     assert (found['incidents'], found['recorded_runs']) == (count, len(recorded))
-    first = max(incident['started_at'] for run in recorded for incident in run['incidents'])
+    first = min(incident['started_at'] for run in recorded for incident in run['incidents'])
     assert one.records.sources[1].at == dt.datetime.fromisoformat(first)
 
 

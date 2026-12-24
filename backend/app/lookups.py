@@ -440,7 +440,7 @@ async def list_incidents(
         'runs_not_recorded': others and f'{others}, whether they had incidents is not known',
         'incidents': sum(counts.values()),
         'by_kind': {_name(kind): count for kind, count in counts.items()},
-        'newest_first': await _list_incidents(session, records, where, arguments.limit),
+        'oldest_first': await _list_incidents(session, records, where, arguments.limit),
     }
 
 
@@ -668,6 +668,7 @@ async def _list_events(
     ]
 
 
+# conditions -> the newest incidents in the order they happened, which is how models retell them
 async def _list_incidents(
     session: AsyncSession, records: Records, where: Iterable[ColumnElement[bool]], limit: int
 ) -> list[dict]:
@@ -693,7 +694,7 @@ async def _list_incidents(
             'near_shelf': incident.shelf,
             'what_happened': incident.detail,
         }
-        for incident in incidents
+        for incident in reversed(incidents.all())
     ]
 
 
