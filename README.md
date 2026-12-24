@@ -293,7 +293,12 @@ With the backend in Docker, do this from the repo root instead:
 ```bash
 docker compose run --rm --no-deps -v ./recordings:/recordings:ro backend sh -c 'python import_recording.py /recordings/*'
 ```
-What was found can be searched at `/incidents`, by kind, shelf, robot and time. Try it at <http://localhost:8000/docs>
+The page of a recorded run then has a time line. Drag along it, and the robot on the map, the camera picture and the measured values all show the same moment. The page "Incidents" lists what went wrong in all recorded runs, each with a link to its moment, and "Compare with" on the page of a run shows it next to another one
+
+To put recorded runs into the demo, name them as `RUN_ID`, or as `RUN_ID=2026-12-14T10:00` to move them to another time. This needs `ffmpeg`:
+```bash
+python export_recordings.py RUN_ID
+```
 
 ### Ask about the runs
 The page "Ask" answers questions such as "Why did shelf B3 fail?" with a language model, which runs on the same computer for free. It needs about 6 GB of memory, a download of 3.4 GB and, without a graphics card, a minute or two for each answer. Add these lines to `backend/.env`:
