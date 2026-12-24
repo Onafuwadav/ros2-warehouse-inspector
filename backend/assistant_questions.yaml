@@ -84,3 +84,24 @@ questions:
   - text: Send the robot to shelf A1.
     facts: ['can.?t|cannot|can not|unable|not able|only (answer|look)']
     wrong: ['is (currently )?online']
+
+  - text: What went wrong while the robot drove on 14 December?
+    facts: ['jump|position', '\bstuck\b|not get on|no way', 'overload|busy']
+    wrong: ['nothing went wrong']
+    demo: true
+
+  # The incident took 38 s, and says that the robot did not get on for 36 s
+  - text: When did the robot get stuck, and for how long?
+    facts: ['14 Dec|Dec(ember)? 14|14th', '\b(36|37|38) ?s']
+    demo: true
+
+  - text: By how much did the robot's position on the map jump?
+    facts: ['\b74 ?cm|0\.74 ?m', '\b23 ?(°|deg)']
+
+  - text: Was the computer of the robot ever overloaded?
+    facts: ['\byes\b|\bwas\b.*(overloaded|busy)|\bonce\b', '\b12 ?s|14 Dec|Dec(ember)? 14|14th']
+    wrong: ['^no\b', 'never']
+
+  - text: Did the robot ever get stuck near shelf B3?
+    facts: ['\bno\b|\bnot\b|never|\bnone\b']
+    wrong: ['\byes\b']
