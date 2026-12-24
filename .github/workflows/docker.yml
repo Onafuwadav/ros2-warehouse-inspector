@@ -50,16 +50,18 @@ jobs:
       - name: Start
         run: |
           sed "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" backend/.env.example > backend/.env
-          docker compose up -d --wait --wait-timeout 120
+          # The smallest model that can ask for lookups
+          printf '%s\n' ASSISTANT_MODEL=qwen3.5:0.8b ASSISTANT_URL=http://model:11434/v1 >> backend/.env
+          docker compose --profile assistant up -d --wait --wait-timeout 300
 
-      # The login, map, database and WebSocket all have to work for this
-      - name: Let the pretend robot do a task
-        timeout-minutes: 3
+      # The login, map, database, WebSocket and language model all have to work for this
+      - name: Let the pretend robot do a task and ask about it
+        timeout-minutes: 10
         run: bash .github/try_images.sh
 
       - name: Show logs
         if: failure()
-        run: docker compose logs
+        run: docker compose --profile assistant logs
 
       - name: Publish
         if: github.ref == 'refs/heads/main'

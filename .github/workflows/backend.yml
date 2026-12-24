@@ -7,7 +7,10 @@ on:
     branches: [main]
     paths: &paths
       - "backend/**"
+      - "eval/common.py"
       - "dashboard/src/types.ts"
+      - "dashboard/src/questions.ts"
+      - "dashboard/src/pages/AskPage.tsx"
       - "dashboard/public/*"
       - "ros2_ws/src/inspector_bringup/config/**"
       - "ros2_ws/src/inspector_bringup/maps/**"

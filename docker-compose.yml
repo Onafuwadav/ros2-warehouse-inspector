@@ -4,6 +4,9 @@
 #   docker compose up --build --wait
 #   docker compose up -d --wait db
 
+# With a language model for the assistant, which the README describes:
+#   docker compose --profile assistant up --build --wait
+
 services:
   db:
     image: postgres:16-alpine
@@ -47,5 +50,20 @@ services:
       interval: 5s
       retries: 12
 
+  model:
+    profiles: [assistant]
+    image: ollama/ollama:0.40.25
+    environment:
+      # Room for the question and all that is looked up, the usual 4096 tokens are too few
+      OLLAMA_CONTEXT_LENGTH: 16384
+      # Loading the model takes long, so it stays in memory between questions
+      OLLAMA_KEEP_ALIVE: 1h
+    volumes: ["model-data:/root/.ollama"]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      retries: 12
+
 volumes:
   db-data:
+  model-data:
