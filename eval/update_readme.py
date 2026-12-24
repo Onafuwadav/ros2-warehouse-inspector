@@ -116,7 +116,8 @@ INCIDENT_COLS = [
     ('kind', 'Incident that shows it'),
     ('staged', 'Runs'),
     ('found', 'Found'),
-    ('mean_after_s', 'Found after (s)'),
+    ('mean_after_s', 'Begins after (s)'),
+    ('others', 'Also found after it'),
 ]
 
 # How the README names the faults of eval/run_with_fault.py and the incidents of the backend
@@ -203,13 +204,19 @@ def assistant_body(metrics: dict) -> str:
     return table(metrics['models'], ASSISTANT_COLS)
 
 
+# kind of incident -> how many there are, as text
+def count_incidents(counts: dict) -> str:
+    return ', '.join(f'{count} x "{INCIDENT_NAMES[kind]}"'
+                     for kind, count in sorted(counts.items())) or 'none'
+
+
 def incident_body(metrics: dict) -> str:
     normal = metrics['normal']
-    reported = ', '.join(f'{count} x "{INCIDENT_NAMES[kind]}"'
-                         for kind, count in sorted(normal['incidents'].items()))
-    return (table([dict(r, fault=FAULT_NAMES[r['fault']], kind=INCIDENT_NAMES[r['kind']])
+    reported = count_incidents(normal['incidents'])
+    return (table([dict(r, fault=FAULT_NAMES[r['fault']], kind=INCIDENT_NAMES[r['kind']],
+                        others=count_incidents(r['others']))
                    for r in metrics['faults']], INCIDENT_COLS)
-            + f"\nIncidents in {normal['minutes']} minutes without a fault: {reported or 'none'}. "
+            + f"\nIncidents in {normal['minutes']} minutes without a fault: {reported}. "
               'Reading 10 minutes of recording and searching it takes '
               f"{metrics['s_per_10_minutes']} s\n")
 

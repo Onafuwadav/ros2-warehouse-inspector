@@ -16,12 +16,13 @@ import time
 
 from action_msgs.msg import GoalStatus
 from inspector_interfaces.action import InspectShelves
+from inspector_recorder.room import HALF_BODY_M
 from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.action import ActionClient
 from rclpy.signals import SignalHandlerOptions
+from run_deliveries import gz, WORLD
 
-WORLD = 'warehouse'
 ROBOT = 'turtlebot3_waffle'
 # The robot is on its way once it drove straight on for this long at this speed (s, m/s, rad/s)
 STRAIGHT_S = 3.0
@@ -31,14 +32,14 @@ PATIENCE_S = 300.0
 # Something puts the robot back by this much and turns it, which its wheels do not notice (m, rad)
 PUSH_M = 1.0
 PUSH_RAD = math.radians(30)
-# Half the length and width of the robot (m)
-HALF_LENGTH_M = 0.1325
-HALF_WIDTH_M = 0.153
+HALF_LENGTH_M, HALF_WIDTH_M = HALF_BODY_M
 WALL_M = 0.05
 # Higher than the laser
 HEIGHT_M = 0.5
 # How long Gazebo takes to add something, in which the robot drives on (s)
 ADDING_S = 1.0
+# How long it may take at most (s)
+ADDING_TIMEOUT_S = 30.0
 # Room on each side of a robot that is walled in, so that it can neither turn nor get out (m)
 WALLED_IN_M = 0.12
 # Room between the robot and a crate that it drives along (m), and the length of the crate
@@ -142,24 +143,31 @@ class Robot:
 # Raises RuntimeError if Gazebo does not take them
 def add_boxes(robot: Robot, name: str, boxes: list):
     x, y = seen_from(robot.place, robot.speed_m_s * ADDING_S, 0)
-    done = subprocess.run(
-        ['ros2', 'run', 'ros_gz_sim', 'create', '-world', WORLD, '-string', boxes_sdf(name, boxes),
-         '-x', str(x), '-y', str(y), '-z', str(HEIGHT_M / 2), '-Y', str(robot.place[2])],
-        capture_output=True, text=True, timeout=30, check=False)
-    if done.returncode:
-        raise RuntimeError(f'Gazebo did not add the {name}: {done.stderr}')
+    deadline = time.monotonic() + ADDING_TIMEOUT_S
+    try:
+        subprocess.run(
+            ['ros2', 'run', 'ros_gz_sim', 'create', '-world', WORLD,
+             '-string', boxes_sdf(name, boxes), '-x', str(x), '-y', str(y),
+             '-z', str(HEIGHT_M / 2), '-Y', str(robot.place[2])],
+            capture_output=True, text=True, timeout=ADDING_TIMEOUT_S, check=True)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        raise RuntimeError(f'Gazebo did not add the {name}: {e.stderr}') from e
+    # The command also succeeds when Gazebo then drops the model
+    while f'- {name}\n' not in gz('model', '--list') + '\n':
+        if time.monotonic() > deadline:
+            raise RuntimeError(f'Gazebo dropped the {name}')
+        time.sleep(0.5)
 
 
+# Raises RuntimeError if Gazebo does not move the robot
 def push(robot: Robot):
     x, y = seen_from(robot.place, -PUSH_M, 0)
     yaw = robot.place[2] + PUSH_RAD
     pose = (f'name: "{ROBOT}", position: {{x: {x}, y: {y}, z: 0.01}}, '
             f'orientation: {{z: {math.sin(yaw / 2)}, w: {math.cos(yaw / 2)}}}')
-    done = subprocess.run(
-        ['gz', 'service', '-s', f'/world/{WORLD}/set_pose', '--reqtype', 'gz.msgs.Pose',
-         '--reptype', 'gz.msgs.Boolean', '--timeout', '5000', '--req', pose],
-        capture_output=True, text=True, timeout=30, check=False)
-    if 'true' not in done.stdout:
+    reply = gz('service', '-s', f'/world/{WORLD}/set_pose', '--reqtype', 'gz.msgs.Pose',
+               '--reptype', 'gz.msgs.Boolean', '--timeout', '5000', '--req', pose)
+    if 'true' not in reply:
         raise RuntimeError('Gazebo did not move the robot')
 
 

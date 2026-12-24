@@ -57,7 +57,7 @@ flowchart LR
     nav --> rec[Flight recorder]
     mis --> rec
   end
-  rec -->|Recordings: signals, pictures, incidents| api
+  rec -->|Recordings: signals, pictures| api
   br -->|WebSocket: positions, results| api[FastAPI]
   api --> db[(PostgreSQL)]
   api <-->|WebSocket| ui[Dashboard]
@@ -96,10 +96,10 @@ flowchart LR
 - The assistant never sees the database. It can ask for seven fixed lookups, in transactions that Postgres itself keeps read only. Each row they find has a number, and the answer names the numbers it is based on
 - Every answer is checked before it is shown. Sources that do not exist, and numbers and shelves that were not in what was looked up, send it back to the model once. What is still wrong then is marked on the page. The check takes numbers from the question as known, does not read numbers in words, and cannot tell whether right numbers were put together in a wrong way. If there is no such shelf, the model is told which there are, so all of them count as looked up
 - The language model is any that Ollama runs, or a hosted one with the same chat API. It gets six lookups for a question, and one question at a time, since a model without a graphics card needs the whole computer
-- The recorder always keeps the last 10 seconds in memory, so the file of a run also shows what came before it. Each run is one file with the same id as in the backend, and one that ends in the middle, because the robot was switched off, can still be read
-- The camera pictures are recorded twice a second as small JPEGs and most of the raw topics are left out, which makes a file about 2 MB a minute. The oldest is deleted once there are more than 50
+- The recorder always keeps the last 10 seconds in memory, so the file of a run also shows what came before it. Each run is one file with the same id as in the backend. If the robot is switched off, the file can still be read, without its last 3 seconds or so
+- The camera pictures are recorded twice a second as small JPEGs and most of the raw topics are left out, which makes a file about 2 MB a minute. The oldest is deleted once there are more than 50, and nothing is recorded when the disk has less than 500 MB left
 - Recordings are read without ROS, so this also works on a server. The database keeps the signals with at most 2,000 points each, always with the highest and lowest values, and a picture a second. The files keep the rest
-- Incidents are found by fixed rules, not by a model: the robot's place on the map jumped, it did not get on, Nav2 used a recovery or gave up, something came too close, or the computer was overloaded. Being close is right while docking, and standing still without a goal, so those are left out
+- Incidents are found by fixed rules, not by a model: the robot's place on the map jumped, it did not get on, Nav2 used a recovery or gave up, something came too close, or the computer was overloaded. Being close is right while docking, though not on the way there, and so is standing still without a goal, so those are left out
 - There is no sign-up. Users and robots are added on the command line, and each robot has its own key, of which only a hash is stored
 </details>
 
@@ -283,7 +283,7 @@ Start the recorder before a run, from the repo root in a terminal with the works
 ```bash
 ros2 launch inspector_recorder recorder.launch.py
 ```
-The bridge has to run too, so that the backend knows the run. Afterwards import the recordings, which also searches them for incidents:
+The bridge has to run too, since only runs that the backend knows can be imported: patrols, deliveries, and drives that were tasks from the dashboard. Afterwards import the recordings, which also searches them for incidents:
 ```bash
 cd backend
 source .venv/bin/activate
@@ -615,7 +615,7 @@ _From `backend/measure_assistant.py` at commit `574b22c`_
 <details>
   <summary>Incidents found in recordings</summary>
 
-This data from `backend/measure_incidents.py` shows whether the recorder's rules find what really went wrong. `eval/run_faults.sh` does something bad to the robot while it drives in the simulation, three times each. The kind of incident that belongs to it has to begin within a minute. The same rules also ran over normal patrols and deliveries, where every incident is listed. The limits of the rules were set on earlier trials of the same faults and routes, so other warehouses may need other limits
+This data from `backend/measure_incidents.py` shows whether the recorder's rules find what really went wrong. `eval/run_faults.sh` does something bad to the robot while it drives in the simulation, three times each. The kind of incident that belongs to it has to begin within a minute, and "Begins after" is how long after the fault it did, not how long the rule needs to be sure. A fault can cause other incidents too, which the last column has. The same rules also ran over normal patrols and deliveries, and the time before each fault, where nothing should be found. The limits of the rules were set on earlier trials of the same faults and routes, so other warehouses may need other limits
 
 <!-- results:incidents:start -->
 <!-- results:incidents:end -->

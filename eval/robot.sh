@@ -1,4 +1,4 @@
-# Starts and stops the simulated robot for run_all.sh and run_scenarios.sh, which source this file
+# Starts and stops the simulated robot for the run_*.sh scripts that source this file
 
 # shellcheck shell=bash
 
