@@ -625,9 +625,9 @@ This data from `backend/measure_incidents.py` shows whether the recorder's rules
 | Crate 1.5 cm beside it | Too close | 3 | 3 | 0.9 | 5 x "Nav2 recovery", 3 x "Stuck" |
 | Twice as many busy programs as CPU cores for 20 s | Computer overloaded | 3 | 3 | 1.1 | none |
 
-Incidents in 45.7 minutes without a fault: none. Reading 10 minutes of recording and searching it takes 0.59 s
+Incidents in 45.7 minutes without a fault: none. Reading 10 minutes of recording and searching it takes 0.58 s
 
-_From `backend/measure_incidents.py` at commit `b5ea5be`_
+_From `backend/measure_incidents.py` at commit `6bfee5d`_
 <!-- results:incidents:end -->
 
 </details>

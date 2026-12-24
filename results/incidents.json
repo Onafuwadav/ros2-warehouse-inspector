@@ -1,8 +1,8 @@
 {
   "meta": {
     "script": "backend/measure_incidents.py",
-    "git_sha": "b5ea5be",
-    "generated_utc": "2026-12-24T22:41:47+00:00",
+    "git_sha": "6bfee5d",
+    "generated_utc": "2026-12-24T22:57:10+00:00",
     "environment": "simulation",
     "runs": [
       "eval/runs/faults/crowd_1",
@@ -78,6 +78,6 @@
       "incidents": {}
     },
     "recorded_minutes": 63.8,
-    "s_per_10_minutes": 0.59
+    "s_per_10_minutes": 0.58
   }
 }
