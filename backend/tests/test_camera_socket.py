@@ -173,14 +173,14 @@ def test_pictures_go_only_to_those_who_watch_that_camera_of_that_robot():
     robots = {robot_id: RobotConnection(None) for robot_id in (1, 2)}
     for robot_id, connection in robots.items():
         hub.add_robot(robot_id, connection)
-    watchers = [Watcher(1, 'front'), Watcher(2, 'front'), Watcher(2, 'wrist')]
+    watchers = [Watcher(2, 'front'), Watcher(2, 'wrist'), Watcher(1, 'front')]
     for watcher in watchers:
         hub.add_viewer(watcher)
     assert robots[1].cameras == ('front',)
     assert robots[2].cameras == ('front', 'wrist')
     hub.show_picture(1, 'front', b'1')
     hub.show_picture(2, 'wrist', b'2')
-    assert [watcher.shown for watcher in watchers] == [[b'1'], [], [b'2']]
+    assert [watcher.shown for watcher in watchers] == [[], [b'2'], [b'1']]
 
 
 def test_new_connection_of_a_robot_is_asked_again():

@@ -1,5 +1,6 @@
 # Unit tests for cameras.py
 
+import base64
 import json
 import types
 
@@ -39,8 +40,8 @@ def test_picture_with_a_lot_in_it_still_fits_into_a_message():
     jpeg = encode(noise)
     assert len(jpeg) <= MAX_JPEG_BYTES
     assert decode(jpeg).shape == noise.shape
-    # Largest message of the backend, with room for the other fields
-    assert 4 * (MAX_JPEG_BYTES + 2) // 3 + 200 < 2**16
+    # Half of the backend's largest message, with room for the other fields
+    assert 4 * (MAX_JPEG_BYTES + 2) // 3 + 200 < 2**15
 
 
 def test_picture_that_cannot_be_sent_is_refused(monkeypatch):
@@ -64,17 +65,21 @@ class Setup:
         self.cameras = Cameras(node, self.link, self.outbox, 1.0 / PERIOD_S)
         self.cameras.watch(['front', 'wrist'])
 
-    # Lets a camera publish a picture
-    def show(self, name: str):
+    # Lets a camera publish a grey picture of this brightness
+    def show(self, name: str, brightness: int = 0):
         self.cameras._on_image(name, Image(
-            height=2, width=2, encoding='rgb8', step=6, data=bytes(12)))
+            height=2, width=2, encoding='rgb8', step=6, data=bytes([brightness] * 12)))
 
-    # Answers what waits -> the cameras whose pictures were sent
-    def answer(self) -> list[str]:
+    # Answers what waits -> the messages
+    def take(self) -> list[dict]:
         waiting = self.outbox.after(0)
         for seq, _ in waiting:
             self.outbox.remove(seq)
-        return [json.loads(text)['camera'] for _, text in waiting]
+        return [json.loads(text) for _, text in waiting]
+
+    # -> the cameras whose pictures were sent
+    def answer(self) -> list[str]:
+        return [message['camera'] for message in self.take()]
 
 
 @pytest.fixture
@@ -106,6 +111,19 @@ def test_one_picture_at_a_time_and_the_cameras_take_turns(setup):
     assert sent == [['front'], ['wrist'], ['front'], ['wrist']]
 
 
+def test_newest_picture_is_sent_when_the_turn_comes(setup):
+    setup.show('front')
+    for brightness in (50, 100, 200):
+        setup.show('wrist', brightness)
+    setup.answer()
+    # Its turn comes with the next picture of any camera
+    setup.time += 2 * PERIOD_S
+    setup.show('front')
+    (message,) = setup.take()
+    assert message['camera'] == 'wrist'
+    assert abs(decode(base64.b64decode(message['jpeg'])).mean() - 200) < 5
+
+
 def test_camera_that_nobody_watches_any_more_is_not_in_line(setup):
     setup.show('front')
     setup.show('wrist')
@@ -117,11 +135,16 @@ def test_camera_that_nobody_watches_any_more_is_not_in_line(setup):
 
 
 def test_nothing_is_kept_for_a_later_connection(setup):
+    setup.show('front')
+    setup.show('wrist')
+    setup.answer()
     setup.link.connected = False
     setup.show('front')
     assert len(setup.outbox) == 0
     setup.link.connected = True
+    setup.time += 2 * PERIOD_S
     setup.show('front')
-    assert len(setup.outbox) == 1
+    # Not the one of the other camera from before
+    assert [json.loads(text)['camera'] for _, text in setup.outbox.after(0)] == ['front']
     setup.outbox.forget_brief()
     assert len(setup.outbox) == 0

@@ -487,7 +487,8 @@ def test_only_watched_cameras_are_sent(backend, robot):
 
 
 @pytest.mark.parametrize('fields', [
-    {'encoding': 'no such one'}, {'data': bytes(10)}, {'height': 0, 'width': 0, 'data': b''}])
+    {'encoding': 'no such one'}, {'data': bytes(10)}, {'height': 0, 'width': 0, 'data': b''},
+    {'encoding': 'bgr8', 'height': 0, 'width': 0, 'data': b''}, {'encoding': 'bgr8', 'step': 0}])
 def test_damaged_picture_does_no_harm(backend, robot, fields):
     backend.wait_for('ready')
     backend.send('cameras', cameras=['front'])

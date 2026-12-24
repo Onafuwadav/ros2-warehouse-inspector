@@ -53,8 +53,12 @@ class Cameras:
                 qos_profile_sensor_data)
 
     def _on_image(self, name: str, msg: Image):
+        if not self._link.connected:
+            # They would be old by the time of the next connection
+            self._waiting.clear()
+            return
         now = time.monotonic()
-        if now < self._due[name] or not self._link.connected:
+        if now < self._due[name]:
             return
         # A camera that waits already keeps its place
         self._waiting[name] = msg
@@ -76,10 +80,10 @@ class Cameras:
             'picture', is_brief=True, camera=name, jpeg=base64.b64encode(jpeg).decode())
 
 
-# colour picture -> JPEG, smaller if it was larger than SIDE_PX
+# colour picture, None from cv_bridge if it is empty -> JPEG, smaller if it was over SIDE_PX
 # Raises ValueError if it is empty or stays too large
-def encode(picture: np.ndarray) -> bytes:
-    if picture.size == 0:
+def encode(picture: np.ndarray | None) -> bytes:
+    if picture is None or picture.size == 0:
         raise ValueError('it is empty')
     height, width = picture.shape[:2]
     scale = min(1.0, SIDE_PX / max(height, width))

@@ -13,8 +13,9 @@
 
 # Tells which cameras somebody watches, at first none:
 #   {"type": "cameras", "cameras": ["front"]}
-# It sends the next "picture" when the last one is answered, so none pile up. They are not stored,
-# and one that is unanswered when the connection is lost is not sent again
+
+# The robot sends the next "picture" when the last one is answered. None are stored,
+# and an unanswered one is not sent again after a lost connection
 
 import uuid
 from typing import Annotated, Literal
