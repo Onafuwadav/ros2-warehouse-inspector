@@ -1,0 +1,22 @@
+# Installs what the ROS packages need and builds them, for jobs in the ros:jazzy-ros-base image
+
+name: Build workspace
+description: Install the dependencies of ros2_ws and build it
+
+runs:
+  using: composite
+  steps:
+    - name: Install dependencies
+      shell: bash
+      working-directory: ros2_ws
+      run: |
+        apt-get update
+        rosdep update --rosdistro "$ROS_DISTRO"
+        rosdep install --from-paths src --ignore-src -y --rosdistro "$ROS_DISTRO"
+
+    - name: Build
+      shell: bash
+      working-directory: ros2_ws
+      run: |
+        source "/opt/ros/$ROS_DISTRO/setup.bash"
+        colcon build --event-handlers console_cohesion+

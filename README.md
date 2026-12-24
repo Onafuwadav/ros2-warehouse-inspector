@@ -20,11 +20,9 @@
   <a href="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/docker.yml">
     <img src="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/docker.yml/badge.svg" alt="Docker" />
   </a>
-  <!-- Sim regression CI
-  <a href="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/regression.yml">
-    <img src="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/regression.yml/badge.svg" alt="Sim regression" />
+  <a href="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/simulation.yml">
+    <img src="https://github.com/Onafuwadav/ros2-warehouse-inspector/actions/workflows/simulation.yml/badge.svg" alt="Simulation" />
   </a>
-  -->
 </p>
 
 <h4>
@@ -351,6 +349,23 @@ bash eval/run_all.sh localisation controllers
 | `controllers` | 10 patrols each with Nav2, imitation and reinforcement learning |
 | `deliveries` | 30 box deliveries with the arm |
 
+### Test the robot in simulation
+GitHub drives the robot through these scenarios in Gazebo whenever a pull request changes the robot. One comment on the pull request compares the results with the limits in `eval/limits.yaml` and with `main`, and the check "Simulation result" fails if one is broken. Pictures of the paths it drove are kept with the run
+
+| Scenario | What the robot has to do |
+|---|---|
+| `patrol` | 3 patrols with Nav2, without touching anything, reading the markers |
+| `trained` | 3 patrols steered by the trained network |
+| `blocked` | 3 patrols with a crate across the aisle that is not on the map |
+| `astray` | 3 patrols from a start up to 50 cm and 17 degrees away from where the robot believes to be |
+| `blurred` | 3 patrols with the camera out of focus, where no marker may pass as OK |
+| `boxes` | 5 box deliveries with the arm |
+
+To run them on your own computer, from the repo root with the workspace sourced and no simulation running. Name scenarios to run only some:
+```bash
+bash eval/run_scenarios.sh patrol boxes
+```
+
 ## Results
 
 All numbers below come from simulation runs of the scripts in `eval/`, then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from. The patrol, detection, latency and localisation tables were measured without the arm. The box deliveries and the learned navigation were measured before the EKF and AMCL's new settings. Checks since then, 10 deliveries and 5 patrols with the reinforcement learning network, were as good and as fast
@@ -508,19 +523,21 @@ _From `eval/localization_error.py` at commit `b1b83a9`_
 
 </details>
 
-<!-- Part E
 <details>
   <summary>Regression gate</summary>
 
-This data from `scenarios/` shows that a change making the robot worse is blocked before it merges. Each row is a scenario run on every PR and a screenshot showing the gate blocking a worse Nav2 change
--->
+This data from the [simulation tests](#test-the-robot-in-simulation) on GitHub shows that a change that makes the robot worse is caught before it merges. For the last column Nav2's top speed was cut from 0.26 to 0.18 m/s on purpose, and the check failed. Each value is over 3 laps or 5 deliveries. The first columns are three test runs of the unchanged robot, which show how little the results differ by chance
 
-<!-- results:regression:start -->
-<!-- results:regression:end -->
+| Scenario | Metric | Unchanged robot | Limit | Slower robot |
+|---|---|---|---|---|
+| Patrol with Nav2 | Time per lap (s) | 281, 276, 281 | 310 | **362** |
+| Patrol with the trained network | Time per lap (s) | 166, 165, 166 | 185 | 164 |
+| A crate blocks the aisle | Time per lap (s) | 351, 342, 363 | 420 | **480** |
+| Get and stock boxes with the arm | Time per delivery (s) | 147, 144 | 180 | 173 |
 
-<!-- Part E
+Every stop was reached in all of these runs, without collisions. The trained network has its own top speed, so it did not slow down. The first run has no time for the boxes, because the arm's gripper controller was missing from the listed dependencies. The test found that mistake, which is fixed now
+
 </details>
--->
 
 <!-- Part D
 <details>
@@ -551,8 +568,8 @@ This data is from `eval/assistant_eval.py` and shows that the assistant's answer
 - [x] Live React dashboard
 - [x] Docker, CI and a public demo link
 - [x] Demo that visitors can drive themselves, simulated in the browser
+- [x] Simulation regression tests in CI
 - [ ] Inspection data grounded LLM ops assistant for run analysis
-- [ ] Simulation regression tests in CI
 - [ ] Automatic shelf route optimisation
 
 

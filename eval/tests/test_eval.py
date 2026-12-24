@@ -3,7 +3,6 @@
 # Start from root:
 #   python3 -m pytest eval/tests
 
-import csv
 import json
 import math
 import os
@@ -38,6 +37,9 @@ from rclpy.parameter import Parameter
 import record_run
 import run_deliveries
 from sensor_msgs.msg import LaserScan
+from stand_ins import (
+    INSPECTION, pose_rows, ROBOT, run_script, run_without_robot, STOPPED, write_commands,
+    write_poses, write_table)
 import update_readme
 
 
@@ -54,15 +56,6 @@ def frame(sigma, score, read):
 
 def inspection(status, error='-1.0'):
     return {'status': str(status), 'position_error_m': error}
-
-
-# folder, table name and rows as dicts -> CSV like record_run.py writes, header only for no rows
-def write_table(run, name, fields, rows=()):
-    run.mkdir(exist_ok=True)
-    with open(run / f'{name}.csv', 'w', newline='') as f:
-        writer = csv.DictWriter(f, fieldnames=fields)
-        writer.writeheader()
-        writer.writerows(rows)
 
 
 @pytest.mark.parametrize('count, percent, expected', [
@@ -513,11 +506,6 @@ def test_controller_named_twice_is_refused(monkeypatch, capsys):
     assert 'only be named once' in capsys.readouterr().err
 
 
-# (stamp, x, y, yaw) of each pose -> rows as read from a pose table
-def pose_rows(*rows):
-    return [dict(zip(('stamp', 'x', 'y', 'yaw'), map(str, row))) for row in rows]
-
-
 def test_true_pose_is_read_at_the_stamps_of_the_estimate():
     # The robot turns through pi, and its first and last estimates have no true pose around them
     truth = pose_rows((1, 0, 0, 3.0), (3, 2, 4, 3.2 - 2 * math.pi))
@@ -547,18 +535,6 @@ def test_pose_errors():
     assert localization_error.errors(estimated, true) == {
         'rms_cm': pytest.approx(3.54), 'max_cm': 5.0, 'end_cm': 0.0,
         'rms_heading_deg': pytest.approx(3.371, abs=0.001)}
-
-
-# folder, how far Nav2 thinks it is off to the side (m) and who drives -> lap 2 m ahead of spawn
-# The wheels say 1.9 m and the filter 2 m
-def write_poses(run, offset, controller='nav2'):
-    fields = ('stamp', 'x', 'y', 'yaw')
-    spawn = common.load_spawn_pose()
-    for name, x, y, way in (('ground_truth', spawn['x'], spawn['y'], 2), ('ekf_odom', 7, 0, 2),
-                            ('wheel_odom', 7, 0, 1.9), ('nav2_pose', 0, offset, 2)):
-        write_table(run, name, fields, pose_rows((0, x, y, 0), (10, x + way, y, 0)))
-    rows = [{'stamp': 5, 'controller': controller}]
-    write_table(run, 'controller', ('stamp', 'controller'), rows)
 
 
 def test_localisation_summary(tmp_path, monkeypatch, capsys):
@@ -653,23 +629,6 @@ FINISHED = ACCEPTED + 'echo "Goal finished with status: SUCCEEDED"'
 OLD_LAPS = ('nav2_01', 'unfinished_nav2_01', 'blur2_01', 'blur2_02', 'blur4_01')
 
 
-# folder and shell text of each command -> scripts in it that can be run
-def write_commands(folder: pathlib.Path, commands: dict):
-    for name, text in commands.items():
-        (folder / name).write_text(f'#!/bin/bash\n{text}\n')
-        (folder / name).chmod(0o755)
-
-
-# folder, and name and arguments of a script in eval/ -> its exit code, run from that folder
-# Commands in the folder come before the real ones, and its process id is in the file called script
-def run_script(folder: pathlib.Path, *script: str) -> int:
-    return subprocess.run(
-        ['bash', '-c', 'echo $$ > script; exec bash "$@"', 'bash',
-         str(common.REPO_ROOT / 'eval' / script[0]), *script[1:]], cwd=folder,
-        env={**os.environ, 'PATH': f"{folder}:{os.environ['PATH']}", 'TMPDIR': str(folder)},
-        timeout=60, check=False).returncode
-
-
 # Runs a lap script without a robot in a folder that has old laps, and returns its exit code
 # recorder, client: shell commands, and wait: condition to wait for in place of every sleep
 def drive_laps(folder: pathlib.Path, recorder: str, client: str, wait: str,
@@ -762,51 +721,9 @@ def test_sweep_replaces_only_what_it_drove(tmp_path, client, code, laps, left):
     assert float((tmp_path / 'blur').read_text()) == 0
 
 
-# ros2 for eval/run_all.sh: notes what is launched and stopped, and only answers for what is up
-ROS2_FOR_ALL = """up() { [ -e "up_$1.launch.py" ]; }
-case "$1 $2" in
-  launch*)
-    /usr/bin/sleep 300 & child=$!
-    trap 'rm "up_$3"; echo "stop $3" >> log; kill "$child"; seq 100; exit' INT
-    if [ -e deaf ]; then echo "$child" > deaf; trap '' INT; fi
-    echo "$*" >> log
-    echo "All log files can be found below $HOME/.ros/log/2026-this_computer-1"
-    echo "$3 loaded $PWD/warehouse.yaml"
-    touch "up_$3"
-    while :; do /usr/bin/sleep 0.01; done ;;
-  pkg*) [ ! -e unsourced ] ;;
-  service*) if up navigation; then echo "success=True"; fi ;;
-  action*)
-    if up inspection && [ ! -e silent ]; then echo /inspect_shelves; fi
-    if up manipulation; then echo /move_box; fi ;;
-  node*) if up inspection; then echo /blur_injector; fi ;;
-  "topic echo") if up warehouse; then echo "stamp:"; fi ;;
-  "topic list")
-    if [ -e other_robot ]; then echo /clock; fi
-    [ ! -e no_network ] ;;
-esac"""
-
-
-# Runs eval/run_all.sh without a robot, where script is what its lap scripts do and python the rest
-# Returns its exit code, and what it launched, ran and stopped in order
-def measure_all(folder: pathlib.Path, *steps: str, script: str = '', python: str = '',
-                git: str = 'echo "git $*" >> log; echo old_params') -> tuple:
-    (folder / 'eval').mkdir()
-    laps = f'echo "$0 $*" >> log; {script}'
-    write_commands(folder, {
-        'ros2': ROS2_FOR_ALL, 'sleep': '/usr/bin/sleep 0.01', 'git': git,
-        'python3': f'echo "$*" >> log; {python}',
-        'eval/run_laps.sh': laps, 'eval/run_blur_sweep.sh': laps})
-    code = run_script(folder, 'run_all.sh', *steps)
-    log = folder / 'log'
-    # Nothing is left of its own folder for logs
-    assert not list(folder.glob('tmp.*'))
-    return code, log.read_text().splitlines() if log.exists() else []
-
-
-ROBOT = 'launch inspector_bringup navigation.launch.py headless:=true rviz:=false'
-INSPECTION = 'launch inspector_bringup inspection.launch.py'
-STOPPED = ['stop inspection.launch.py', 'stop navigation.launch.py']
+# Like run_without_robot for eval/run_all.sh
+def measure_all(folder: pathlib.Path, *steps: str, **commands: str) -> tuple:
+    return run_without_robot(folder, 'run_all.sh', *steps, **commands)
 
 
 def test_measuring_restarts_the_robot_for_each_setup(tmp_path):
