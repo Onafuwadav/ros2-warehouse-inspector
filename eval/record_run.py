@@ -24,8 +24,8 @@ import threading
 from common import rel, RUNS_DIR, stamp_s
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from inspector_interfaces.msg import FocusScore, InspectionResult, MarkerDetectionArray
+from inspector_recorder.room import room_around
 from nav_msgs.msg import Odometry
-import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
@@ -37,24 +37,9 @@ from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformException, TransformListener
 
-# Half the length and width of the robot with its wheels, around the laser at its centre (m)
-HALF_BODY_M = (0.1325, 0.153)
-
 
 def yaw(q):
     return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
-
-
-# laser ranges (m), angle of the first and between two (rad) -> room around the robot's body (m)
-# 0 when something touches it, infinite when no beam hits anything
-def room_around(ranges, first: float, step: float) -> float:
-    ranges = np.asarray(ranges, dtype=float)
-    angles = first + step * np.arange(len(ranges))
-    # Minus infinite is closer than the laser can measure, which is only the robot's own arm column
-    hit = np.isfinite(ranges)
-    points = ranges[hit, None] * np.stack([np.cos(angles[hit]), np.sin(angles[hit])], axis=1)
-    outside = np.maximum(np.abs(points) - HALF_BODY_M, 0.0)
-    return float(np.hypot(*outside.T).min(initial=math.inf))
 
 
 class Recorder(Node):

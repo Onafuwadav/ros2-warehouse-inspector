@@ -7,6 +7,7 @@ install/
 log/
 
 # Raw logs
+recordings/
 eval/runs/
 learning/demos/
 learning/models/
