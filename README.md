@@ -54,7 +54,10 @@ flowchart LR
     per --> mis
     mis <--> arm[Arm: box detection, MoveIt 2]
     mis --> br[Bridge node]
+    nav --> rec[Flight recorder]
+    mis --> rec
   end
+  rec -->|Recordings: signals, pictures, incidents| api
   br -->|WebSocket: positions, results| api[FastAPI]
   api --> db[(PostgreSQL)]
   api <-->|WebSocket| ui[Dashboard]
@@ -93,6 +96,10 @@ flowchart LR
 - The assistant never sees the database. It can ask for seven fixed lookups, in transactions that Postgres itself keeps read only. Each row they find has a number, and the answer names the numbers it is based on
 - Every answer is checked before it is shown. Sources that do not exist, and numbers and shelves that were not in what was looked up, send it back to the model once. What is still wrong then is marked on the page. The check takes numbers from the question as known, does not read numbers in words, and cannot tell whether right numbers were put together in a wrong way. If there is no such shelf, the model is told which there are, so all of them count as looked up
 - The language model is any that Ollama runs, or a hosted one with the same chat API. It gets six lookups for a question, and one question at a time, since a model without a graphics card needs the whole computer
+- The recorder always keeps the last 10 seconds in memory, so the file of a run also shows what came before it. Each run is one file with the same id as in the backend, and one that ends in the middle, because the robot was switched off, can still be read
+- The camera pictures are recorded twice a second as small JPEGs and most of the raw topics are left out, which makes a file about 2 MB a minute. The oldest is deleted once there are more than 50
+- Recordings are read without ROS, so this also works on a server. The database keeps the signals with at most 2,000 points each, always with the highest and lowest values, and a picture a second. The files keep the rest
+- Incidents are found by fixed rules, not by a model: the robot's place on the map jumped, it did not get on, Nav2 used a recovery or gave up, something came too close, or the computer was overloaded. Being close is right while docking, and standing still without a goal, so those are left out
 - There is no sign-up. Users and robots are added on the command line, and each robot has its own key, of which only a hash is stored
 </details>
 
@@ -271,6 +278,23 @@ source .venv/bin/activate
 python export_demo.py --runs RUN_ID --cameras ../eval/runs/frames/robot ../eval/runs/frames/arm
 ```
 
+### Record what the robot does
+Start the recorder before a run, from the repo root in a terminal with the workspace sourced and next to the simulation. It writes each patrol, delivery or drive to a folder of its own in `recordings/`, which can also be opened in [Foxglove](https://foxglove.dev/) or played with `ros2 bag play`:
+```bash
+ros2 launch inspector_recorder recorder.launch.py
+```
+The bridge has to run too, so that the backend knows the run. Afterwards import the recordings, which also searches them for incidents:
+```bash
+cd backend
+source .venv/bin/activate
+python import_recording.py ../recordings/*
+```
+With the backend in Docker, do this from the repo root instead:
+```bash
+docker compose run --rm --no-deps -v ./recordings:/recordings:ro backend sh -c 'python import_recording.py /recordings/*'
+```
+What was found can be searched at `/incidents`, by kind, shelf, robot and time. Try it at <http://localhost:8000/docs>
+
 ### Ask about the runs
 The page "Ask" answers questions such as "Why did shelf B3 fail?" with a language model, which runs on the same computer for free. It needs about 6 GB of memory, a download of 3.4 GB and, without a graphics card, a minute or two for each answer. Add these lines to `backend/.env`:
 ```bash
@@ -371,6 +395,13 @@ bash eval/run_all.sh localisation controllers
 | `localisation` | 5 patrols each with AMCL's old settings and no EKF, with only the EKF left out, as the robot drives now, and with the reinforcement learning network |
 | `controllers` | 10 patrols each with Nav2, imitation and reinforcement learning |
 | `deliveries` | 30 box deliveries with the arm |
+
+To measure which staged faults are found in recordings, which takes about an hour and a half, record the runs and then search them with the backend's packages:
+```bash
+bash eval/run_faults.sh
+(cd backend && .venv/bin/python measure_incidents.py)
+python3 eval/update_readme.py
+```
 
 ### Test the robot in simulation
 GitHub drives the robot through these scenarios in Gazebo whenever a pull request changes the robot. One comment on the pull request compares the results with the limits in `eval/limits.yaml` and with `main`, and the check "Simulation result" fails if one is broken. Pictures of the paths it drove are kept with the run
@@ -581,6 +612,16 @@ _From `backend/measure_assistant.py` at commit `574b22c`_
 
 </details>
 
+<details>
+  <summary>Incidents found in recordings</summary>
+
+This data from `backend/measure_incidents.py` shows whether the recorder's rules find what really went wrong. `eval/run_faults.sh` does something bad to the robot while it drives in the simulation, three times each. The kind of incident that belongs to it has to begin within a minute. The same rules also ran over normal patrols and deliveries, where every incident is listed. The limits of the rules were set on earlier trials of the same faults and routes, so other warehouses may need other limits
+
+<!-- results:incidents:start -->
+<!-- results:incidents:end -->
+
+</details>
+
 
 ## Roadmap
  
@@ -598,6 +639,7 @@ _From `backend/measure_assistant.py` at commit `574b22c`_
 - [x] Demo that visitors can drive themselves, simulated in the browser
 - [x] Simulation regression tests in CI
 - [x] Inspection data grounded LLM ops assistant for run analysis
+- [x] Flight recorder that finds incidents in each run
 - [ ] Automatic shelf route optimisation
 
 
@@ -619,11 +661,7 @@ David Onafuwa: [LinkedIn](https://www.linkedin.com/in/david-onafuwa) · [Donafuw
 - [websockets](https://websockets.readthedocs.io/) for the bridge, and [React](https://react.dev/), [three.js](https://threejs.org/) and [Vite](https://vite.dev/) for the dashboard
 - Hosting: [GitHub Pages](https://pages.github.com/) for the demo, [Render](https://render.com/) for the backend and [Neon](https://neon.com/) for its database
 - Local language models: [Ollama](https://ollama.com/) and [Qwen](https://github.com/QwenLM/Qwen3.5)
-<!-- 
-
-Part F
-- Recording and replay: [rosbag2](https://github.com/ros2/rosbag2)
--->
+- Recordings: [rosbag2](https://github.com/ros2/rosbag2) and [MCAP](https://mcap.dev/)
 
 <!-- Tech Stack Badges -->
 [ros-badge]: https://img.shields.io/badge/ROS_2-Jazzy-22314E?style=for-the-badge&logo=ros&logoColor=white
