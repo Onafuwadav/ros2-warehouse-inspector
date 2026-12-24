@@ -71,9 +71,14 @@ case "$1 $2" in
     if up navigation && { [ ! -e hangs ] || [ "$starts" -gt "$(< hangs)" ]; }
     then echo "success=True"; fi ;;
   run*) echo "${*//$'\n'/ }" >> log ;;
-  action*)
+  "action list")
     if up inspection && [ ! -e silent ]; then echo /inspect_shelves; fi
-    if up manipulation; then echo /move_box; fi ;;
+    if up manipulation; then echo /move_box /fold_arm; fi ;;
+  "action info")
+    # The node that uses the arm is up before the one that moves it
+    echo "$3"; echo /delivery_node
+    if [ -e arm_asked ]; then echo /pick_place_node | tee arm_ready; fi
+    if up manipulation; then touch arm_asked; fi ;;
   node*) if up inspection; then echo /blur_injector; fi ;;
   "topic echo") if up warehouse; then echo "stamp:"; fi ;;
   "topic list")

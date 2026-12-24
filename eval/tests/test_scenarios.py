@@ -92,6 +92,11 @@ def test_only_the_blurred_patrol_is_blurred(tmp_path):
     assert re.fullmatch(r'eval/run_deliveries\.py --run-id boxes_\S+ --trials 5', boxes[2])
 
 
+def test_boxes_are_only_ordered_once_the_arm_is_ready(tmp_path):
+    ready = '[[ "$1" != *run_deliveries.py ]] || [ -e arm_ready ]'
+    assert scenarios(tmp_path, 'boxes', python=ready)[0] == 0
+
+
 def test_a_broken_limit_shows_after_the_other_scenarios(tmp_path):
     code, log = scenarios(tmp_path, 'patrol', 'trained', python='[ "$2" != patrol ] || exit 3')
     assert code == 1

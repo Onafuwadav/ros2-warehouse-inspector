@@ -136,6 +136,8 @@ start_robot() {
 start_arm() {
   start inspector_manipulation manipulation.launch.py
   wait_for /move_box ros2 action list
+  # Offered last, once the arm is ready. A list also has it when a node only waits for it
+  wait_for /pick_place_node ros2 action info /fold_arm
 }
 
 # Exits 1 unless the workspace is sourced and no simulation is running
