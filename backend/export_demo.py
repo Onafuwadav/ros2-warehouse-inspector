@@ -1,12 +1,16 @@
-# Runs from the database -> JSON that the dashboard replays when it has no backend
+# Runs from the database and pictures of the cameras -> what the dashboard replays as a demo
 
-# Usage from backend/, with the ids of the runs in the order they are to be replayed:
-#   python export_demo.py [--output FILE] RUN_ID [RUN_ID ...]
+# Usage from backend/, with folders that eval/record_frames.py filled during the runs:
+#   python export_demo.py --cameras DIR [DIR ...] --runs RUN_ID [RUN_ID ...]
 
 import argparse
 import asyncio
+import datetime as dt
 import json
 import pathlib
+import shutil
+import subprocess
+import tempfile
 import uuid
 from typing import Any
 
@@ -20,7 +24,14 @@ from app.schemas import DeliveryData, EventData, InspectionData, PoseData
 from app.telemetry import summarise
 from app.warehouse import Warehouse, load_warehouse
 
-DEMO_FILE = BACKEND_DIR.parent / 'dashboard' / 'public' / 'demo.json'
+PUBLIC_DIR = BACKEND_DIR.parent / 'dashboard' / 'public'
+# Pictures per second of a video, and what makes it small but still clear enough
+VIDEO_FPS = 5
+# A picture that is complete in itself every 2 s makes jumping quick
+VIDEO_OPTIONS = (
+    *('-c:v', 'libx264', '-preset', 'veryslow', '-crf', '32', '-g', str(2 * VIDEO_FPS)),
+    *('-pix_fmt', 'yuv420p', '-movflags', '+faststart'),
+)
 REPORTS = {
     'poses': (Pose, PoseData),
     'inspections': (Inspection, InspectionData),
@@ -68,15 +79,73 @@ def shorten(value: Any) -> Any:
     return value
 
 
+# folder with a JPEG per picture, named by its time (ms since 1970), and start and end of a run
+# -> the picture to show at each moment of the video, none if the camera was off for the whole run
+def choose_pictures(
+    folder: pathlib.Path, start: dt.datetime, end: dt.datetime
+) -> list[pathlib.Path]:
+    first, last = 1000 * start.timestamp(), 1000 * end.timestamp()
+    pictures = sorted((int(file.stem), file) for file in folder.glob('*.jpg'))
+    pictures = [(stamp, file) for stamp, file in pictures if first <= stamp <= last]
+    if not pictures:
+        return []
+    chosen = []
+    at = 0
+    for i in range(int((last - first) / 1000 * VIDEO_FPS) + 1):
+        while at + 1 < len(pictures) and pictures[at + 1][0] <= first + 1000 * i / VIDEO_FPS:
+            at += 1
+        chosen.append(pictures[at][1])
+    return chosen
+
+
+# run as exported, and folders of the cameras -> video that lasts as long as the run
+# Pictures of several cameras are put below each other
+# Raises SystemExit if there are no pictures of the run, or ffmpeg fails
+def make_video(run: dict[str, Any], cameras: list[pathlib.Path], video: pathlib.Path) -> None:
+    start, end = (dt.datetime.fromisoformat(run[name]) for name in ('started_at', 'ended_at'))
+    views = [view for view in (choose_pictures(folder, start, end) for folder in cameras) if view]
+    if not views:
+        raise SystemExit(f'There are no pictures of run {run["id"]}')
+    with tempfile.TemporaryDirectory() as folder:
+        inputs = []
+        for name, pictures in enumerate(views):
+            for number, picture in enumerate(pictures):
+                pathlib.Path(folder, f'{name}_{number:06}.jpg').symlink_to(picture.resolve())
+            inputs += ['-framerate', str(VIDEO_FPS), '-i', f'{folder}/{name}_%06d.jpg']
+        stack = ['-filter_complex', f'vstack=inputs={len(views)}'] if len(views) > 1 else []
+        made = subprocess.run(
+            ['ffmpeg', '-v', 'error', '-y', *inputs, *stack, *VIDEO_OPTIONS, str(video)]
+        )
+    if made.returncode != 0:
+        raise SystemExit(f'ffmpeg could not make the video of run {run["id"]}')
+
+
+# folder with an older demo or none, what was exported, and folder with its videos -> the new demo
+def replace_demo(output: pathlib.Path, exported: dict[str, Any], videos: pathlib.Path) -> None:
+    file = output / 'demo.json'
+    old = json.loads(file.read_text())['runs'] if file.exists() else []
+    for part in old:
+        (output / f'{part["run"]["id"]}.mp4').unlink(missing_ok=True)
+    for video in videos.iterdir():
+        shutil.move(video, output / video.name)
+    file.write_text(json.dumps(exported, separators=(',', ':')) + '\n')
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description='Write runs for the demo of the dashboard')
-    parser.add_argument('run_ids', metavar='RUN_ID', type=uuid.UUID, nargs='+')
-    parser.add_argument('--output', type=pathlib.Path, default=DEMO_FILE, help='JSON file')
+    parser.add_argument('--runs', metavar='RUN_ID', type=uuid.UUID, nargs='+', required=True)
+    parser.add_argument('--cameras', metavar='DIR', type=pathlib.Path, nargs='+', required=True)
+    parser.add_argument('--output', type=pathlib.Path, default=PUBLIC_DIR, help='folder')
     args = parser.parse_args()
-    exported = asyncio.run(export(args.run_ids))
-    # Only now, so that a wrong id leaves the old file as it is
-    args.output.write_text(json.dumps(exported, separators=(',', ':')) + '\n')
-    print(f'Exported {len(args.run_ids)} runs')
+    if shutil.which('ffmpeg') is None:
+        parser.error('ffmpeg is not installed')
+    exported = asyncio.run(export(args.runs))
+    with tempfile.TemporaryDirectory() as folder:
+        for part in exported['runs']:
+            make_video(part['run'], args.cameras, pathlib.Path(folder, f'{part["run"]["id"]}.mp4'))
+        # Only now, so that a mistake leaves the old files as they are
+        replace_demo(args.output, exported, pathlib.Path(folder))
+    print(f'Exported {len(args.runs)} runs')
 
 
 if __name__ == '__main__':

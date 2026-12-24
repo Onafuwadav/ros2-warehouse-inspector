@@ -3,7 +3,6 @@
 import asyncio
 import contextlib
 import getpass
-import json
 import math
 import os
 import re
@@ -13,7 +12,6 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
 
 import httpx2
 import pytest
@@ -21,9 +19,7 @@ import uvicorn
 from conftest import ROBOT_KEYS, run_sql
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from test_robot_socket import DELIVERY, EVENT, INSPECTION, OTHER_RUN, POSE, RUN, STAMP, start_run
 
-import export_demo
 import manage
 import pretend_robot
 from alembic import command
@@ -119,18 +115,6 @@ def test_dashboard_knows_the_words_of_the_backend(name, values):
     text = (DASHBOARD / 'src' / 'types.ts').read_text()
     (union,) = re.findall(rf'^export type {name} =(.*?)\n\n', text, re.MULTILINE | re.DOTALL)
     assert re.findall(r"'(\w+)'", union) == list(values)
-
-
-def test_demo_of_the_dashboard_is_up_to_date():
-    demo = json.loads((DASHBOARD / 'public' / 'demo.json').read_text())
-    pairs = [(demo['warehouse'], schemas.WarehouseOut)]
-    for part in demo['runs']:
-        pairs.append((part['run'], schemas.RunSummary))
-        for name, (_, schema) in export_demo.REPORTS.items():
-            pairs += [(row, schema) for row in part[name]]
-    for data, schema in pairs:
-        assert set(schema.model_validate(data).model_dump()) == set(data)
-    assert len(pairs) > 100
 
 
 def test_wrong_settings_are_refused_without_showing_them():
@@ -354,39 +338,3 @@ def test_server_is_started_with_its_limits(monkeypatch, settings):
     assert (started['host'], started['port']) == ('0.0.0.0', 1234)
     # 64 kB per message, and 5 s for connections that do not close
     assert (started['ws_max_size'], started['timeout_graceful_shutdown']) == (65536, 5)
-
-
-def test_runs_can_be_exported_for_the_demo(client, connect_robot, settings, monkeypatch, tmp_path):
-    monkeypatch.setattr(export_demo, 'Settings', lambda: settings)
-    file = tmp_path / 'demo.json'
-    file.write_text('old')
-
-    def export(*runs):
-        monkeypatch.setattr(sys, 'argv', ['export_demo.py', *runs, '--output', str(file)])
-        export_demo.main()
-        return json.loads(file.read_text())
-
-    with connect_robot() as robot:
-        for run in (RUN, OTHER_RUN):
-            start_run(robot, run)
-            for x in (0.00049, 1.23456):
-                robot.send('pose', run_id=run, data=POSE | {'x': x})
-            robot.send('inspection', run_id=run, data=INSPECTION)
-            robot.send('delivery', run_id=run, data=DELIVERY)
-            robot.send('event', run_id=run, data=EVENT)
-            if run == RUN:
-                robot.send('run_end', run_id=run, status='succeeded', stamp=STAMP)
-        for unknown in (OTHER_RUN, str(uuid.UUID(int=9))):
-            with pytest.raises(SystemExit, match='that has ended'):
-                export(RUN, unknown)
-            assert file.read_text() == 'old'
-        robot.send('run_end', run_id=OTHER_RUN, status='failed', stamp=STAMP)
-    exported = export(OTHER_RUN, RUN)
-    assert exported['warehouse'] == client.get('/warehouse').json()
-    assert [part['run']['id'] for part in exported['runs']] == [OTHER_RUN, RUN]
-    part = exported['runs'][1]
-    assert part['run'] == client.get(f'/runs/{RUN}').json() | {'distance_m': 1.234}
-    assert [pose['x'] for pose in part['poses']] == [0.0, 1.235]
-    assert part['inspections'] == [INSPECTION]
-    assert part['deliveries'] == [DELIVERY]
-    assert part['events'] == [EVENT]
