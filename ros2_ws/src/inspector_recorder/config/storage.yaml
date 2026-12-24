@@ -1,6 +1,6 @@
 # How recordings are written, for the MCAP plugin of rosbag2
 
-# If the robot is switched off, only the last part is lost, which is 2 to 3 s long (bytes)
+# If the recorder is killed, only the last part is lost, which is 2 to 3 s long (bytes)
 chunkSize: 100000
 compression: "Zstd"
 compressionLevel: "Fast"

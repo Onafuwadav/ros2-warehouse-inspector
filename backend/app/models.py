@@ -242,7 +242,7 @@ class Recording(Base):
     )
     started_at: Mapped[dt.datetime] = time_column()
     length_s: Mapped[float]
-    # Whether the robot was switched off before the recording had ended
+    # Whether the file ended in the middle, because the recorder was killed
     is_cut_off: Mapped[bool]
 
 

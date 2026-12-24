@@ -56,6 +56,11 @@ CLOCK_SLACK_S = 1.0
 CAMERA = re.compile(rf'[a-z0-9_]{{1,{NAME_LENGTH}}}')
 
 
+# Says itself what is wrong with a recording
+class UnfitError(ValueError):
+    pass
+
+
 # A measured value over time, which can be infinite. Stamps count from the start (s)
 @dataclass
 class Signal:
@@ -96,7 +101,7 @@ class Recording:
     pictures: list[Picture]
     # Rows of stamp in the recording and on the robot's clock (s), which is slower in simulation
     clock: np.ndarray
-    # Whether the file ends in the middle, because the robot was switched off
+    # Whether the file ends in the middle, because the recorder was killed
     is_cut_off: bool
 
 
@@ -176,7 +181,7 @@ def _note(notes: _Notes, topic: str, stamp_s: float, message: Any) -> None:
     elif topic.startswith('/recorder/') and topic.endswith('/compressed'):
         camera = topic.removeprefix('/recorder/').removesuffix('/compressed')
         if not CAMERA.fullmatch(camera):
-            raise ValueError(f'{camera[:NAME_LENGTH]!r} is no name of a camera')
+            raise UnfitError(f'{camera[:NAME_LENGTH]!r} is no name of a camera')
         notes.pictures.append(Picture(camera, stamp_s, bytes(message.data)))
 
 
@@ -203,8 +208,10 @@ def _choose_odometry(by_topic: dict[str, list[tuple[float, ...]]]) -> np.ndarray
     )
     rows = np.array(best).reshape(-1, 6)
     # A simulation that was started again begins at 0, and the run is in the last one
-    restarts = np.flatnonzero(np.diff(rows[:, 1]) < 0)
-    return rows[restarts[-1] + 1 :] if len(restarts) else rows
+    restarts = np.flatnonzero(np.diff(rows[:, 1]) < -CLOCK_SLACK_S)
+    rows = rows[restarts[-1] + 1 :] if len(restarts) else rows
+    # Late messages, or a clock that was set back a little
+    return rows[rows[:, 1] >= np.maximum.accumulate(rows[:, 1])]
 
 
 # Raises EndOfFile if the file ends in the middle, and other errors if it is damaged
@@ -271,12 +278,12 @@ def read_recording(path: pathlib.Path) -> Recording:
                 start_ns = stamp_ns
             stamp_s = round((stamp_ns - start_ns) / 1e9, 3)
             if stamp_s < length_s - CLOCK_SLACK_S:
-                raise ValueError('the clock of the computer went back in it')
+                raise UnfitError('the clock of the computer went back in it')
             length_s = max(length_s, stamp_s)
             _note(notes, topic, stamp_s, message)
     except EndOfFile:
         is_cut_off = True
-    except OSError:
+    except (OSError, UnfitError):
         raise
     # Damaged bytes can raise nearly anything in the libraries that take them apart
     except Exception as e:

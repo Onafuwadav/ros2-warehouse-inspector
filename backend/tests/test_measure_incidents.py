@@ -99,6 +99,12 @@ def test_recordings_are_read_with_what_was_staged(tmp_path):
     assert [run.staged_s for run in try_run(tmp_path / 'deliveries_1')] == [None, None]
 
 
+def test_a_fault_that_was_not_staged_is_no_normal_run(tmp_path):
+    write_run(tmp_path / 'wall_in_3', 'a')
+    with pytest.raises(SystemExit, match='fault of wall_in_3 was not staged'):
+        try_run(tmp_path / 'wall_in_3')
+
+
 def test_a_run_without_a_recording_ends_the_measurement(tmp_path, monkeypatch):
     (tmp_path / 'push_1').mkdir()
     with pytest.raises(SystemExit, match='push_1 has no recording'):

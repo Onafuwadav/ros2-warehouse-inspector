@@ -10,6 +10,7 @@ from app.dependencies import Limit, Offset, SessionDep, get_user
 from app.models import Incident, IncidentKind, Picture, Recording, Run, Signal
 from app.routes.runs import RunDep
 from app.schemas import IncidentOut, Name, RecordingOut, SignalOut
+from app.storing import ends_early
 
 router = APIRouter(tags=['recordings'], dependencies=[Depends(get_user)])
 
@@ -65,7 +66,7 @@ async def get_recording(run: RunDep, session: SessionDep) -> RecordingOut:
     return RecordingOut(
         started_at=recording.started_at,
         length_s=recording.length_s,
-        is_cut_off=recording.is_cut_off,
+        is_cut_off=ends_early(recording, run),
         signals={signal.name: SignalOut.model_validate(signal) for signal in signals},
         pictures=taken,
     )

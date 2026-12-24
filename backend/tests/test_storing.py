@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from conftest import run_sql
 from records import PATROL, add_records
-from sqlalchemy import insert, text
+from sqlalchemy import insert, text, update
 from tape import ABORTED, RUNNING, START_NS, SUCCEEDED, Tape
 
 import import_recording
@@ -174,12 +174,35 @@ def test_the_others_are_imported_if_one_fails(client, runs, run_import, tmp_path
     assert client.get(f'/runs/{PATROL}/recording').status_code == 200
 
 
-def test_a_recording_that_was_cut_off_says_so(client, runs, run_import, tmp_path, capsys):
+def test_a_recording_that_was_cut_off_says_so(
+    client, runs, settings, run_import, tmp_path, capsys
+):
     path = make_tape(tmp_path / 'a', chunk_size=300).close()
     path.write_bytes(path.read_bytes()[:-2000])
     run_import(path)
     assert 'it ends in the middle' in capsys.readouterr().out
+    # The robot never told the end of its run
+    run_sql(settings, update(Run).where(Run.id == PATROL).values(ended_at=None))
     assert client.get(f'/runs/{PATROL}/recording').json()['is_cut_off']
+
+
+# The recording of a full disk ends properly, but too early. One that ends later has the whole run
+@pytest.mark.parametrize(
+    'ended_after_s, is_cut_off, expected',
+    [(120, False, True), (57, True, False), (60.5, False, False), (None, True, True)],
+)
+def test_a_recording_is_held_against_its_run(
+    client, runs, settings, run_import, tmp_path, ended_after_s, is_cut_off, expected
+):
+    make_tape(tmp_path / 'a').close()
+    run_import(tmp_path / 'a')
+    ended_at = None if ended_after_s is None else START + dt.timedelta(seconds=ended_after_s)
+    run_sql(
+        settings,
+        update(Run).where(Run.id == PATROL).values(ended_at=ended_at),
+        update(Recording).values(is_cut_off=is_cut_off),
+    )
+    assert client.get(f'/runs/{PATROL}/recording').json()['is_cut_off'] is expected
 
 
 @pytest.mark.parametrize('path', ['recording', 'recording/front/0'])

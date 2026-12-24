@@ -195,6 +195,8 @@ def test_a_command_without_an_answer_is_no_fault(robot, monkeypatch):
     for fault in (run_with_fault.push, run_with_fault.crowd):
         with pytest.raises(RuntimeError):
             fault(robot)
+    with pytest.raises(RuntimeError, match='Gazebo did not add the walls in 30.0 s'):
+        run_with_fault.wall_in(robot)
 
 
 # An action server and its goal, whose result can be late

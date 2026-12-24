@@ -101,6 +101,8 @@ def try_run(folder: pathlib.Path) -> list[Tried]:
         tried.append(one)
     if not tried:
         raise SystemExit(f'{folder.name} has no recording')
+    if staged is None and folder.name.rpartition('_')[0] in FAULTS:
+        raise SystemExit(f'the fault of {folder.name} was not staged, record it again')
     if staged and len(tried) != 1:
         raise SystemExit(f'{folder.name} has {len(tried)} recordings of one fault')
     return tried

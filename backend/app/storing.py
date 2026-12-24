@@ -21,6 +21,8 @@ MOST_POINTS = 2000
 PICTURE_PERIOD_S = 1.0
 # The robot sends its position at least every 2 s
 POSITION_WINDOW = dt.timedelta(seconds=10)
+# A recording goes on for longer than this after its run
+SAME_END = dt.timedelta(seconds=1)
 # Closer than this, an incident is next to a shelf (m)
 NEAR_SHELF_M = 1.3
 
@@ -71,6 +73,14 @@ async def _locate(session: AsyncSession, run: Run, warehouse: Warehouse, at: dt.
     if pose is None:
         return {'x': None, 'y': None, 'shelf': None}
     return {'x': pose.x, 'y': pose.y, 'shelf': find_shelf(warehouse, pose.x, pose.y)}
+
+
+# Whether the recording stopped before its run, for example since the disk was full
+def ends_early(recording: models.Recording, run: Run) -> bool:
+    if run.ended_at is None:
+        return recording.is_cut_off
+    ended_at = recording.started_at + dt.timedelta(seconds=recording.length_s)
+    return ended_at < run.ended_at - SAME_END
 
 
 # Replaces what was stored of a recording of the run, and leaves the commit to the caller

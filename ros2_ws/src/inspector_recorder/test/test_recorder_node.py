@@ -118,9 +118,10 @@ def codes(messages: list[tuple]) -> list[str]:
     return [message.code for topic, message in messages if topic == '/run_events']
 
 
-def named(messages: list[tuple]) -> dict:
+# messages -> what they say about which run they are of
+def names(messages: list[tuple]) -> list[dict]:
     return [json.loads(message.data) for topic, message in messages
-            if topic == recorder_node.RUN_TOPIC][-1]
+            if topic == recorder_node.RUN_TOPIC]
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -186,7 +187,7 @@ def test_a_patrol_is_recorded_from_before_until_after_it(robot):
     assert place.name.endswith(f'_inspect_{str(patrol)[:8]}')
     messages = read(place)
     assert codes(messages) == ['BEFORE', 'DURING', 'AFTER']
-    assert named(messages) == {'run_id': str(patrol), 'kind': 'inspect'}
+    assert names(messages) == [{'run_id': str(patrol), 'kind': 'inspect'}]
     statuses = [topic for topic, _ in messages if topic.endswith('/_action/status')]
     assert statuses.count(drives) == 2
     assert statuses.count('/inspect_shelves/_action/status') == 2
@@ -252,7 +253,9 @@ def test_a_patrol_that_shows_after_its_first_drive_gives_the_recording_its_name(
     robot.wait_for(lambda: robot.heard('Recorded '))
     place, = robot.recordings()
     assert place.name.endswith(f'_inspect_{str(patrol)[:8]}')
-    assert named(read(place)) == {'run_id': str(patrol), 'kind': 'inspect'}
+    said = names(read(place))
+    assert said == [{'run_id': str(drive), 'kind': 'drive'},
+                    {'run_id': str(patrol), 'kind': 'inspect'}]
 
 
 def test_each_run_has_a_recording_of_its_own(robot):
@@ -268,9 +271,10 @@ def test_each_run_has_a_recording_of_its_own(robot):
     # Its server goes away without telling the end, and the next patrol starts
     robot.say('inspect', (first, RUNNING), (uuid.uuid4(), RUNNING))
     robot.wait_for(lambda: robot.heard('Recording ') == 4)
-    runs = [named(read(place))['run_id'] for place in robot.recordings()
+    # Each was on within the last seconds that the next one has too
+    runs = [[said['run_id'] for said in names(read(place))] for place in robot.recordings()
             if (place / 'metadata.yaml').exists()]
-    assert sorted(runs) == sorted(map(str, [first, second, third]))
+    assert sorted(runs) == sorted([str(run)] for run in (first, second, third))
 
 
 # An action server tells everyone who comes later about its last goals
@@ -347,7 +351,11 @@ def test_a_run_is_recorded_once_that_is_possible(make_robot, tmp_path, monkeypat
     robot.wait_for(lambda: robot.heard('Recorded '))
     place, = robot.recordings()
     assert place.name.endswith(f'_inspect_{str(patrol)[:8]}')
-    assert named(read(place))['run_id'] == str(patrol)
+    messages = read(place)
+    assert [said['run_id'] for said in names(messages)] == [str(patrol)]
+    # The run began when it was accepted, and not when it could be recorded
+    topics = [topic for topic, _ in messages]
+    assert topics.index(recorder_node.RUN_TOPIC) < topics.index('/run_events')
 
 
 # A disk that fails, now or while the last seconds are written
@@ -384,7 +392,7 @@ def test_a_recording_that_cannot_go_on_is_closed(robot, monkeypatch):
         fail_after(patch, 0)
         robot.wait_for(lambda: robot.heard('it cannot be written: no more room'))
     robot.wait_for(lambda: robot.heard('Recorded '))
-    assert named(read(robot.recordings()[0]))['run_id'] == str(patrol)
+    assert names(read(robot.recordings()[0]))[-1]['run_id'] == str(patrol)
     robot.say('inspect', (patrol, DONE))
     robot.wait_for(lambda: robot.recorder._run is None)
     do_run(robot, 'move_box', uuid.uuid4())
@@ -435,8 +443,8 @@ def test_a_patrol_during_another_drive_has_a_recording_of_its_own(robot, monkeyp
     robot.say('inspect', (patrol, RUNNING))
     robot.wait_for(lambda: robot.heard('Recording ') == 2)
     robot.recorder.close()
-    names = [named(read(place)) for place in robot.recordings()]
-    assert sorted(name['kind'] for name in names) == ['drive', 'inspect']
+    kinds = [[said['kind'] for said in names(read(place))] for place in robot.recordings()]
+    assert sorted(kinds) == [['drive'], ['inspect']]
 
 
 # Someone sets the clock of the computer, which must not mix up the order
@@ -474,4 +482,4 @@ def test_closing_ends_the_recording(make_robot):
     robot.recorder.close()
     place, = robot.recordings()
     assert os.path.exists(place / 'metadata.yaml')
-    assert named(read(place))['kind'] == 'inspect'
+    assert [said['kind'] for said in names(read(place))] == ['inspect']

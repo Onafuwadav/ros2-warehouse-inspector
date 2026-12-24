@@ -272,7 +272,7 @@ class SignalOut(Output):
 class RecordingOut(BaseModel):
     started_at: dt.datetime
     length_s: float
-    # Whether it ends in the middle, because the robot was switched off
+    # Whether it ends before the run did
     is_cut_off: bool
     # By name: asked_speed and speed (m/s), room around the robot (m), focus score, load (%)
     signals: dict[str, SignalOut]

@@ -150,7 +150,9 @@ def add_boxes(robot: Robot, name: str, boxes: list):
              '-string', boxes_sdf(name, boxes), '-x', str(x), '-y', str(y),
              '-z', str(HEIGHT_M / 2), '-Y', str(robot.place[2])],
             capture_output=True, text=True, timeout=ADDING_TIMEOUT_S, check=True)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f'Gazebo did not add the {name} in {ADDING_TIMEOUT_S} s') from e
+    except subprocess.CalledProcessError as e:
         raise RuntimeError(f'Gazebo did not add the {name}: {e.stderr}') from e
     # The command also succeeds when Gazebo then drops the model
     while f'- {name}\n' not in gz('model', '--list') + '\n':

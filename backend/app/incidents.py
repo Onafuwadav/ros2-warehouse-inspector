@@ -334,6 +334,6 @@ def find_incidents(recording: Recording) -> list[Incident]:
         # The computer has only real time
         *find_overload(recording.signals.get('load', empty)),
     ]
-    # What ended before the run belongs to the one before, whose recording has it too
+    # What ended before the run is none of its own
     found = [one for one in found if one.end_s >= recording.began_s]
     return sorted(found, key=lambda one: one.start_s)

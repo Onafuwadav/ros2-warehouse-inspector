@@ -108,24 +108,30 @@ class Tape:
     def is_on(self) -> bool:
         return self._writer is not None
 
+    # Message for the file, and for those of later runs too unless it is only about this one
     # Raises RuntimeError or OSError if it is on and cannot be written
-    def add(self, topic: str, type_name: str, message: bytes):
+    def add(self, topic: str, type_name: str, message: bytes, only_now: bool = False):
         self._types[topic] = type_name
         now = time.monotonic_ns()
-        self._recent.append((now, topic, message))
-        while self._recent[0][0] < now - BEFORE_S * 1e9:
+        if not only_now:
+            self._recent.append((now, topic, message))
+        while self._recent and self._recent[0][0] < now - BEFORE_S * 1e9:
             self._recent.popleft()
         if self.is_on:
             self._write(now, topic, message)
 
-    # Opens a file with this name that begins with the last seconds
+    # Opens a file with this name that has the last seconds, and this message where it belongs
     # Raises RuntimeError or OSError if it cannot be written, and leaves nothing of it then
-    def start(self, name: str):
+    def start(self, name: str, topic: str, type_name: str, message: bytes, stamp: int):
         place = self._folder / name
         self._folder.mkdir(parents=True, exist_ok=True)
         if place.exists():
             raise FileExistsError(f'{name} exists already')
         self._offset, self._known = time.time_ns() - time.monotonic_ns(), set()
+        self._types[topic] = type_name
+        # What came before the first message is not kept any more
+        stamp = max(stamp, self._recent[0][0]) if self._recent else stamp
+        messages = sorted([*self._recent, (stamp, topic, message)], key=lambda item: item[0])
         config = pathlib.Path(get_package_share_directory('inspector_recorder')) / 'config'
         writer = rosbag2_py.SequentialWriter()
         try:
@@ -135,7 +141,7 @@ class Tape:
                     storage_config_uri=str(config / 'storage.yaml')),
                 rosbag2_py.ConverterOptions('cdr', 'cdr'))
             self._writer = writer
-            for item in self._recent:
+            for item in messages:
                 self._write(*item)
         except (OSError, RuntimeError):
             self._writer = None
@@ -219,13 +225,13 @@ class RecorderNode(Node):
             self._due[topic] = now + 1.0 / rate_hz
         return True
 
-    def _add(self, topic: str, message):
-        self._keep(topic, type(message), serialize_message(message))
+    def _add(self, topic: str, message, only_now: bool = False):
+        self._keep(topic, type(message), serialize_message(message), only_now)
 
     # In the last seconds, and in the recording if one is on, which ends if it cannot be written
-    def _keep(self, topic: str, message_type: type, data: bytes):
+    def _keep(self, topic: str, message_type: type, data: bytes, only_now: bool = False):
         try:
-            self._tape.add(topic, _name_of(message_type), data)
+            self._tape.add(topic, _name_of(message_type), data, only_now)
         except (OSError, RuntimeError) as e:
             self.get_logger().error(f'The recording ends here, it cannot be written: {e}')
             self._end_recording()
@@ -277,8 +283,8 @@ class RecorderNode(Node):
                 # It can show before the patrol itself does
                 run.run_id, run.kind = goal_id, kind
                 run.servers, run.server_seen = status_publishers(self, kind), now
-                if self._tape.is_on:
-                    self._add_run()
+                # The last name in a recording counts
+                self._add(RUN_TOPIC, self._name_run(), only_now=True)
                 return
         self._stop()
         self._run = Run(goal_id, kind, now, status_publishers(self, kind), now)
@@ -290,19 +296,18 @@ class RecorderNode(Node):
         run.retry_at = None
         try:
             self._make_room()
-            self._tape.start(name)
+            self._tape.start(name, RUN_TOPIC, _name_of(String), serialize_message(
+                self._name_run()), int(run.began_at * 1e9))
         except (OSError, RuntimeError) as e:
             self.get_logger().error(f'Cannot record this run now: {e}')
             run.retry_at = time.monotonic() + RETRY_S
             return
         self._place = self._folder / name
         self.get_logger().info(f'Recording {name}')
-        self._add_run()
 
-    # The last one in a recording says which run it is
-    def _add_run(self):
-        self._add(RUN_TOPIC, String(data=json.dumps(
-            {'run_id': self._run.run_id, 'kind': self._run.kind})))
+    # Says in a recording which run it is of
+    def _name_run(self) -> String:
+        return String(data=json.dumps({'run_id': self._run.run_id, 'kind': self._run.kind}))
 
     def _look_after_run(self):
         now, run = time.monotonic(), self._run

@@ -81,6 +81,14 @@ def test_only_the_last_simulation_counts(tape):
     assert recording.places.tolist() == [[3.0, 7.0, 8.0, 0.0]]
 
 
+# Message at 2 s was late, and then the clock of the robot was set back by 0.5 s
+def test_a_clock_that_is_set_back_a_little_loses_only_that_part(tape):
+    for stamp_s, robot_s in [(1, 101), (2, 100.9), (3, 103), (4, 102.5), (5, 103.5)]:
+        tape.add_odometry(stamp_s, robot_s, 0.0)
+    recording = read_recording(tape.close())
+    assert recording.clock.tolist() == [[1.0, 101.0], [3.0, 103.0], [5.0, 103.5]]
+
+
 def test_both_clocks_go_on_outside_of_what_is_known():
     known, wanted = np.array([10.0, 20.0]), np.array([100.0, 105.0])
     found = convert(np.array([7.0, 10.0, 14.0, 20.0, 23.0]), known, wanted)
@@ -208,13 +216,18 @@ def test_a_run_without_a_proper_name_is_refused(tape, text):
         ('/cmd_vel', 'std_msgs/msg/Float32', {'data': 1.0}),
         ('/recorder/run', 'std_msgs/msg/String', {'data': '{"run_id": 5, "kind": "inspect"}'}),
         ('/recorder/run', 'std_msgs/msg/String', {'data': '[' * 100_000}),
-        ('/recorder/' + 'a' * 65 + '/compressed', 'std_msgs/msg/String', {'data': ''}),
-        ('/recorder/a\0/compressed', 'std_msgs/msg/String', {'data': ''}),
     ],
 )
 def test_messages_that_make_no_sense_are_refused(tape, topic, type_name, message):
     tape.add(topic, type_name, 1.0, message)
     with pytest.raises(ValueError, match='run_0.mcap'):
+        read_recording(tape.close())
+
+
+@pytest.mark.parametrize('name', ['a' * 65, 'a\0', ''])
+def test_wrong_names_of_cameras_are_refused(tape, name):
+    tape.add(f'/recorder/{name}/compressed', 'std_msgs/msg/String', 1.0, {'data': ''})
+    with pytest.raises(ValueError, match='^.{,70} is no name of a camera$'):
         read_recording(tape.close())
 
 
@@ -230,7 +243,7 @@ def test_a_message_that_is_too_short_is_refused(tape):
 def test_a_clock_that_went_back_is_refused(tape):
     tape.add_number('/recorder/cpu_percent', 5.0, 40.0)
     tape.add_number('/recorder/cpu_percent', 3.0, 40.0)
-    with pytest.raises(ValueError, match='clock of the computer went back'):
+    with pytest.raises(ValueError, match='^the clock of the computer went back in it$'):
         read_recording(tape.close())
 
 
