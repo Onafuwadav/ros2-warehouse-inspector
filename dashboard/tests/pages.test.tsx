@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { App } from '../src/App'
+import { App, Pages } from '../src/App'
 import type { RunSummary, Source, Task } from '../src/types'
 import {
   makeInspection,
@@ -12,7 +12,6 @@ import {
   makeRun,
   makeSource,
   makeTask,
-  stamp,
   warehouse,
 } from './data'
 
@@ -30,7 +29,7 @@ afterEach(() => {
 async function open(fields: Partial<Source> = {}, address = '') {
   window.location.hash = address
   const made = makeSource(fields)
-  render(<App backendUrl="" demo={made.source} />)
+  render(<Pages source={made.source} />)
   await screen.findByRole('navigation')
   if (!address) {
     await screen.findByText('Connecting to the backend')
@@ -320,7 +319,7 @@ test('start that failed can be tried again', async () => {
 
 test('nothing is said about the robot before it is known', async () => {
   const { source, send } = makeSource({ getTasks: () => new Promise(() => {}) })
-  render(<App backendUrl="" demo={source} />)
+  render(<Pages source={source} />)
   await screen.findByText('Connecting to the backend')
   act(() => send({ type: 'logged_in' }))
   expect(screen.getAllByText('Loading')).toHaveLength(2)
@@ -393,7 +392,7 @@ test('run that goes on is loaded again until it has ended', async () => {
   const events = ['FIRST', 'SECOND'].flatMap((code) => ended.events.map((e) => ({ ...e, code })))
   const { source } = makeSource({ getRun, getReports: async () => ({ ...ended, events }) })
   window.location.hash = '#/runs/run-1'
-  await act(async () => render(<App backendUrl="" demo={source} />))
+  await act(async () => render(<Pages source={source} />))
   expect(screen.getByRole('link', { name: 'watch it live' })).toBeTruthy()
   expect(document.querySelector('.robot')?.getAttribute('transform')).toContain('(3.000 0.000)')
   expect(document.querySelector('.events')?.textContent).toMatch(/second.*first/)
@@ -408,7 +407,7 @@ test('list of runs is kept up to date until it is left, also after a failure', a
   const getRuns = vi.fn(async () => [makeRun()])
   const { source } = makeSource({ getRuns })
   window.location.hash = '#/runs'
-  await act(async () => render(<App backendUrl="" demo={source} />))
+  await act(async () => render(<Pages source={source} />))
   expect(screen.getAllByRole('row')).toHaveLength(2)
   getRuns.mockRejectedValueOnce(new Error('The backend cannot be reached'))
   await act(async () => vi.advanceTimersByTime(10000))
@@ -432,7 +431,7 @@ test('run stays while it is loaded again after a failure', async () => {
   const getRun = vi.fn(async () => running)
   const { source } = makeSource({ getRun })
   window.location.hash = '#/runs/run-1'
-  await act(async () => render(<App backendUrl="" demo={source} />))
+  await act(async () => render(<Pages source={source} />))
   getRun.mockRejectedValueOnce(new Error('The backend cannot be reached'))
   await act(async () => vi.advanceTimersByTime(10000))
   getRun.mockReturnValueOnce(new Promise(() => {}))
@@ -474,20 +473,6 @@ test('run that does not exist is told', async () => {
     '#/runs/nothing',
   )
   expect((await screen.findByRole('alert')).textContent).toContain('Run not found')
-})
-
-test('demo takes no tasks', async () => {
-  await open({
-    readOnly: 'No tasks here',
-    getRuns: async () => [makeRun({ status: 'succeeded', ended_at: stamp(5) })],
-  })
-  // The recording ran at another time and speed
-  expect(await screen.findByRole('link', { name: 'inspect' })).toBeTruthy()
-  expect(document.querySelector('.line')?.textContent).toBe('inspectsucceeded')
-  expect(screen.getByText('No tasks here')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Send task' })).toBeNull()
-  fireEvent.pointerDown(findMap(), at(2, 1))
-  expect(document.querySelector('.goal')).toBeNull()
 })
 
 test('login is asked for, kept, and forgotten when logging out', async () => {
@@ -540,7 +525,7 @@ test('first page that takes long says that the backend may be starting up', asyn
   const wait = new Promise<void>((resolve) => (answer = resolve))
   const { source } = makeSource()
   const getRobots = async () => wait.then(() => source.getRobots())
-  await act(async () => render(<App backendUrl="" demo={{ ...source, getRobots }} />))
+  await act(async () => render(<Pages source={{ ...source, getRobots }} />))
   expect(screen.queryByText(/starting up/)).toBeNull()
   await act(async () => vi.advanceTimersByTime(4000))
   expect(screen.getByText(/starting up/)).toBeTruthy()

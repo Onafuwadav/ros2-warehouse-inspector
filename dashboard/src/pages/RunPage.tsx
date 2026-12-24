@@ -19,9 +19,11 @@ interface Props {
   source: Source
   warehouse: Warehouse
   runId: string
+  // Address of the page that replays it, if it was recorded
+  recording?: string
 }
 
-export function RunPage({ source, warehouse, runId }: Props) {
+export function RunPage({ source, warehouse, runId, recording }: Props) {
   const { value, error, retry } = useLoaded(
     async () => ({ run: await source.getRun(runId), reports: await source.getReports(runId) }),
     [source, runId],
@@ -67,6 +69,11 @@ export function RunPage({ source, warehouse, runId }: Props) {
         {run.status === 'running' && (
           <p>
             The robot is still on this run, <a href="#/">watch it live</a>.
+          </p>
+        )}
+        {recording && (
+          <p>
+            <a href={recording}>Watch it again</a> with the pictures of the robot's cameras.
           </p>
         )}
         <WarehouseMap

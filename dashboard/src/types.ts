@@ -169,10 +169,12 @@ export type LiveMessage =
   | Report<'delivery', Delivery>
   | Report<'event', RobotEvent>
 
-// Where the pages get their data from: a backend, or the demo
+// Where the pages get their data from: a backend, a recorded run or a simulation
 export interface Source {
-  // Why tasks cannot be sent, null if they can
-  readOnly: string | null
+  // Whether the robot takes no tasks
+  readOnly: boolean
+  // Time where the robot is (ms since 1970)
+  now(): number
   getWarehouse(): Promise<Warehouse>
   getRobots(): Promise<Robot[]>
   // All that have not ended, and the last ones that have

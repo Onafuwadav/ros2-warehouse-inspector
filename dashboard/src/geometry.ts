@@ -2,6 +2,12 @@
 
 import type { Place, Warehouse } from './types'
 
+// In the map, or as a robot sees it (m)
+export interface Point {
+  x: number
+  y: number
+}
+
 export interface Box {
   x: number
   y: number
@@ -52,7 +58,7 @@ export function drawWalls(map: Warehouse['map']): { path: string; box: Box } {
 }
 
 // Point on the screen, and where the drawing of box is on it -> map position (m)
-export function toMap(point: { x: number; y: number }, screen: Box, box: Box) {
+export function toMap(point: Point, screen: Box, box: Box): Point {
   return {
     x: box.x + ((point.x - screen.x) / screen.width) * box.width,
     y: -(box.y + ((point.y - screen.y) / screen.height) * box.height),

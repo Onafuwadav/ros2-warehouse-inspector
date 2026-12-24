@@ -11,5 +11,7 @@ const folder = (process.env.BASE_PATH ?? '').replace(/\/+$/, '')
 export default defineConfig({
   base: `${folder}/`,
   plugins: [react()],
+  // For three.js, which is loaded once the page is there
+  build: { chunkSizeWarningLimit: 600 },
   test: { environment: 'jsdom', include: ['tests/**/*.test.{ts,tsx}'] },
 })
