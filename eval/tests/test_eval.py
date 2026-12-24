@@ -1143,3 +1143,8 @@ def test_every_summary_fits_its_readme_table(tmp_path):
         'setups': [setup, dict(setup, setup='other', controller='new')]})
     assert 'old settings, no EKF | Nav2 | 5 | 1 | 13.5 | 12.7 | 1.9 | 4.9 | 0.2 |' in text
     assert '| other | new | 5 | 1 |' in text
+
+    model = {'model': 'small:4b', 'questions': 20, 'correct_pct': 95.0, 'confirmed_pct': 90.0,
+             'wrong_unmarked': 1, 'mean_lookups': 0.8, 'mean_s': 36.1, 'max_s': 55.4}
+    text = update_readme.assistant_body({'models': [model], 'answers': []})
+    assert '| small:4b | 20 | 95.0 | 90.0 | 1 | 0.8 | 36.1 | 55.4 |' in text

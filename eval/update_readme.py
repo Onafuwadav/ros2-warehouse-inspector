@@ -100,6 +100,17 @@ SETUP_NAMES = {
     'network': "**AMCL's new settings and the EKF**",
 }
 
+ASSISTANT_COLS = [
+    ('model', 'Model'),
+    ('questions', 'Questions'),
+    ('correct_pct', 'Correct (%)'),
+    ('confirmed_pct', 'Nothing marked as unconfirmed (%)'),
+    ('wrong_unmarked', 'Wrong and not marked'),
+    ('mean_lookups', 'Lookups per question'),
+    ('mean_s', 'Mean time (s)'),
+    ('max_s', 'Longest time (s)'),
+]
+
 # How the README names the scenarios of eval/run_deliveries.py
 SCENARIO_NAMES = {
     'get': 'Get from a named shelf',
@@ -164,6 +175,10 @@ def localization_body(metrics: dict) -> str:
         for r in metrics['setups']], LOCALIZATION_COLS)
 
 
+def assistant_body(metrics: dict) -> str:
+    return table(metrics['models'], ASSISTANT_COLS)
+
+
 # README marker name -> results file and the function that turns its metrics into Markdown
 SECTIONS = {
     'nav': ('nav_success', nav_body),
@@ -173,6 +188,7 @@ SECTIONS = {
     'deliveries': ('delivery_success', delivery_body),
     'learning': ('learning', learning_body),
     'localization': ('localization_error', localization_body),
+    'assistant': ('assistant', assistant_body),
 }
 
 

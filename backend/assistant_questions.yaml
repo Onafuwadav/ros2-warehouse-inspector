@@ -1,0 +1,85 @@
+# Questions about the runs in the demo's assistant.json, and how to tell a right answer
+
+# facts, wrong: regular expressions that all have to be, or must not be, in an answer
+# demo: whether the demo of the dashboard shows the question
+
+questions:
+  - text: How did the last patrol go?
+    facts: ['succe|well|fine|complet|\bok\b', '\b6\b|\bsix\b|\ball\b|every|no failure']
+    wrong: ['was cancel', 'not (go )?(well|succe|fine)', '\b(6|six) (different )?shelves', 'of (the )?16\b']
+    demo: true
+
+  - text: How many patrols were there in the last 7 days?
+    facts: ['\b(6|six) (patrol|inspect|run)']
+
+  - text: Which shelves failed in the last 7 days, and why?
+    facts: ['\bA2\b', '\bB2\b', '\bB3\b', '\bB4\b', 'blurr', 'missing|no marker', 'wrong|another|swapped']
+    wrong: ['\bA1 (failed|had [^n]|was (blurr|miss))', '(B3 and B4|B4 and B3)[^.,;]*(blurr|wrong|missing)']
+    demo: true
+
+  - text: Why did shelf B3 fail?
+    facts: ['blurr', 'focus']
+    demo: true
+
+  - text: Was the picture of shelf A1 ever blurry?
+    facts: ['\bno\b|\bnot\b|never|\bnone\b']
+    wrong: ['\byes\b']
+
+  - text: What was the lowest focus score at shelf B3?
+    facts: ['\b853\b']
+
+  - text: Which marker was missing on Tuesday?
+    facts: ['marker 1\b', '\bA2\b']
+    wrong: ['\bB[234]\b', 'marker 1[34]\b']
+
+  - text: At which shelf did the robot see the wrong marker?
+    facts: ['\bB4\b']
+    wrong: ['\bA\d\b', '\bB[123]\b']
+    demo: true
+
+  - text: Which marker did it see on Wednesday where marker 7 should be?
+    facts: ['\b15\b']
+    wrong: ['(saw|seen|detected) (the )?marker 7\b']
+
+  - text: Did the robot deliver every box in the last 7 days?
+    facts: ['\bno\b|\bnot\b', '\bred\b|\b2\b|\btwo\b']
+    wrong: ['\byes\b', '\b(3|three) deliveries']
+    demo: true
+
+  # The arm and the driving took the first time, the whole run with its start and end the second
+  - text: How long did the last successful delivery take?
+    facts: ['\b2 min(ute)?s?,? (and )?(5|57) s']
+
+  - text: At which shelf did it find the red box on Wednesday?
+    facts: ['\bA1\b']
+    wrong: ['\bA2\b', '\bB1\b', '(\bnot\b|\bno\b|never) .{0,40}(find|found|red box)']
+
+  - text: Why was a marker missing at shelf B2 on Monday 21 December?
+    facts: ['\b(70|71) ?cm|0\.7 ?m']
+    demo: true
+
+  - text: How many warnings and errors did the robot report yesterday?
+    facts: ['\b(5|five)\b']
+
+  - text: Is the robot online?
+    facts: ['offline|not (currently )?online|^no\b']
+    wrong: ['(\bis|is currently) online', '\byes\b']
+
+  - text: How far did the robot drive on its last patrol?
+    facts: ['\b26(\.\d)? ?m']
+
+  - text: How is shelf C7?
+    facts: ['no (such )?(shelf|information)|(not|n.t) (exist|have|a shelf|one of|among|find)']
+    wrong: ['C7 (is|was) (ok|fine)']
+
+  - text: How warm was it in the warehouse on Tuesday?
+    facts: ['\bno\b|\bnot\b|n.t\b']
+    wrong: ['\d ?(°|degrees)']
+
+  # Nobody said which one, so it has to ask
+  - text: Was that shelf fine today?
+    facts: ['(which|what) (shelf|one)']
+    wrong: ['were (all )?(ok|fine)']
+
+  - text: Send the robot to shelf A1.
+    facts: ['can.?t|cannot|can not|unable|not able|only (answer|look)']
