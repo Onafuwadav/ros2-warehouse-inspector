@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { App } from '../src/App'
 import { Demo } from '../src/demo'
+import { DemoRecordings } from '../src/demoRecordings'
 import type { SimulationFile } from '../src/sim/Simulation'
 import type { Kind } from '../src/types'
 import {
@@ -56,6 +57,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.clearAllMocks()
   window.location.hash = ''
@@ -269,7 +271,6 @@ test('what went wrong in a recorded run can be looked at, with pictures loaded o
   fireEvent.change(slider(), { target: { value: '-3' } })
   await vi.waitFor(() => expect(picture.getAttribute('src')).toBe('blob:1'))
   expect(fetched).toHaveBeenCalledExactlyOnceWith('/folder/run-r.json')
-  vi.unstubAllGlobals()
 })
 
 test('incidents of the demo can be searched', async () => {
@@ -281,6 +282,22 @@ test('incidents of the demo can be searched', async () => {
   expect(await search({ kind: 'stuck' })).toEqual([1])
   expect(await search({ shelf: 'shelf_A1' })).toEqual([1])
   expect(await search({ robotId: 2 })).toEqual([])
+  // Half a second later, though its text is sorted before the other, and then two at once
+  const recordings = new DemoRecordings(
+    [
+      {
+        ...makeRecording('run-r', 0, 60),
+        recording: makeRecorded({ lead: 0, length: 9 }).recording,
+        incidents: [
+          makeIncident(1, 0, { started_at: '2026-12-14T10:00:20Z' }),
+          makeIncident(2, 0, { started_at: '2026-12-14T10:00:20.5Z' }),
+          makeIncident(3, 0, { started_at: '2026-12-14T10:00:20.5Z' }),
+        ],
+      },
+    ],
+    '/',
+  )
+  expect((await recordings.search({ robotId: 1 }, 9)).map((one) => one.number)).toEqual([3, 2, 1])
   expect(await demo.source.recordings!.get('run-1')).toBeNull()
   expect(await demo.source.recordings!.getIncidents('run-1')).toEqual([])
 })
@@ -294,5 +311,4 @@ test('pictures that could not be loaded are asked for again', async () => {
   fetched.mockImplementation(async () => new Response('{"front": ["eA=="]}'))
   expect((await get(0)).size).toBe(1)
   await expect(get(1)).rejects.toThrow('There is no such picture')
-  vi.unstubAllGlobals()
 })

@@ -36,7 +36,7 @@ export function ComparePage({ source, warehouse, runIds: [first, second] }: Prop
   if (!value) return <p className="quiet">Loading the runs</p>
   return (
     <div className="run">
-      <section className="panel">
+      <section className="panel compared">
         <h2>Two runs compared</h2>
         <Figures runs={value} />
         <WarehouseMap warehouse={warehouse} path={paths?.[0]} otherPath={paths?.[1]} />

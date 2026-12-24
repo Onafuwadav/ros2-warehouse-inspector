@@ -4,7 +4,9 @@ import type { Pose, Signal } from './types'
 
 // A value older than this says nothing about the moment (s)
 const OLDEST_S = 2.5
-// Marks below the time axis, as close as there are at most so many
+// Stamps are read as whole milliseconds, so a moment can be just before the value that began it (s)
+const ROUNDING_S = 0.002
+// Most marks below the time axis
 const MOST_MARKS = 8
 const MARK_STEPS_S = [5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600]
 
@@ -19,9 +21,12 @@ export function lastUpTo(numbers: number[], limit: number): number {
   return low - 1
 }
 
+// stamps in rising order and a time (s) -> index of the last one at that time, -1 if there is none
+export const lastAt = (stamps: number[], time: number) => lastUpTo(stamps, time + ROUNDING_S)
+
 // time (s) -> value measured last, undefined if that is too long ago
 export function valueAt({ stamps, values }: Signal, time: number): number | undefined {
-  const index = lastUpTo(stamps, time)
+  const index = lastAt(stamps, time)
   return index >= 0 && time - stamps[index]! <= OLDEST_S ? values[index] : undefined
 }
 
@@ -37,18 +42,21 @@ export interface Range {
   end: number
 }
 
+// time (s) -> the same, or the nearest one that is shown
+export const clamp = ({ start, end }: Range, time: number) => Math.min(Math.max(time, start), end)
+
 // The drawing is this large, whatever its size on the screen
 export const DRAWING = { width: 1000, height: 100 }
 
 // signal, value at the top, and what of its own time is shown -> line for an SVG path
-// It is broken where nothing was measured for a while
+// It is broken where nothing was measured for a while, and driving back goes up like driving on
 export function drawLine({ stamps, values }: Signal, highest: number, { start, end }: Range) {
   let last = Number.NEGATIVE_INFINITY
   const parts: string[] = []
   for (const [i, stamp] of stamps.entries()) {
     if (stamp < start || stamp > end) continue
     const x = ((stamp - start) / (end - start)) * DRAWING.width
-    const height = Math.min(Math.max(values[i]! / highest, 0), 1)
+    const height = Math.min(Math.abs(values[i]!) / highest, 1)
     parts.push(
       `${stamp - last > OLDEST_S ? 'M' : 'L'}${x.toFixed(1)} ${((1 - height) * DRAWING.height).toFixed(1)}`,
     )
@@ -60,7 +68,7 @@ export function drawLine({ stamps, values }: Signal, highest: number, { start, e
 // -> round times for the marks below it (s)
 export function chooseMarks({ start, end }: Range): number[] {
   const step =
-    MARK_STEPS_S.find((choice) => (end - start) / choice <= MOST_MARKS) ?? MARK_STEPS_S.at(-1)!
+    MARK_STEPS_S.find((choice) => (end - start) / choice < MOST_MARKS) ?? MARK_STEPS_S.at(-1)!
   const marks: number[] = []
   for (let mark = Math.ceil(start / step) * step; mark <= end; mark += step) marks.push(mark)
   return marks

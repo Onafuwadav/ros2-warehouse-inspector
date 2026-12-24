@@ -3,6 +3,7 @@
 import base64
 import datetime as dt
 import json
+import pathlib
 import subprocess
 import sys
 
@@ -105,6 +106,37 @@ def test_a_run_that_was_not_recorded_leaves_the_demo_as_it_was(export, tmp_path)
     with pytest.raises(SystemExit, match='has no recording'):
         export(MOVE)
     assert json.loads((tmp_path / 'recordings.json').read_text())['runs'] == before
+
+
+def test_an_export_that_fails_leaves_the_demo_as_it_was(export, tmp_path, monkeypatch):
+    export(PATROL)
+    before = {path: path.read_bytes() for path in tmp_path.glob('*.json')}
+    write = pathlib.Path.write_text
+
+    def fail(path, text):
+        if path.name == 'recordings.tmp':
+            raise OSError('no room left')
+        return write(path, text)
+
+    monkeypatch.setattr(pathlib.Path, 'write_text', fail)
+    with pytest.raises(OSError, match='no room'):
+        export(OLD_PATROL)
+    assert {path: path.read_bytes() for path in tmp_path.glob('*.json')} == before
+    assert not list(tmp_path.glob('*.tmp'))
+
+
+@pytest.mark.parametrize(
+    'runs, why',
+    [
+        ([PATROL, f'{PATROL}=2026-12-14T10:00'], 'only be named once'),
+        ([f'{PATROL}=2026-12-24T18:00'], 'have to end before 2026-12-24 18:00'),
+    ],
+)
+def test_runs_that_the_assistant_cannot_use_are_refused(export, tmp_path, capsys, runs, why):
+    with pytest.raises(SystemExit):
+        export(*runs)
+    assert why in capsys.readouterr().err
+    assert not (tmp_path / 'recordings.json').exists()
 
 
 def test_recordings_of_the_demo_are_up_to_date():

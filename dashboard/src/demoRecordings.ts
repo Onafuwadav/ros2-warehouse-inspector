@@ -29,12 +29,18 @@ export class DemoRecordings implements Recordings {
   get = async (runId: string) => this.find(runId)?.recording ?? null
   getIncidents = async (runId: string) => this.find(runId)?.incidents ?? []
 
+  // In the same order as the backend
   search = async ({ robotId, kind, shelf }: IncidentFilter, limit: number) =>
     this.runs
       .filter(({ run }) => run.robot_id === robotId)
       .flatMap(({ incidents }) => incidents)
       .filter((one) => (!kind || one.kind === kind) && (!shelf || one.shelf === shelf))
-      .sort((a, b) => b.started_at.localeCompare(a.started_at))
+      .sort(
+        (a, b) =>
+          Date.parse(b.started_at) - Date.parse(a.started_at) ||
+          a.run_id.localeCompare(b.run_id) ||
+          b.number - a.number,
+      )
       .slice(0, limit)
 
   getPicture = async (runId: string, camera: CameraName, number: number) => {

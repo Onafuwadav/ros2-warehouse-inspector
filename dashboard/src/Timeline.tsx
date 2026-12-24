@@ -2,10 +2,19 @@
 
 // Times count from the start of a run (s), and are negative for what was recorded before it
 
-import { memo, type PointerEvent, useMemo } from 'react'
+import { type KeyboardEvent, memo, type PointerEvent, useMemo } from 'react'
 import { fixed, INCIDENTS } from './format'
 import { leadOf, type Recorded, rangeOf, timeOf } from './recorded'
-import { chooseMarks, chooseRows, clockTime, DRAWING, drawLine, type Range, valueAt } from './timeline'
+import {
+  chooseMarks,
+  chooseRows,
+  clamp,
+  clockTime,
+  DRAWING,
+  drawLine,
+  type Range,
+  valueAt,
+} from './timeline'
 import type { Signal, SignalName } from './types'
 
 interface Plot {
@@ -59,11 +68,23 @@ const PLOTS: Plot[] = [
   },
 ]
 
-// Height of a row of incidents, and the least part of the whole width that one takes
+// Height of a row of incidents, and the least part of the whole width that one takes on a phone
 const ROW_REM = 1.4
-const LEAST_SHARE = 0.012
+const LEAST_SHARE = 0.03
 // One that takes less of it has no room for its name
 const NAMED_SHARE = 0.06
+
+// How far each key moves the moment (s)
+const KEYS: Record<string, number> = {
+  ArrowLeft: -0.5,
+  ArrowDown: -0.5,
+  ArrowRight: 0.5,
+  ArrowUp: 0.5,
+  PageDown: -10,
+  PageUp: 10,
+  Home: Number.NEGATIVE_INFINITY,
+  End: Number.POSITIVE_INFINITY,
+}
 
 const placeIn = ({ start, end }: Range, time: number) => `${(100 * (time - start)) / (end - start)}%`
 
@@ -73,13 +94,19 @@ interface Props {
   onTime: (time: number) => void
 }
 
-export function Timeline({ runs, time, onTime }: Props) {
+export function Timeline({ runs, time: wanted, onTime }: Props) {
   const range = useMemo(() => rangeOf(runs), [runs])
   const { start, end } = range
+  const time = clamp(range, wanted)
   const pick = (event: PointerEvent<HTMLDivElement>) => {
     const { left, width } = event.currentTarget.getBoundingClientRect()
-    const share = Math.min(Math.max((event.clientX - left) / width, 0), 1)
-    onTime(start + share * (end - start))
+    onTime(clamp(range, start + ((event.clientX - left) / width) * (end - start)))
+  }
+  const move = (event: KeyboardEvent) => {
+    const by = KEYS[event.key]
+    if (by === undefined || event.ctrlKey || event.metaKey || event.altKey) return
+    event.preventDefault()
+    onTime(clamp(range, time + by))
   }
   return (
     <div className="timeline">
@@ -89,12 +116,20 @@ export function Timeline({ runs, time, onTime }: Props) {
         aria-valuetext={clockTime(time)}
         min={start}
         max={end}
-        step={0.5}
+        // Any moment, since with steps the end could not be reached
+        step="any"
         value={time}
+        onKeyDown={move}
         onChange={(e) => onTime(Number(e.target.value))}
       />
       {runs.map((run, i) => (
-        <Strip key={i} run={run} range={range} onTime={onTime} />
+        <Strip
+          key={i}
+          run={run}
+          look={i === 0 ? 'first' : 'second'}
+          range={range}
+          onTime={onTime}
+        />
       ))}
       <div
         className="plots"
@@ -121,20 +156,27 @@ export function Timeline({ runs, time, onTime }: Props) {
 
 interface StripProps {
   run: Recorded
+  look: string
   range: Range
   onTime: (time: number) => void
 }
 
 // The incidents of a run, each as long as it took
-function Strip({ run, range, onTime }: StripProps) {
-  if (run.incidents.length === 0) return null
+function Strip({ run, look, range, onTime }: StripProps) {
+  const isEmpty = run.incidents.length === 0
+  const owner = run.name && (
+    <span className={`owner ${look}`}>
+      {isEmpty ? 'No incidents' : 'Incidents'} of {run.name}
+    </span>
+  )
+  if (isEmpty) return owner
   const parts = run.incidents.map(({ started_at, ended_at }) => ({
     start: timeOf(run, started_at),
     end: timeOf(run, ended_at),
   }))
   const length = range.end - range.start
   const rows = chooseRows(parts, LEAST_SHARE * length)
-  return (
+  const strip = (
     <div
       className="strip"
       role="group"
@@ -163,6 +205,12 @@ function Strip({ run, range, onTime }: StripProps) {
       })}
     </div>
   )
+  return (
+    <>
+      {owner}
+      {strip}
+    </>
+  )
 }
 
 interface PlotFigureProps {
@@ -186,7 +234,8 @@ function PlotFigure({ plot, runs, range, time }: PlotFigureProps) {
   )
   if (drawn.length === 0) return null
   const highest =
-    plot.highest ?? drawn.reduce((most, { signal }) => Math.max(most, ...signal.values), 1)
+    plot.highest ??
+    drawn.reduce((most, { signal }) => signal.values.reduce((a, b) => Math.max(a, b), most), 1)
   const cursor = ((time - range.start) / (range.end - range.start)) * DRAWING.width
   const show = (value: number) => `${fixed(value * plot.factor, plot.digits)}${plot.unit}`
   return (

@@ -1,6 +1,6 @@
 // The pages about recorded runs and their incidents, as someone uses them
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { Pages } from '../src/App'
@@ -46,6 +46,7 @@ function open(address: string, recordings = makeRecordings(), fields = {}) {
 const robotX = () =>
   Number(/translate\((\S+)/.exec(document.querySelector('.robot')?.getAttribute('transform') ?? '')?.[1])
 
+const slider = () => screen.getByRole<HTMLInputElement>('slider', { name: 'Time in the run' })
 const findSlider = () => screen.findByRole<HTMLInputElement>('slider', { name: 'Time in the run' })
 
 test('a recorded run opens at its first incident, and shows map, values and picture of it', async () => {
@@ -72,6 +73,28 @@ test('one slider moves the robot, the values and the picture', async () => {
   expect(robotX()).toBe(1)
   const picture = await screen.findByRole('img', { name: 'Picture of the front camera' })
   await waitFor(() => expect(picture.getAttribute('src')).toBe('blob:1'))
+  // Pictures that are no longer shown give back their memory
+  fireEvent.change(slider(), { target: { value: '9' } })
+  await waitFor(() => expect(picture.getAttribute('src')).toBe('blob:2'))
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:1')
+  cleanup()
+  expect(URL.revokeObjectURL).toHaveBeenLastCalledWith('blob:2')
+})
+
+test.each([
+  ['{ArrowRight}', '20.5'],
+  ['{ArrowDown}', '19.5'],
+  ['{PageUp}', '30'],
+  ['{End}', '40'],
+  ['{Home}', '-10'],
+  ['{Home}{ArrowLeft}', '-10'],
+  ['x', '20'],
+])('the keys %s move the moment', async (keys, value) => {
+  const { user } = open('#/runs/run-1')
+  const input = await findSlider()
+  act(() => input.focus())
+  await user.keyboard(keys)
+  expect(input.value).toBe(value)
 })
 
 test('a press on the plots goes to that moment', async () => {
@@ -108,6 +131,8 @@ test.each([
   // Not in the recording, or not a time
   [stamp(4000), '40'],
   ['soon', '0'],
+  // Empty, so at the first incident
+  ['', '20'],
 ])('the address can name the moment %s', async (at, value) => {
   open(`#/runs/run-1?at=${encodeURIComponent(at)}`)
   expect((await findSlider()).value).toBe(value)
@@ -159,6 +184,30 @@ test('more incidents are shown when asked for', async () => {
   expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
 })
 
+test('incidents of another kind are not shown while the wanted ones are loaded', async () => {
+  let answer: (found: typeof incidents) => void = () => undefined
+  const search = vi.fn(async ({ kind }) => {
+    if (kind === 'stuck') return []
+    if (kind === 'too_close') throw new Error('The backend cannot be reached')
+    return new Promise<typeof incidents>((resolve) => {
+      answer = resolve
+    })
+  })
+  const { user } = open('#/incidents', makeRecordings({ search }))
+  const what = await screen.findByLabelText('What')
+  await waitFor(() => expect(search).toHaveBeenCalled())
+  await act(async () => answer(incidents))
+  await screen.findByText('It turned')
+  await user.selectOptions(what, 'Too close')
+  await screen.findByText('The backend cannot be reached')
+  expect(screen.queryByText('It turned')).toBeNull()
+  await user.selectOptions(what, 'Stuck')
+  await screen.findByText('There is no such incident.')
+  await user.selectOptions(what, 'Everything')
+  expect(screen.queryByText(/No incident was found/)).toBeNull()
+  await screen.findByText('Loading the incidents')
+})
+
 test('without incidents the page says so', async () => {
   const { user } = open('#/incidents', makeRecordings({ search: async () => [] }))
   await screen.findByText(/No incident was found in a recorded run yet/)
@@ -176,8 +225,18 @@ test('a run is compared with another one of the same kind', async () => {
   const { user } = open('#/runs/run-1', makeRecordings(), { getRuns: async () => runs })
   const choice = await screen.findByLabelText('Compare with')
   expect(within(choice).getAllByRole('option')).toHaveLength(2)
+  const go = screen.getByRole<HTMLButtonElement>('button', { name: 'Compare' })
+  expect(go.disabled).toBe(true)
   await user.selectOptions(choice, 'run-2')
+  expect(window.location.hash).toBe('#/runs/run-1')
+  await user.click(go)
   expect(window.location.hash).toBe('#/compare/run-1/run-2')
+})
+
+test('the page says why there is nothing to compare with', async () => {
+  const getRuns = () => Promise.reject(new Error('The backend cannot be reached'))
+  open('#/runs/run-1', makeRecordings(), { getRuns })
+  await screen.findByText('The backend cannot be reached')
 })
 
 test('two runs are shown next to each other', async () => {
@@ -211,6 +270,8 @@ test('two runs are shown next to each other', async () => {
     ['shelf A1', '0', '✓ read', '? missing', 'no'],
     ['shelf B1', '4', 'not inspected', '✓ read', 'no'],
   ])
+  expect(screen.getByText('Incidents of run A')).toBeTruthy()
+  expect(screen.getByText('No incidents of run B')).toBeTruthy()
   // Both begin at the same place, though their recordings do not
   expect(screen.getAllByText('run A')[0]?.textContent).toBe('run A 0.10 m/s')
   expect(screen.getAllByText('run B')[0]?.textContent).toBe('run B 0.05 m/s')

@@ -15,7 +15,7 @@ import {
 import { RecordedPicture } from '../RecordedPicture'
 import { leadOf, loadRun, type Recorded, rangeOf, timeOf } from '../recorded'
 import { Timeline } from '../Timeline'
-import { clockTime, poseAt } from '../timeline'
+import { clamp, clockTime, poseAt } from '../timeline'
 import type { CameraName, Place, Reports, RunSummary, Source, Warehouse } from '../types'
 import { WarehouseMap } from '../WarehouseMap'
 
@@ -128,31 +128,40 @@ const MOST_RUNS = 50
 
 // Goes to the page that compares this run with another one of the same kind
 function CompareWith({ source, run }: { source: Source; run: RunSummary }) {
-  const { value: runs } = useLoaded(
+  const [other, setOther] = useState('')
+  const { value: runs, error, retry } = useLoaded(
     () => source.getRuns(run.robot_id, MOST_RUNS),
     [source, run.robot_id],
   )
   const others = runs?.filter(
     ({ id, kind, status }) => id !== run.id && kind === run.kind && status !== 'running',
   )
+  if (error) return <Problem onRetry={retry}>{error}</Problem>
   if (!others?.length) return null
+  // Not as soon as one is chosen, since arrow keys choose one after the other
   return (
-    <label className="compare">
-      Compare with
-      <select
-        value=""
-        onChange={(e) => {
-          window.location.hash = `#/compare/${run.id}/${e.target.value}`
-        }}
-      >
-        <option value="">Choose another run</option>
-        {others.map(({ id, started_at, status }) => (
-          <option key={id} value={id}>
-            {date(started_at)}, {words(status)}
-          </option>
-        ))}
-      </select>
-    </label>
+    <form
+      className="compare"
+      onSubmit={(e) => {
+        e.preventDefault()
+        window.location.hash = `#/compare/${run.id}/${other}`
+      }}
+    >
+      <label>
+        Compare with
+        <select value={other} onChange={(e) => setOther(e.target.value)}>
+          <option value="">Choose another run</option>
+          {others.map(({ id, started_at, status }) => (
+            <option key={id} value={id}>
+              {date(started_at)}, {words(status)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button type="submit" disabled={!other}>
+        Compare
+      </button>
+    </form>
   )
 }
 
@@ -178,10 +187,9 @@ function RecordedRun({
 }: RecordedRunProps) {
   const { recording, incidents, began } = recorded
   const [time, setTime] = useState(() => {
-    const { start, end } = rangeOf([recorded])
-    const first = at ?? incidents[0]?.started_at
+    const first = at || incidents[0]?.started_at
     const wanted = first ? timeOf(recorded, first) : 0
-    return Number.isFinite(wanted) ? Math.min(Math.max(wanted, start), end) : 0
+    return Number.isFinite(wanted) ? clamp(rangeOf([recorded]), wanted) : 0
   })
   const runs = useMemo(() => [recorded], [recorded])
   const stamps = useMemo(() => reports.poses.map(({ stamp }) => Date.parse(stamp)), [reports])

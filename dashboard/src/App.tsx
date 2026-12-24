@@ -174,7 +174,12 @@ export function Pages({ source, demo, onLogOut }: PagesProps) {
           />
         )}
         {value && isCompared && runId && otherId && (
-          <ComparePage source={source} warehouse={value.warehouse} runIds={[runId, otherId]} />
+          <ComparePage
+            key={address}
+            source={source}
+            warehouse={value.warehouse}
+            runIds={[runId, otherId]}
+          />
         )}
         {value && robot !== undefined && isIncidents && source.recordings && (
           <IncidentsPage

@@ -19,12 +19,17 @@ export function IncidentsPage({ recordings, robotId, shelves }: Props) {
   const [shelf, setShelf] = useState('')
   const [limit, setLimit] = useState(STEP)
   // One more shows whether there are more
-  const { value: incidents, error, retry } = useLoaded(
-    () =>
-      recordings.search({ robotId, kind: kind || undefined, shelf: shelf || undefined }, limit + 1),
+  const { value, error, retry } = useLoaded(
+    async () => {
+      const filter = { robotId, kind: kind || undefined, shelf: shelf || undefined }
+      return { kind, shelf, incidents: await recordings.search(filter, limit + 1) }
+    },
     [recordings, robotId, kind, shelf, limit],
+    // While more of the same ones are loaded
     { keeps: true },
   )
+  const isWanted = value?.kind === kind && value.shelf === shelf
+  const incidents = isWanted ? value.incidents : undefined
   return (
     <section className="panel">
       <h2>Incidents</h2>

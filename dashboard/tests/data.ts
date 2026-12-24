@@ -176,7 +176,7 @@ interface Recorded {
   incidents?: Incident[]
 }
 
-// A run that began at noon, in which the values of each signal rise by one a second
+// A run that began at noon, in which the signals rise by 0.01 a second, asked_speed by 0.02
 export function makeRecorded({ lead, length, incidents = [] }: Recorded) {
   const stamps = Array.from({ length: length + 1 }, (_, i) => i)
   const signal = (factor: number) => ({ stamps, values: stamps.map((s) => factor * s) })

@@ -1,7 +1,7 @@
 // Picture that a camera of the robot took last before a moment of a recorded run
 
 import { useEffect, useState } from 'react'
-import { lastUpTo } from './timeline'
+import { lastAt } from './timeline'
 import type { CameraName, Recordings } from './types'
 
 // Pictures that are passed quickly while someone drags the cursor are not loaded (ms)
@@ -18,7 +18,7 @@ interface Props {
 
 export function RecordedPicture({ recordings, runId, camera, stamps, time }: Props) {
   // The first one is shown before it was taken too
-  const number = Math.max(0, lastUpTo(stamps, time))
+  const number = Math.max(0, lastAt(stamps, time))
   const [url, setUrl] = useState('')
   const [problem, setProblem] = useState('')
   useEffect(() => {

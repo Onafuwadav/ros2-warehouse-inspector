@@ -11,7 +11,7 @@
   --quiet: light-dark(#5c6068, #a2a5ab);
   --accent: light-dark(#1b6fce, #56a2f3);
   /* Of the second run where two are compared */
-  --other: light-dark(#f47230, #e76624);
+  --other: light-dark(#c4500f, #e76624);
   --walls: light-dark(#474b52, #b4b8bf);
   --good: #0aac23;
   --warning: #fbb315;
@@ -131,7 +131,19 @@ main {
 }
 
 .compare {
-  max-width: 18rem;
+  display: flex;
+  align-items: end;
+  gap: 0.6rem;
+}
+.compare label {
+  flex: 0 1 18rem;
+}
+/* Long lists of incidents would make the page wider than a phone */
+.compared {
+  grid-template-columns: minmax(0, 1fr);
+}
+.compared td {
+  white-space: normal;
 }
 .moment {
   display: grid;
@@ -140,7 +152,7 @@ main {
   align-items: start;
 }
 /* As wide as they need to be */
-.filters {
+.fields.filters {
   grid-template-columns: repeat(auto-fit, minmax(5.5rem, 14rem));
 }
 .moment .camera {
@@ -165,6 +177,10 @@ main {
 }
 .strip {
   position: relative;
+}
+.owner {
+  font-size: 0.85rem;
+  color: var(--quiet);
 }
 .strip button {
   position: absolute;
@@ -229,8 +245,14 @@ main {
 .behind {
   --look: var(--edge);
 }
+/* So that the two do not only differ by their colour */
+.plots path.second,
+.path.other {
+  stroke-dasharray: 7 4;
+}
 /* The colour of the line next to its name */
 .plots figcaption :is(.first, .second, .behind)::before,
+.owner:is(.first, .second)::before,
 th :is(.first, .second)::before {
   content: '';
   display: inline-block;
@@ -239,6 +261,11 @@ th :is(.first, .second)::before {
   margin-right: 0.35rem;
   vertical-align: middle;
   background: var(--look);
+}
+.plots figcaption .second::before,
+.owner.second::before,
+th .second::before {
+  background: repeating-linear-gradient(90deg, var(--look) 0 5px, transparent 5px 8px);
 }
 .cursor {
   stroke: var(--text);
@@ -557,11 +584,7 @@ button:disabled {
 .lookups dl {
   grid-template-columns: minmax(0, 1fr);
 }
-.question h3 {
-  margin: 0;
-  font-size: 0.95rem;
-}
-h2::first-letter {
+.question h2::first-letter {
   text-transform: none;
 }
 .question.shown {
@@ -695,9 +718,11 @@ h2::first-letter {
 }
 .path.other {
   stroke: var(--other);
+  stroke-opacity: 1;
 }
 .spot path {
-  fill: var(--critical);
+  /* Dark enough for the white sign on it */
+  fill: color-mix(in srgb, var(--critical) 90%, #000000);
   stroke: var(--panel);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;

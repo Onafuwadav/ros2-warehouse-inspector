@@ -34,6 +34,12 @@ test('a value counts until the next one, but not for long', () => {
   ])
 })
 
+// Stamps lose what is below a millisecond when they are read
+test('a value counts from the moment that it was measured', () => {
+  const signal = { stamps: [1, 2.0009], values: [0.1, 0.2] }
+  expect([1.99, 2].map((time) => valueAt(signal, time))).toEqual([0.1, 0.2])
+})
+
 test('the robot stands at its first place before that was reported', () => {
   const poses = [makePose(10, 1), makePose(20, 2)]
   const stamps = poses.map(({ stamp }) => Date.parse(stamp))
@@ -45,7 +51,7 @@ test('the robot stands at its first place before that was reported', () => {
 test('a line fills the drawing and breaks where nothing was measured', () => {
   const signal = { stamps: [-1, 0, 1, 2, 9, 10, 11], values: [5, 0, 1, 2, 4, -1, 5] }
   expect(drawLine(signal, 2, { start: 0, end: 10 })).toBe(
-    'M0.0 100.0L100.0 50.0L200.0 0.0M900.0 0.0L1000.0 100.0',
+    'M0.0 100.0L100.0 50.0L200.0 0.0M900.0 0.0L1000.0 50.0',
   )
 })
 
@@ -59,6 +65,8 @@ test('marks are at round times', () => {
     '4:00',
     '5:00',
   ])
+  // Never more than 8
+  expect(chooseMarks({ start: 0, end: 80 })).toEqual([0, 15, 30, 45, 60, 75])
   // Longer than any step is meant for
   expect(chooseMarks({ start: 1, end: 36_000 })).toHaveLength(10)
 })

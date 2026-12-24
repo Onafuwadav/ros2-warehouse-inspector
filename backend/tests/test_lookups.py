@@ -518,6 +518,7 @@ def test_incidents_are_listed_with_their_moment(find, incidents):
     assert found == {
         'source': '[1]',
         'recorded_runs': 1,
+        'runs_not_recorded': '1, whether they had incidents is not known',
         'incidents': 2,
         'by_kind': {'recovery': 1, 'stuck': 1},
         'newest_first': [
@@ -558,8 +559,49 @@ def test_incidents_can_be_chosen(find, incidents, arguments, kinds, count, label
 def test_a_recorded_run_is_told_with_its_incidents(find, incidents):
     found, _ = find('get_run', kind='inspect')
     assert [one['kind'] for one in found['incidents_in_recording']] == ['recovery', 'stuck']
-    # Nothing is known of a run that was not recorded
-    assert 'incidents_in_recording' not in find('get_run', run=str(OLD_PATROL))[0]
+    assert found['incidents_by_kind'] == {'recovery': 1, 'stuck': 1}
+    assert 'recording' not in found
+    unknown, _ = find('get_run', run=str(OLD_PATROL))
+    assert unknown['incidents_in_recording'] == 'not known, since this run was not recorded'
+    assert 'incidents_by_kind' not in unknown
+
+
+def test_a_run_says_if_there_is_more_than_it_lists(find, settings, incidents):
+    rows = [
+        {
+            **{'run_id': PATROL, 'number': number, 'kind': 'recovery', 'shelf': None},
+            **{'started_at': at(30, 9, 3), 'ended_at': at(30, 9, 3)},
+            **{'x': None, 'y': None, 'detail': ''},
+        }
+        for number in range(3, 28)
+    ]
+    run_sql(settings, insert(Incident).values(rows), update(Recording).values(is_cut_off=True))
+    found, _ = find('get_run', kind='inspect')
+    assert len(found['incidents_in_recording']) == lookups.MOST_ROWS
+    assert found['incidents_by_kind'] == {'recovery': 26, 'stuck': 1}
+    assert found['recording'].startswith('ends before the run did')
+
+
+# The patrol of the 30th is given a recording that began before midnight
+def test_a_recording_counts_on_each_day_that_it_was_on(find, settings, incidents):
+    start = dt.datetime(2026, 3, 29, 23, 58, tzinfo=at(30, 9).tzinfo)
+    run_sql(
+        settings,
+        update(Recording).where(Recording.run_id == PATROL).values(started_at=start),
+        update(Incident).where(Incident.run_id == PATROL).values(started_at=start),
+    )
+    counts = {
+        day: find('list_incidents', day=f'2026-03-{day}')[0]['recorded_runs']
+        for day in (28, 29, 30, 31)
+    }
+    assert counts == {28: 0, 29: 2, 30: 1, 31: 0}
+
+
+def test_incidents_tell_how_many_runs_were_not_recorded(find):
+    found, _ = find('list_incidents')
+    count = find('list_runs')[0]['found']
+    assert (found['recorded_runs'], found['incidents']) == (0, 0)
+    assert found['runs_not_recorded'].startswith(f'{count}, ')
 
 
 def test_the_assistant_knows_every_kind_of_incident():

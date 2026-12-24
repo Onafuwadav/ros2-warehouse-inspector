@@ -88,5 +88,7 @@ export class Demo {
   }
 
   private listNewest = (recordings: Recording[]) =>
-    recordings.map(({ run }) => run).sort((a, b) => b.started_at.localeCompare(a.started_at))
+    recordings
+      .map(({ run }) => run)
+      .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
 }

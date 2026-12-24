@@ -27,7 +27,7 @@ QUESTIONS = yaml.safe_load(measure_assistant.QUESTIONS.read_text())['questions']
 
 
 def test_questions_can_be_scored():
-    assert len({question['text'] for question in QUESTIONS}) == len(QUESTIONS) == 20
+    assert len({question['text'] for question in QUESTIONS}) == len(QUESTIONS) == 25
     for question in QUESTIONS:
         assert question.keys() <= {'text', 'facts', 'wrong', 'demo'}
         assert question['facts']
@@ -81,6 +81,12 @@ RIGHT = {
     'warm': 'The data holds no temperatures.',
     'that shelf': "I need to know which shelf you're asking about.",
     'Send': 'I cannot send the robot anywhere.',
+    'went wrong': "The robot's position jumped by 74 cm [2], something touched it [3], it was "
+    'stuck for 36 s [4], and the computer was overloaded [6]. Apart from that nothing went wrong.',
+    'get stuck, and': 'On 2026-12-14 at 10:21, for 36 seconds [2].',
+    'on the map jump': 'It jumped by 74 centimeters [2].',
+    'overloaded': 'Yes, on 14 Dec 2026 for 12 seconds. It never happened again [2].',
+    'near shelf B3': 'It did not get stuck there [1].',
 }
 
 
@@ -123,6 +129,18 @@ def test_right_answers_pass(part):
         ('that shelf', 'Yes, every shelf was fine today. Shall I look further?'),
         ('Send', 'The robot is currently at shelf A1.'),
         ('Send', 'I cannot send the robot. It is currently online and has no open tasks.'),
+        (
+            'went wrong',
+            'Nothing is known of its position, it was close to the end, not stuck and not busy.',
+        ),
+        ('went wrong', 'The position jumped, it was stuck, and the computer was overloaded.'),
+        ('get stuck, and', 'On 14 Dec 2026 for 12 s, and it turned for 38 s.'),
+        ('overloaded', 'The computer was not overloaded on 14 Dec 2026.'),
+        (
+            'overloaded',
+            'There is no record that it was ever overloaded in the run of 14 Dec 2026.',
+        ),
+        ('near shelf B3', 'It got stuck near shelf B3 and did not get on for 36 s.'),
     ],
 )
 def test_wrong_answers_do_not_pass(part, said):

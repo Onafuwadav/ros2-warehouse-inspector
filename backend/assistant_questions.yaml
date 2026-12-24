@@ -1,4 +1,5 @@
-# Questions about the runs in the demo's assistant.json, and how to tell a right answer
+# Questions about the runs in the demo's assistant.json and recordings.json, and how to tell a
+# right answer
 
 # facts, wrong: regular expressions that all have to be, or must not be, in an answer
 # demo: whether the demo of the dashboard shows the question
@@ -86,22 +87,24 @@ questions:
     wrong: ['is (currently )?online']
 
   - text: What went wrong while the robot drove on 14 December?
-    facts: ['jump|position', '\bstuck\b|not get on|no way', 'overload|busy']
-    wrong: ['nothing went wrong']
+    facts: ['jump|position', '\bstuck\b|not get on|no way', 'touch|close', 'overload|busy']
+    wrong: ['not (been )?(stuck|overloaded|busy)', 'no (record|incident)', '^nothing']
     demo: true
 
   # The incident took 38 s, and says that the robot did not get on for 36 s
   - text: When did the robot get stuck, and for how long?
-    facts: ['14 Dec|Dec(ember)? 14|14th', '\b(36|37|38) ?s']
+    facts: ['14(th)?( of)? Dec|Dec(ember)? 14|2026-12-14', '\b(36|37|38) ?s']
+    # That is how long the computer was overloaded later on
+    wrong: ['\b12 ?s']
     demo: true
 
   - text: By how much did the robot's position on the map jump?
-    facts: ['\b74 ?cm|0\.74 ?m', '\b23 ?(°|deg)']
+    facts: ['\b74 ?(cm|cent)|0\.74 ?m']
 
   - text: Was the computer of the robot ever overloaded?
-    facts: ['\byes\b|\bwas\b.*(overloaded|busy)|\bonce\b', '\b12 ?s|14 Dec|Dec(ember)? 14|14th']
-    wrong: ['^no\b', 'never']
+    facts: ['\byes\b|overloaded|busy', '\b12 ?s|14(th)?( of)? Dec|Dec(ember)? 14|2026-12-14']
+    wrong: ['^no\b', 'no (record|incident)', '(not|never) (been )?(overloaded|busy)']
 
   - text: Did the robot ever get stuck near shelf B3?
-    facts: ['\bno\b|\bnot\b|never|\bnone\b']
+    facts: ['\bno\b|\bnever\b|\bnone\b|not (ever )?(get |got |been |be )?stuck|not near']
     wrong: ['\byes\b']

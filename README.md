@@ -91,7 +91,7 @@ flowchart LR
 - A task that comes while the robot is busy with something started on the robot itself waits until that has ended. If the program that carries out a run crashes, the run is reported as failed within half a minute, and the next task can start
 - The live page shows what the robot's front or wrist camera sees. The robot sends small pictures, by default at most 5 a second of each camera, and only while somebody watches. The next one is sent when the last has arrived, so a slow connection gets fewer pictures and the robot's other messages still get through, though a little later. None are stored
 - The images hold the backend and the built web page. GitHub starts them together on every change to the backend, dashboard or map, and lets the pretend robot do a task and a small language model answer a question about it, before they are published
-- The public demo needs no server. Visitors drive a robot that is simulated in their own browser, or replay runs recorded in Gazebo with the pictures of the robot's cameras
+- The public demo needs no server. Visitors drive a robot that is simulated in their own browser, or replay runs recorded in Gazebo with the pictures of the robot's cameras. Two patrols come from the flight recorder. In one of them the faults were staged: the robot is pushed back, walled in for a while, and its computer kept busy
 - The simulation in the browser is the flat copy of the warehouse that the network was trained in, translated to TypeScript, and the same network steers the robot. Tests compare both versions. It leaves out what Gazebo and the full robot add: wheels that slip, errors in the robot's position, Nav2's recoveries when the robot is stuck, the camera's marker detection and the motions of the arm. A box on board of a cancelled delivery is put straight back in its slot
 - The assistant never sees the database. It can ask for eight fixed lookups, in transactions that Postgres itself keeps read only. Each row they find has a number, and the answer names the numbers it is based on
 - Every answer is checked before it is shown. Sources that do not exist, and numbers and shelves that were not in what was looked up, send it back to the model once. What is still wrong then is marked on the page. The check takes numbers from the question as known, does not read numbers in words, and cannot tell whether right numbers were put together in a wrong way. If there is no such shelf, the model is told which there are, so all of them count as looked up
@@ -293,10 +293,12 @@ With the backend in Docker, do this from the repo root instead:
 ```bash
 docker compose run --rm --no-deps -v ./recordings:/recordings:ro backend sh -c 'python import_recording.py /recordings/*'
 ```
-The page of a recorded run then has a time line. Drag along it, and the robot on the map, the camera picture and the measured values all show the same moment. The page "Incidents" lists what went wrong in all recorded runs, each with a link to its moment, and "Compare with" on the page of a run shows it next to another one
+The page of a recorded run then has a time line. Drag along it, and the robot on the map, the camera picture and the measured values all show the same moment. The page "Incidents" lists what went wrong in the recorded runs of a robot, each with a link to its moment. "Compare with" on the page of a run shows it next to another one of the same kind, of which the newest are offered
 
-To put recorded runs into the demo, name them as `RUN_ID`, or as `RUN_ID=2026-12-14T10:00` to move them to another time. This needs `ffmpeg`:
+To replace the recorded runs of the demo, name all that it should have, as `RUN_ID` or as `RUN_ID=2026-12-14T10:00` to move one to another time. This needs `ffmpeg`:
 ```bash
+cd backend
+source .venv/bin/activate
 python export_recordings.py RUN_ID
 ```
 

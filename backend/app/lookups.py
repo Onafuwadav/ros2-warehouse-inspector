@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import ColumnElement, Select, String, cast, func, select, text
+from sqlalchemy import ColumnElement, Select, String, cast, func, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.hub import Hub
@@ -270,10 +270,16 @@ async def get_run(session: AsyncSession, records: Records, arguments: GetRun) ->
     counts = await _count_by(session, Event.code, problems)
     described['warnings_and_errors_by_code'] = _shorten(counts)
     described['warnings_and_errors'] = await _list_events(session, records, problems, MOST_ROWS)
-    if await session.get(Recording, run.id) is not None:
-        described['incidents_in_recording'] = await _list_incidents(
-            session, records, [Incident.run_id == run.id], MOST_ROWS
-        )
+    recording = await session.get(Recording, run.id)
+    if recording is None:
+        described['incidents_in_recording'] = 'not known, since this run was not recorded'
+        return described
+    if recording.is_cut_off:
+        described['recording'] = 'ends before the run did, nothing is known of the rest'
+    found = [Incident.run_id == run.id]
+    counts = await _count_by(session, Incident.kind, found)
+    described['incidents_by_kind'] = {_name(kind): count for kind, count in counts.items()}
+    described['incidents_in_recording'] = await _list_incidents(session, records, found, MOST_ROWS)
     return described
 
 
@@ -404,7 +410,18 @@ async def list_incidents(
     session: AsyncSession, records: Records, arguments: ListIncidents
 ) -> dict:
     where = _in_period(Incident.started_at, arguments, records.now)
-    recorded = _in_period(Run.started_at, arguments, records.now)
+    start, end = find_limits(arguments, records.now)
+    # A recording belongs to each period that a part of it is in, as its incidents do
+    ended_at = Recording.started_at + Recording.length_s * literal(dt.timedelta(seconds=1))
+    recorded = [Recording.started_at < end if end else Recording.started_at <= records.now]
+    if start is not None:
+        recorded.append(ended_at >= start)
+    others = await session.scalar(
+        select(func.count())
+        .select_from(Run)
+        .outerjoin(Recording)
+        .where(Recording.run_id.is_(None), *_in_period(Run.started_at, arguments, records.now))
+    )
     shelf = None
     what = 'Incidents'
     if arguments.shelf is not None:
@@ -416,10 +433,10 @@ async def list_incidents(
         where.append(Incident.kind == arguments.kind)
     return {
         'source': _cite_count(records, what, counts, arguments, shelf),
-        # Nothing is known of the others
         'recorded_runs': await session.scalar(
-            select(func.count()).select_from(Recording).join(Run).where(*recorded)
+            select(func.count()).select_from(Recording).where(*recorded)
         ),
+        'runs_not_recorded': f'{others}, whether they had incidents is not known',
         'incidents': sum(counts.values()),
         'by_kind': {_name(kind): count for kind, count in counts.items()},
         'newest_first': await _list_incidents(session, records, where, arguments.limit),

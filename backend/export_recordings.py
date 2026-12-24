@@ -1,6 +1,7 @@
 # Recorded runs from the database, with their incidents -> what the demo of the dashboard shows
 
 # Writes recordings.json, and <id of the run>.json with its pictures, both into dashboard/public
+# The runs that were in there before are removed
 
 # Usage from backend/, after import_recording.py. START moves a run to that time, in UTC:
 #   python export_recordings.py RUN_ID[=START] [RUN_ID[=START] ...]
@@ -27,7 +28,7 @@ from app.routes.recordings import get_recording, list_incidents
 from app.schemas import IncidentOut
 from app.warehouse import Warehouse, load_warehouse
 from export_demo import PUBLIC_DIR, export_run, shorten
-from measure_assistant import RECORDINGS, move, read_start
+from measure_assistant import NOW, RECORDINGS, is_in_time, move, read_start
 
 # What makes the pictures small but still clear enough
 PICTURE_OPTIONS = ('-vf', 'scale=320:-2', '-q:v', '9')
@@ -68,6 +69,7 @@ async def export_pictures(session: Any, run_id: uuid.UUID) -> dict[str, list[str
     }
 
 
+# pictures in order -> the same ones, smaller. Raises SystemExit if ffmpeg fails
 def shrink(jpegs: list[bytes]) -> list[bytes]:
     with tempfile.TemporaryDirectory() as folder:
         for i, jpeg in enumerate(jpegs):
@@ -82,6 +84,8 @@ def shrink(jpegs: list[bytes]) -> list[bytes]:
         return [path.read_bytes() for path in small]
 
 
+# runs and when each should have started -> everything about them, and their pictures
+# Raises SystemExit if one of them cannot be exported
 async def export_all(chosen: list[tuple[uuid.UUID, dt.datetime | None]]) -> tuple[list, dict]:
     settings = Settings()
     warehouse = load_warehouse(settings.bringup_dir)
@@ -98,8 +102,17 @@ async def export_all(chosen: list[tuple[uuid.UUID, dt.datetime | None]]) -> tupl
     return runs, pictures
 
 
-def write(path: pathlib.Path, value: Any) -> None:
-    path.write_text(json.dumps(value, separators=(',', ':')) + '\n')
+# files and what goes into them -> all of them written, or none if there is an error before the end
+def write_all(files: dict[pathlib.Path, Any]) -> None:
+    unfinished = {path: path.with_suffix('.tmp') for path in files}
+    try:
+        for path, value in files.items():
+            unfinished[path].write_text(json.dumps(value, separators=(',', ':')) + '\n')
+        for path in files:
+            unfinished[path].replace(path)
+    finally:
+        for leftover in unfinished.values():
+            leftover.unlink(missing_ok=True)
 
 
 def read_run(value: str) -> tuple[uuid.UUID, dt.datetime | None]:
@@ -112,12 +125,15 @@ def main() -> None:
     args = parser.parse_args()
     if shutil.which('ffmpeg') is None:
         parser.error('ffmpeg is not installed')
+    if len({run_id for run_id, _ in args.runs}) < len(args.runs):
+        parser.error('each run can only be named once')
     runs, pictures = asyncio.run(export_all(args.runs))
-    file = RECORDINGS
-    old = json.loads(file.read_text())['runs'] if file.exists() else []
-    write(file, {'runs': runs})
-    for run_id, by_camera in pictures.items():
-        write(PUBLIC_DIR / f'{run_id}.json', by_camera)
+    if not all(is_in_time(run) for run in runs):
+        parser.error(f'the runs have to end before {NOW:%Y-%m-%d %H:%M} UTC, name a START')
+    old = json.loads(RECORDINGS.read_text())['runs'] if RECORDINGS.exists() else []
+    files = {PUBLIC_DIR / f'{run_id}.json': content for run_id, content in pictures.items()}
+    # Last, so that it never names pictures that are not there yet
+    write_all({**files, RECORDINGS: {'runs': runs}})
     for run in old:
         if uuid.UUID(run['run']['id']) not in pictures:
             (PUBLIC_DIR / f'{run["run"]["id"]}.json').unlink(missing_ok=True)

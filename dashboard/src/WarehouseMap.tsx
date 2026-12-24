@@ -1,4 +1,6 @@
-// Map of the warehouse with the robot, its path and what it found at each shelf
+// Map of the warehouse with the robot, its path, what it found at each shelf and what went wrong
+
+// It can also have the path of a second run
 
 import { memo, type PointerEvent, useEffect, useMemo, useRef } from 'react'
 import { INCIDENTS, INSPECTIONS, words } from './format'

@@ -279,6 +279,12 @@ def read_start(value: str) -> tuple[uuid.UUID, dt.datetime]:
     return uuid.UUID(run_id), start if start.tzinfo else start.replace(tzinfo=dt.UTC)
 
 
+# exported run -> whether it ended before the questions are asked
+def is_in_time(recorded: dict[str, Any]) -> bool:
+    ended_at = recorded['run']['ended_at']
+    return ended_at is not None and dt.datetime.fromisoformat(ended_at) < NOW
+
+
 def write_recorded(recorded: dict[str, Any]) -> None:
     RECORDED.write_text(json.dumps(recorded, separators=(',', ':')) + '\n')
 
@@ -295,8 +301,7 @@ def main() -> None:
         starts = dict(args.runs)
         exported = asyncio.run(export(list(starts)))['runs']
         runs = [move(run, starts[uuid.UUID(run['run']['id'])]) for run in exported]
-        ends = [run['run']['ended_at'] for run in runs]
-        if any(end is None or dt.datetime.fromisoformat(end) >= NOW for end in ends):
+        if not all(is_in_time(run) for run in runs):
             parser.error(f'the runs have to end before {NOW:%Y-%m-%d %H:%M} UTC')
         # The old answers, and the results of all models, were about other runs
         write_recorded({'runs': runs, 'questions': []})
