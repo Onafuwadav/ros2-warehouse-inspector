@@ -365,6 +365,8 @@ test('the live page shows the camera of the chosen robot', async () => {
   expect(watch).toHaveBeenLastCalledWith(1, 'front', expect.any(Function))
   await user.selectOptions(screen.getByRole('combobox', { name: 'Robot' }), 'waffle_2')
   expect(watch).toHaveBeenLastCalledWith(2, 'front', expect.any(Function))
+  // Nor is anything else of the first robot left
+  expect(screen.getByText('Connecting to the backend')).toBeTruthy()
 })
 
 test('a focus score is only shown if it was measured', async () => {

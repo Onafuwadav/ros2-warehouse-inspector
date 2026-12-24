@@ -127,7 +127,6 @@ class BridgeNode(Node):
         # From the thread of the connection
         self._commands: queue.SimpleQueue = queue.SimpleQueue()
         self._outbox = Outbox(buffer_size)
-        self._cameras = Cameras(self, self._outbox, camera_rate_hz)
         # Until then, it looks for what the robot is already doing, so that no task disturbs it
         self._connect_at = time.monotonic() + SERVER_TIMEOUT_S
         self._is_started = False
@@ -137,6 +136,7 @@ class BridgeNode(Node):
             on_connect=lambda: self._commands.put(self._say_ready),
             on_message=lambda message: self._commands.put(
                 functools.partial(self._on_command, message)))
+        self._cameras = Cameras(self, self._link, self._outbox, camera_rate_hz)
 
         self._tf = Buffer()
         self._tf_listener = TransformListener(self._tf, self)
@@ -166,6 +166,7 @@ class BridgeNode(Node):
         self._link.stop()
         for server in self._servers.values():
             server.destroy()
+        self._outbox.forget_brief()
         if len(self._outbox):
             self.get_logger().warn(f'{len(self._outbox)} messages did not reach the backend')
 

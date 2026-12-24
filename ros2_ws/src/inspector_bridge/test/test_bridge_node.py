@@ -31,9 +31,6 @@ from sensor_msgs.msg import Image
 from tf2_ros import TransformBroadcaster
 
 
-CAMERA_RATE_HZ = 20.0
-
-
 # Action server where the test decides how each goal ends
 class FakeServer:
 
@@ -141,7 +138,7 @@ class Robot:
         self.bridge = BridgeNode(parameter_overrides=[
             Parameter('backend_url', value=url), Parameter('pose_rate_hz', value=20.0),
             Parameter('buffer_size', value=buffer_size),
-            Parameter('camera_rate_hz', value=CAMERA_RATE_HZ)])
+            Parameter('camera_rate_hz', value=20.0)])
         executor = SingleThreadedExecutor()
         executor.add_node(self.bridge)
         self._stop_spinning = spin(executor)
@@ -181,9 +178,10 @@ class Robot:
         return self._cameras[camera].get_subscription_count() > 0
 
     # Publishes a picture in one colour (red, green, blue)
-    def show(self, camera: str, colour: tuple = (0, 0, 0), encoding: str = 'rgb8'):
-        self._cameras[camera].publish(Image(
-            height=4, width=6, encoding=encoding, step=18, data=bytes(colour) * 24))
+    def show(self, camera: str, colour: tuple = (0, 0, 0), **fields):
+        self._cameras[camera].publish(Image(**{
+            'height': 4, 'width': 6, 'encoding': 'rgb8', 'step': 18, 'data': bytes(colour) * 24,
+            **fields}))
 
     # Starts a patrol that the backend knows nothing of
     def start_patrol(self):
@@ -472,8 +470,6 @@ def test_only_watched_cameras_are_sent(backend, robot):
     backend.send('cameras', cameras=['front'])
     wait_for(lambda: robot.is_watched('front'), 'the subscription')
     assert not robot.is_watched('wrist')
-    robot.show('front', encoding='no such one')
-    wait_for_log(robot, 'Cannot send this picture of the front camera', 1)
     picture = wait_for_pictures(backend, robot, 'front', 1, colour=(200, 0, 0))[0]
     pixels = cv2.imdecode(
         np.frombuffer(base64.b64decode(picture['jpeg']), np.uint8), cv2.IMREAD_COLOR)
@@ -490,30 +486,15 @@ def test_only_watched_cameras_are_sent(backend, robot):
     wait_for(lambda: not robot.is_watched('wrist'), 'the end')
 
 
-def test_pictures_are_sent_at_the_rate_that_was_set(backend, robot):
+@pytest.mark.parametrize('fields', [
+    {'encoding': 'no such one'}, {'data': bytes(10)}, {'height': 0, 'width': 0, 'data': b''}])
+def test_damaged_picture_does_no_harm(backend, robot, fields):
     backend.wait_for('ready')
     backend.send('cameras', cameras=['front'])
     wait_for(lambda: robot.is_watched('front'), 'the subscription')
+    robot.show('front', **fields)
+    wait_for_log(robot, 'Cannot send this picture of the front camera', 1)
     wait_for_pictures(backend, robot, 'front', 1)
-    start = time.monotonic()
-    count = len(wait_for_pictures(backend, robot, 'front', 11))
-    # One may come early, since a late one does not delay the others
-    assert time.monotonic() - start > (count - 2) / CAMERA_RATE_HZ
-
-
-# A slow connection would fall further and further behind
-def test_next_picture_waits_for_the_answer_to_the_last(backend, robot):
-    backend.wait_for('ready')
-    backend.answers = False
-    backend.send('cameras', cameras=['front', 'wrist'])
-    wait_for(lambda: robot.is_watched('front') and robot.is_watched('wrist'), 'both')
-    wait_for_pictures(backend, robot, 'front', 1)
-    wait_for_pictures(backend, robot, 'wrist', 1)
-    for _ in range(30):
-        robot.show('front')
-        robot.show('wrist')
-        time.sleep(0.01)
-    assert sorted(m['camera'] for m in backend.of_type('picture')) == ['front', 'wrist']
 
 
 def test_nobody_watches_after_a_lost_connection(backend, robot):

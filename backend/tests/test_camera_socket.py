@@ -8,6 +8,7 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 from test_dashboard_socket import RecordingSocket, receive_until_closed
 
+from app import hub as hub_module
 from app import sockets
 from app.hub import Hub, RobotConnection, Viewer
 from app.security import make_token
@@ -34,6 +35,7 @@ def watch(client, settings):
     def connect(camera='front', robot_id=1):
         with client.websocket_connect(f'/ws/robots/{robot_id}/cameras/{camera}') as socket:
             socket.send_json({'type': 'login', 'token': make_token(1, settings)[0]})
+            assert socket.receive_json() == {'type': 'logged_in'}
             yield socket
 
     return connect
@@ -102,16 +104,21 @@ def test_unknown_camera_is_refused(client, path):
         pass
 
 
-# actions of a viewer -> what is sent to them
+# actions of a viewer -> what is sent to them, None among the actions lets waiting messages out
 def send_to_viewer(*actions):
     async def run():
         socket = RecordingSocket()
         viewer = Viewer(socket, 1, 'front')
+        write = asyncio.create_task(viewer.write())
         for action in actions:
-            action(viewer)
+            if action is None:
+                await asyncio.sleep(0.01)
+            else:
+                action(viewer)
+        viewer.send({'type': 'end'})
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(viewer.write(), 0.1)
-        return socket.sent
+            await asyncio.wait_for(write, 0.05)
+        return socket.sent[:-1]
 
     return asyncio.run(run())
 
@@ -120,12 +127,60 @@ def test_slow_viewer_gets_only_the_newest_picture():
     def show(number):
         return lambda viewer: viewer.show(JPEG + bytes([number]))
 
+    ready = Viewer.say_ready
     first, second, third = (JPEG + bytes([number]) for number in range(3))
-    assert send_to_viewer(show(0), show(1), show(2)) == [first]
-    assert send_to_viewer(show(0), show(1), show(2), Viewer.say_ready) == [first, third]
+    assert send_to_viewer(show(0), None, show(1), show(2)) == [first]
+    assert send_to_viewer(show(0), None, show(1), show(2), ready) == [first, third]
     # Ready before there is a new one, and only once for each picture
-    late = send_to_viewer(show(0), Viewer.say_ready, Viewer.say_ready, show(1), show(2))
+    late = send_to_viewer(show(0), None, ready, ready, show(1), None, show(2))
     assert late == [first, second]
+
+
+def test_viewer_who_does_not_read_gets_no_pile_of_pictures():
+    actions = [lambda viewer: viewer.show(JPEG), Viewer.say_ready] * 50
+    assert send_to_viewer(*actions) == [JPEG]
+
+
+class StalledSocket:
+    async def send_bytes(self, _):
+        await asyncio.Event().wait()
+
+
+def test_viewer_who_takes_no_pictures_is_given_up(monkeypatch):
+    monkeypatch.setattr(hub_module, 'SEND_TIMEOUT_S', 0.05)
+
+    async def run():
+        viewer = Viewer(StalledSocket(), 1, 'front')
+        viewer.show(JPEG)
+        async with asyncio.timeout(5):
+            await sockets._run_until_closed(viewer, asyncio.sleep(60))
+
+    asyncio.run(run())
+
+
+# Viewer that keeps what it is shown in shown
+class Watcher(Viewer):
+    def __init__(self, robot_id, camera):
+        super().__init__(None, robot_id, camera)
+        self.shown = []
+
+    def show(self, jpeg):
+        self.shown.append(jpeg)
+
+
+def test_pictures_go_only_to_those_who_watch_that_camera_of_that_robot():
+    hub = Hub()
+    robots = {robot_id: RobotConnection(None) for robot_id in (1, 2)}
+    for robot_id, connection in robots.items():
+        hub.add_robot(robot_id, connection)
+    watchers = [Watcher(1, 'front'), Watcher(2, 'front'), Watcher(2, 'wrist')]
+    for watcher in watchers:
+        hub.add_viewer(watcher)
+    assert robots[1].cameras == ('front',)
+    assert robots[2].cameras == ('front', 'wrist')
+    hub.show_picture(1, 'front', b'1')
+    hub.show_picture(2, 'wrist', b'2')
+    assert [watcher.shown for watcher in watchers] == [[b'1'], [], [b'2']]
 
 
 def test_new_connection_of_a_robot_is_asked_again():

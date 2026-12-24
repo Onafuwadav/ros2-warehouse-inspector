@@ -157,6 +157,9 @@ test('pictures of a camera come one after the other', async () => {
   expect(socket?.url).toBe('wss://example.com/ws/robots/3/cameras/wrist')
   socket?.onopen()
   expect(socket?.sent).toEqual(['{"type":"login","token":"secret"}'])
+  socket?.onmessage({ data: '{"type":"logged_in"}' })
+  expect(pictures).toEqual([])
+  expect(socket?.sent).toHaveLength(1)
   socket?.onmessage({ data: new Blob(['picture']) })
   expect(pictures.map(({ type }) => type)).toEqual(['image/jpeg'])
   expect(await pictures[0]?.text()).toBe('picture')
@@ -167,6 +170,14 @@ test('pictures of a camera come one after the other', async () => {
   expect(FakeSocket.all).toHaveLength(2)
   stop()
   expect(FakeSocket.all[1]?.isClosed).toBe(true)
+})
+
+test('connection that is given up while it waits for the next try stays closed', () => {
+  const stop = makeBackend().listen(() => {}, () => {})
+  FakeSocket.all[0]?.onclose({ code: 1006 })
+  stop()
+  vi.advanceTimersByTime(60000)
+  expect(FakeSocket.all).toHaveLength(1)
 })
 
 test('lost connection is tried again, after longer and longer waits', () => {

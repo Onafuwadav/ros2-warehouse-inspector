@@ -96,7 +96,7 @@ class Link:
     # Sends and listens until the connection is lost
     # Raises ConnectionClosed or OSError when it is
     async def _use(self, socket):
-        self._outbox.start_connection()
+        self._outbox.forget_brief()
         self.connected = True
         self._on_connect()
         sender = asyncio.ensure_future(self._send(socket))

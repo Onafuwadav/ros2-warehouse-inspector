@@ -80,6 +80,12 @@ function openLive() {
   return { watched, unmount }
 }
 
+// Shows or hides the whole page
+function turn(isHidden: boolean) {
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(isHidden)
+  act(() => void document.dispatchEvent(new Event('visibilitychange')))
+}
+
 const pictureShown = () => screen.queryByRole('img')?.getAttribute('src')
 const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms))
 
@@ -99,19 +105,19 @@ test('the newest picture is shown, and only its address is kept', () => {
 
 test('an old picture is not taken for what the robot sees now', () => {
   const { watched } = openLive()
-  pass(2999)
+  pass(4999)
   expect(screen.getByText('Waiting for a picture')).toBeTruthy()
   pass(1)
-  expect(screen.getByText('The robot sends no pictures of its front camera.')).toBeTruthy()
+  expect(screen.getByText('There is no picture of the front camera.')).toBeTruthy()
   watched[0]?.send()
-  pass(2000)
+  pass(3000)
   watched[0]?.send()
-  pass(2000)
+  pass(3000)
   expect(pictureShown()).toBe('blob:2')
-  pass(1000)
+  pass(2000)
   expect(pictureShown()).toBeUndefined()
   expect(addresses.size).toBe(0)
-  expect(screen.getByText('The robot sends no pictures of its front camera.')).toBeTruthy()
+  expect(screen.getByText('There is no picture of the front camera.')).toBeTruthy()
 })
 
 test('the other camera can be chosen', () => {
@@ -127,18 +133,22 @@ test('the other camera can be chosen', () => {
 })
 
 test('nothing is watched while the page is hidden', () => {
-  const { watched } = openLive()
-  const hidden = vi.spyOn(document, 'hidden', 'get')
-  const change = (isHidden: boolean) => {
-    hidden.mockReturnValue(isHidden)
-    act(() => void document.dispatchEvent(new Event('visibilitychange')))
-  }
-  change(true)
+  // As when the page is opened in the background
+  turn(true)
+  const { watched, unmount } = openLive()
+  expect(watched).toEqual([])
+  turn(false)
+  expect(watched).toHaveLength(1)
+  turn(true)
   expect(watched).toEqual([])
   pass(60000)
-  change(false)
+  turn(false)
   expect(watched).toHaveLength(1)
   expect(screen.getByText('Waiting for a picture')).toBeTruthy()
   watched[0]?.send()
   expect(pictureShown()).toBe('blob:1')
+  unmount()
+  turn(false)
+  expect(watched).toEqual([])
+  expect(vi.getTimerCount()).toBe(0)
 })

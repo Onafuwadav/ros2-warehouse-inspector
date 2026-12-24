@@ -1,9 +1,17 @@
-# Unit tests for encode() of cameras.py, the rest is tested with the node
+# Unit tests for cameras.py
+
+import json
+import types
 
 import cv2
-from inspector_bridge.cameras import encode, MAX_JPEG_BYTES
+from inspector_bridge import cameras as cameras_module
+from inspector_bridge.cameras import Cameras, encode, MAX_JPEG_BYTES
+from inspector_bridge.outbox import Outbox
 import numpy as np
 import pytest
+from sensor_msgs.msg import Image
+
+PERIOD_S = 0.25
 
 
 def decode(jpeg: bytes) -> np.ndarray:
@@ -31,6 +39,8 @@ def test_picture_with_a_lot_in_it_still_fits_into_a_message():
     jpeg = encode(noise)
     assert len(jpeg) <= MAX_JPEG_BYTES
     assert decode(jpeg).shape == noise.shape
+    # Largest message of the backend, with room for the other fields
+    assert 4 * (MAX_JPEG_BYTES + 2) // 3 + 200 < 2**16
 
 
 def test_picture_that_cannot_be_sent_is_refused(monkeypatch):
@@ -39,3 +49,79 @@ def test_picture_that_cannot_be_sent_is_refused(monkeypatch):
     monkeypatch.setattr('inspector_bridge.cameras.MAX_JPEG_BYTES', 100)
     with pytest.raises(ValueError, match='too large'):
         encode(np.zeros((360, 480, 3), np.uint8))
+
+
+# Cameras without ROS or a backend, where the test sets the time
+class Setup:
+
+    def __init__(self, monkeypatch):
+        self.time = 100.0
+        monkeypatch.setattr(cameras_module.time, 'monotonic', lambda: self.time)
+        self.link = types.SimpleNamespace(connected=True)
+        self.outbox = Outbox(10)
+        node = types.SimpleNamespace(
+            create_subscription=lambda _, topic, *rest: topic, destroy_subscription=lambda _: None)
+        self.cameras = Cameras(node, self.link, self.outbox, 1.0 / PERIOD_S)
+        self.cameras.watch(['front', 'wrist'])
+
+    # Lets a camera publish a picture
+    def show(self, name: str):
+        self.cameras._on_image(name, Image(
+            height=2, width=2, encoding='rgb8', step=6, data=bytes(12)))
+
+    # Answers what waits -> the cameras whose pictures were sent
+    def answer(self) -> list[str]:
+        waiting = self.outbox.after(0)
+        for seq, _ in waiting:
+            self.outbox.remove(seq)
+        return [json.loads(text)['camera'] for _, text in waiting]
+
+
+@pytest.fixture
+def setup(monkeypatch):
+    return Setup(monkeypatch)
+
+
+def test_no_camera_is_sent_more_often_than_allowed(setup):
+    sent = 0
+    # 10 s of a camera with 32 pictures per second, all answered at once
+    for _ in range(320):
+        setup.show('front')
+        sent += len(setup.answer())
+        setup.time += 1 / 32
+    # The first two may follow each other at once
+    assert sent in (40, 41)
+
+
+# So that a slow connection still has room for the other messages
+def test_one_picture_at_a_time_and_the_cameras_take_turns(setup):
+    sent = []
+    for _ in range(4):
+        # The front camera is always the first to have a new picture
+        for _ in range(3):
+            setup.show('front')
+            setup.show('wrist')
+        sent.append(setup.answer())
+        setup.time += 2 * PERIOD_S
+    assert sent == [['front'], ['wrist'], ['front'], ['wrist']]
+
+
+def test_camera_that_nobody_watches_any_more_is_not_in_line(setup):
+    setup.show('front')
+    setup.show('wrist')
+    setup.answer()
+    setup.cameras.watch(['front'])
+    setup.time += 2 * PERIOD_S
+    setup.show('front')
+    assert setup.answer() == ['front']
+
+
+def test_nothing_is_kept_for_a_later_connection(setup):
+    setup.link.connected = False
+    setup.show('front')
+    assert len(setup.outbox) == 0
+    setup.link.connected = True
+    setup.show('front')
+    assert len(setup.outbox) == 1
+    setup.outbox.forget_brief()
+    assert len(setup.outbox) == 0

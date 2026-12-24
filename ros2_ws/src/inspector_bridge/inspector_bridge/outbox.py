@@ -52,7 +52,8 @@ class Outbox:
             for seq, message in self._messages.items():
                 if message.kind in types:
                     del self._messages[seq]
-                    self.dropped += 1
+                    # A picture is no report
+                    self.dropped += message.kind != 'picture'
                     return
 
     # seq that the backend has answered -> type of that message, None if there is none
@@ -61,8 +62,8 @@ class Outbox:
             message = self._messages.pop(seq, None)
         return message and message.kind
 
-    # Forgets what only the last connection was to be told
-    def start_connection(self):
+    # Forgets what only the last connection was to be told, called when there is a new one or none
+    def forget_brief(self):
         with self._lock:
             self._messages = {
                 seq: message for seq, message in self._messages.items() if not message.is_brief}

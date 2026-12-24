@@ -70,10 +70,12 @@ class Viewer(Connection):
         self._next = jpeg
         self._send_next()
 
-    # Called when they have received a picture
+    # Called when they have received a picture, or say so
     def say_ready(self) -> None:
-        self._is_ready = True
-        self._send_next()
+        # Or pictures would pile up for someone who asks for more and does not read them
+        if self._queue.empty():
+            self._is_ready = True
+            self._send_next()
 
     def _send_next(self) -> None:
         if self._is_ready and self._next is not None:

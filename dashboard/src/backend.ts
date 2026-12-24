@@ -106,15 +106,15 @@ export class Backend implements Source {
     return { poses, inspections, deliveries, events }
   }
 
-  listen = (onMessage: (message: LiveMessage) => void, onLost: () => void) =>
-    this.connect(
-      '/ws/dashboard',
-      (data) => onMessage(JSON.parse(data as string) as LiveMessage),
-      onLost,
-    )
+  listen(onMessage: (message: LiveMessage) => void, onLost: () => void): () => void {
+    const onData = (data: unknown) => onMessage(JSON.parse(data as string) as LiveMessage)
+    return this.connect('/ws/dashboard', onData, onLost)
+  }
 
   watch = (robotId: number, camera: CameraName, onPicture: (jpeg: Blob) => void) =>
     this.connect(`/ws/robots/${robotId}/cameras/${camera}`, (data, socket) => {
+      // The answer to the login
+      if (typeof data === 'string') return
       onPicture(new Blob([data as Blob], { type: 'image/jpeg' }))
       // Asks for the next one, so that a slow connection does not fall behind
       socket.send('next')

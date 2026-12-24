@@ -64,7 +64,7 @@ export function RecordedCamera({ replay, video: url }: { replay: Replay; video: 
 }
 
 // A picture is taken away if no other follows for this long (ms)
-const SILENCE_MS = 3000
+const SILENCE_MS = 5000
 
 const CAMERAS: { value: CameraName; label: string }[] = [
   { value: 'front', label: 'Front' },
@@ -82,7 +82,7 @@ export function LiveCamera({
   return (
     <section className="panel camera">
       <h2>What the robot sees</h2>
-      <LivePicture key={camera} robotId={robotId} camera={camera} watch={watch} />
+      <LivePicture key={`${robotId} ${camera}`} robotId={robotId} camera={camera} watch={watch} />
       <Choices label="Camera" choices={CAMERAS} value={camera} onChange={setCamera} />
     </section>
   )
@@ -132,7 +132,7 @@ function LivePicture({ robotId, camera, watch }: LivePictureProps) {
   if (url) return <img src={url} alt={`Newest picture of the ${camera} camera`} />
   return (
     <p className="no-picture quiet">
-      {isSilent ? `The robot sends no pictures of its ${camera} camera.` : 'Waiting for a picture'}
+      {isSilent ? `There is no picture of the ${camera} camera.` : 'Waiting for a picture'}
     </p>
   )
 }

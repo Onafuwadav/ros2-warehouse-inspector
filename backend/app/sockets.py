@@ -5,14 +5,14 @@
 
 # The browser sends {"type": "login", "token": "..."} first, so the token is in no address or log
 
-# On /ws/dashboard it is answered with {"type": "logged_in"} and hears everything that happens:
+# It is answered with {"type": "logged_in"}, and then /ws/dashboard tells everything that happens:
 #   {"type": "robot", "robot_id": 1, "online": true}
 #   {"type": "task", "task": {TaskOut}} and {"type": "run", "run": {RunOut}}
 #   {"type": "pose", "robot_id": 1, "run_id": "...", "data": {PoseData}}, the same way for
 #   "inspection", "delivery" and "event"
 
-# On /ws/robots/<id>/cameras/<front or wrist> it gets JPEG pictures as binary messages, and sends
-# any text after each one to get the next
+# On /ws/robots/<id>/cameras/<front or wrist> it then gets JPEG pictures as binary messages,
+# and sends any text after each one to get the next
 
 import asyncio
 import datetime as dt
@@ -131,7 +131,7 @@ async def dashboard_socket(socket: WebSocket) -> None:
     connection = Connection(socket)
     hub.add_dashboard(connection)
     try:
-        await _run_until_closed(connection, _wait_for_expiry(socket, connection, token))
+        await _run_until_closed(connection, _listen_to_browser(socket, connection, token))
     finally:
         hub.remove_dashboard(connection)
 
@@ -143,9 +143,12 @@ async def camera_socket(socket: WebSocket, robot_id: int, camera: Camera) -> Non
     if token is None:
         return
     viewer = Viewer(socket, robot_id, camera)
+    viewer.send({'type': 'logged_in'})
     hub.add_viewer(viewer)
     try:
-        await _run_until_closed(viewer, _wait_for_expiry(socket, viewer, token, viewer.say_ready))
+        await _run_until_closed(
+            viewer, _listen_to_browser(socket, viewer, token, viewer.say_ready)
+        )
     finally:
         hub.remove_viewer(viewer)
 
@@ -179,9 +182,9 @@ async def _log_in(socket: WebSocket) -> Token | None:
     return token
 
 
-# Closes the connection when the login expires, or earlier if the browser goes away
-# Calls on_text for each text message
-async def _wait_for_expiry(
+# Calls on_text for each text message, and closes the connection when the login expires
+# Raises WebSocketDisconnect if the browser goes away first
+async def _listen_to_browser(
     socket: WebSocket,
     connection: Connection,
     token: Token,

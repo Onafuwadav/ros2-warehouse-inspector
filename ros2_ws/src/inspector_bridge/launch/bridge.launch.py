@@ -17,7 +17,7 @@ def generate_launch_description():
         DeclareLaunchArgument('pose_rate_hz', default_value='5.0',
                               description='How often the position is sent while the robot moves'),
         DeclareLaunchArgument('camera_rate_hz', default_value='5.0',
-                              description='Most pictures per second of a camera that is watched'),
+                              description='Most pictures per second of each watched camera'),
         Node(
             package='inspector_bridge', executable='bridge_node', name='bridge_node',
             output='screen',

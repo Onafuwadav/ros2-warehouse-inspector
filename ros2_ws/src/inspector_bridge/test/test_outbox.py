@@ -47,7 +47,8 @@ def test_pictures_and_positions_go_first_when_there_is_no_room():
     assert kinds(outbox) == ['run_start', 'inspection', 'run_end', 'delivery']
     outbox.add('run_start')
     outbox.add('task_status')
-    assert outbox.dropped == 5
+    # The picture does not count, since it is no report
+    assert outbox.dropped == 4
     # Without these the backend could not make sense of the rest
     outbox.add('run_end')
     assert kinds(outbox) == ['run_start', 'run_end', 'run_start', 'task_status', 'run_end']
@@ -58,7 +59,7 @@ def test_brief_messages_are_forgotten_with_their_connection():
     outbox = Outbox(10)
     outbox.add('ready', is_brief=True)
     outbox.add('event')
-    outbox.start_connection()
+    outbox.forget_brief()
     assert kinds(outbox) == ['event']
 
 

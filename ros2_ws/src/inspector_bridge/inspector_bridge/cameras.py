@@ -5,7 +5,8 @@ import functools
 import time
 
 import cv2
-from cv_bridge import CvBridge, CvBridgeError
+from cv_bridge import CvBridge
+from inspector_bridge.link import Link
 from inspector_bridge.outbox import Outbox
 import numpy as np
 from rclpy.node import Node
@@ -16,24 +17,28 @@ TOPICS = {'front': '/inspection_camera/image_raw', 'wrist': '/wrist_camera/image
 # Longest side of a picture (px)
 SIDE_PX = 480
 # Tried in this order, until the picture is small enough
-QUALITIES = (80, 50, 20)
+QUALITIES = (80, 50, 20, 10)
 # In base64 it has to fit into the backend's largest message, 64 KiB
-MAX_JPEG_BYTES = 48000
+# Half of that also leaves a slow connection time for the other messages
+MAX_JPEG_BYTES = 24000
 
 
 class Cameras:
 
     # rate_hz is how many pictures of each camera are sent at most
-    def __init__(self, node: Node, outbox: Outbox, rate_hz: float):
+    def __init__(self, node: Node, link: Link, outbox: Outbox, rate_hz: float):
         self._node = node
+        self._link = link
         self._outbox = outbox
         self._period_s = 1.0 / rate_hz
         self._bridge = CvBridge()
         self._subscriptions = {}
         # When the next picture of each camera is due
         self._due = dict.fromkeys(TOPICS, 0.0)
-        # seq of the last picture of each camera
-        self._sent = dict.fromkeys(TOPICS, 0)
+        # Newest picture of each camera whose turn has not come, the first in line first
+        self._waiting: dict[str, Image] = {}
+        # seq of the last picture that was sent
+        self._sent = 0
 
     # Sends pictures of these cameras from now on, and of no others
     # Raises KeyError if there is no such camera
@@ -41,6 +46,7 @@ class Cameras:
         topics = {name: TOPICS[name] for name in names}
         for name in self._subscriptions.keys() - topics.keys():
             self._node.destroy_subscription(self._subscriptions.pop(name))
+            self._waiting.pop(name, None)
         for name in topics.keys() - self._subscriptions.keys():
             self._subscriptions[name] = self._node.create_subscription(
                 Image, topics[name], functools.partial(self._on_image, name),
@@ -48,18 +54,25 @@ class Cameras:
 
     def _on_image(self, name: str, msg: Image):
         now = time.monotonic()
-        # Pictures would pile up if the connection is slower than the camera
-        if now < self._due[name] or self._outbox.has(self._sent[name]):
+        if now < self._due[name] or not self._link.connected:
             return
+        # A camera that waits already keeps its place
+        self._waiting[name] = msg
+        # One on its way at a time, or they would hold up everything else on a slow connection
+        if self._outbox.has(self._sent):
+            return
+        name = next(iter(self._waiting))
+        msg = self._waiting.pop(name)
         self._due[name] = max(self._due[name] + self._period_s, now)
         try:
             jpeg = encode(self._bridge.imgmsg_to_cv2(msg, 'bgr8'))
-        except (CvBridgeError, ValueError) as e:
+        except (TypeError, ValueError) as e:
+            # TypeError if there is too little data, CvBridgeError is one too
             self._node.get_logger().error(
                 f'Cannot send this picture of the {name} camera: {e}',
                 throttle_duration_sec=30.0)
             return
-        self._sent[name] = self._outbox.add(
+        self._sent = self._outbox.add(
             'picture', is_brief=True, camera=name, jpeg=base64.b64encode(jpeg).decode())
 
 
