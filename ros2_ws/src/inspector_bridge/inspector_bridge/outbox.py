@@ -7,7 +7,7 @@ import time
 from typing import NamedTuple
 
 # What goes first when there is no room, everything else is kept
-EXPENDABLE = (('pose',), ('event',), ('inspection', 'delivery'))
+EXPENDABLE = (('picture',), ('pose',), ('event',), ('inspection', 'delivery'))
 
 
 class Message(NamedTuple):
@@ -32,21 +32,28 @@ class Outbox:
     def __len__(self) -> int:
         return len(self._messages)
 
+    # type and fields of a message -> its seq
     # Raises ValueError if a field holds a number that JSON has no word for
-    def add(self, message_type: str, is_brief: bool = False, **fields):
+    def add(self, message_type: str, is_brief: bool = False, **fields) -> int:
         with self._lock:
             seq = next(self._seq)
             text = json.dumps({'type': message_type, 'seq': seq, **fields}, allow_nan=False)
             if len(self._messages) >= self._size:
                 self._make_room()
             self._messages[seq] = Message(message_type, text, is_brief)
+        return seq
+
+    # Whether the message with this seq still waits to be answered
+    def has(self, seq: int) -> bool:
+        return seq in self._messages
 
     def _make_room(self):
         for types in EXPENDABLE:
             for seq, message in self._messages.items():
                 if message.kind in types:
                     del self._messages[seq]
-                    self.dropped += 1
+                    # A picture is no report
+                    self.dropped += message.kind != 'picture'
                     return
 
     # seq that the backend has answered -> type of that message, None if there is none
@@ -55,8 +62,8 @@ class Outbox:
             message = self._messages.pop(seq, None)
         return message and message.kind
 
-    # Forgets what only the last connection was to be told
-    def start_connection(self):
+    # Forgets what only the last connection was to be told, called when there is a new one or none
+    def forget_brief(self):
         with self._lock:
             self._messages = {
                 seq: message for seq, message in self._messages.items() if not message.is_brief}

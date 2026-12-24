@@ -146,6 +146,9 @@ class RecordingSocket:
     def __init__(self):
         self.sent = []
 
+    async def send_bytes(self, data):
+        self.sent.append(data)
+
     async def send_json(self, message):
         self.sent.append(message)
 

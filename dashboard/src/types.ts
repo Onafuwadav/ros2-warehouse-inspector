@@ -170,6 +170,9 @@ export type LiveMessage =
   | Report<'delivery', Delivery>
   | Report<'event', RobotEvent>
 
+// Cameras in backend/app/messages.py
+export type CameraName = 'front' | 'wrist'
+
 // Where the pages get their data from: a backend, a recorded run or a simulation
 export interface Source {
   // Whether the robot takes no tasks
@@ -189,4 +192,7 @@ export interface Source {
   // Calls back with each message and when the connection comes or goes, until the returned
   // function is called
   listen(onMessage: (message: LiveMessage) => void, onLost: () => void): () => void
+  // Calls back with each new JPEG of the camera until the returned function is called
+  // Only there if the robot sends pictures while it drives
+  watch?(robotId: number, camera: CameraName, onPicture: (jpeg: Blob) => void): () => void
 }

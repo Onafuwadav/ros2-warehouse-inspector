@@ -1,6 +1,7 @@
 # ROS 2 node: reports the robot's runs to the backend, and carries out the tasks it sends
 
-# Subscribes: inspection_results, run_events, odom, TF of the robot, and the status of the actions
+# Subscribes: inspection_results, run_events, odom, TF of the robot, the status of the actions, and
+# the cameras that somebody watches on the dashboard
 # Calls: navigate_to_pose, inspect_shelves, move_box
 
 import bisect
@@ -16,6 +17,7 @@ import uuid
 from action_msgs.msg import GoalInfo, GoalStatus, GoalStatusArray
 from action_msgs.srv import CancelGoal
 from inspector_bridge import conversions
+from inspector_bridge.cameras import Cameras
 from inspector_bridge.link import Link
 from inspector_bridge.outbox import Outbox
 from inspector_interfaces.action import InspectShelves, MoveBox
@@ -105,9 +107,10 @@ class BridgeNode(Node):
         super().__init__('bridge_node', **kwargs)
         url = self.declare_parameter('backend_url', 'ws://localhost:8000').value
         rate_hz = self.declare_parameter('pose_rate_hz', 5.0).value
+        camera_rate_hz = self.declare_parameter('camera_rate_hz', 5.0).value
         buffer_size = self.declare_parameter('buffer_size', 10000).value
-        if not (rate_hz > 0.0 and buffer_size > 0):
-            raise ValueError('pose_rate_hz and buffer_size must be above 0')
+        if not (rate_hz > 0.0 and camera_rate_hz > 0.0 and buffer_size > 0):
+            raise ValueError('pose_rate_hz, camera_rate_hz and buffer_size must be above 0')
         # Not a parameter, since everyone on the ROS network can read those
         key = os.environ.get('ROBOT_KEY')
         if not key:
@@ -133,6 +136,7 @@ class BridgeNode(Node):
             on_connect=lambda: self._commands.put(self._say_ready),
             on_message=lambda message: self._commands.put(
                 functools.partial(self._on_command, message)))
+        self._cameras = Cameras(self, self._link, self._outbox, camera_rate_hz)
 
         self._tf = Buffer()
         self._tf_listener = TransformListener(self._tf, self)
@@ -162,6 +166,7 @@ class BridgeNode(Node):
         self._link.stop()
         for server in self._servers.values():
             server.destroy()
+        self._outbox.forget_brief()
         if len(self._outbox):
             self.get_logger().warn(f'{len(self._outbox)} messages did not reach the backend')
 
@@ -214,11 +219,13 @@ class BridgeNode(Node):
 
     # Tells the backend, which has just heard all messages before this one, what the robot does
     def _say_ready(self):
+        # It asks for the cameras again if somebody still watches them
+        self._cameras.watch([])
         self._outbox.add(
             'ready', is_brief=True, run_id=self._run and self._run.run_id,
             task_id=self._task and self._task.task_id)
 
-    # message of the backend -> a new task, or the end of one
+    # message of the backend -> a new task, the end of one, or the cameras to send pictures of
     def _on_command(self, message: dict):
         try:
             if message['type'] == 'task':
@@ -226,6 +233,9 @@ class BridgeNode(Node):
                 call = functools.partial(self._on_task, task['id'], task['kind'], task['params'])
             elif message['type'] == 'cancel_task':
                 call = functools.partial(self._on_cancel, message['task_id'])
+            elif message['type'] == 'cameras':
+                self._cameras.watch(message['cameras'])
+                return
             else:
                 raise KeyError(message['type'])
         except (KeyError, TypeError) as e:

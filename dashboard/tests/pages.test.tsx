@@ -357,6 +357,18 @@ test('live page follows the robot', async () => {
   expect(results).toEqual(['Result', '✓ read', '? missing'])
 })
 
+test('the live page shows the camera of the chosen robot', async () => {
+  const watch = vi.fn(() => () => {})
+  const robots = [1, 2].map((id) => ({ id, name: `waffle_${id}`, online: true, last_seen_at: null }))
+  const { user } = await open({ watch, getRobots: async () => robots })
+  expect(screen.getByText('What the robot sees')).toBeTruthy()
+  expect(watch).toHaveBeenLastCalledWith(1, 'front', expect.any(Function))
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Robot' }), 'waffle_2')
+  expect(watch).toHaveBeenLastCalledWith(2, 'front', expect.any(Function))
+  // Nor is anything else of the first robot left
+  expect(screen.getByText('Connecting to the backend')).toBeTruthy()
+})
+
 test('a focus score is only shown if it was measured', async () => {
   const scores = [4000, 0, null]
   const inspections = scores.map((score, i) => ({ ...makeInspection(i, i), focus_score: score }))

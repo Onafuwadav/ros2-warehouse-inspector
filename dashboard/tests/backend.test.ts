@@ -14,7 +14,7 @@ class FakeSocket {
   sent: string[] = []
   isClosed = false
   onopen = () => {}
-  onmessage: (event: { data: string }) => void = () => {}
+  onmessage: (event: { data: unknown }) => void = () => {}
   onclose: (event: { code: number }) => void = () => {}
   constructor(public url: string) {
     FakeSocket.all.push(this)
@@ -146,6 +146,36 @@ test('live connection logs in and passes messages on', () => {
   expect(onMessage).toHaveBeenCalledWith({ type: 'logged_in' })
   stop()
   expect(socket?.isClosed).toBe(true)
+  vi.advanceTimersByTime(60000)
+  expect(FakeSocket.all).toHaveLength(1)
+})
+
+test('pictures of a camera come one after the other', async () => {
+  const pictures: Blob[] = []
+  const stop = makeBackend().watch(3, 'wrist', (jpeg) => pictures.push(jpeg))
+  const [socket] = FakeSocket.all
+  expect(socket?.url).toBe('wss://example.com/ws/robots/3/cameras/wrist')
+  socket?.onopen()
+  expect(socket?.sent).toEqual(['{"type":"login","token":"secret"}'])
+  socket?.onmessage({ data: '{"type":"logged_in"}' })
+  expect(pictures).toEqual([])
+  expect(socket?.sent).toHaveLength(1)
+  socket?.onmessage({ data: new Blob(['picture']) })
+  expect(pictures.map(({ type }) => type)).toEqual(['image/jpeg'])
+  expect(await pictures[0]?.text()).toBe('picture')
+  // Which the backend waits for before it sends another one
+  expect(socket?.sent.slice(1)).toEqual(['next'])
+  socket?.onclose({ code: 1006 })
+  vi.advanceTimersByTime(1000)
+  expect(FakeSocket.all).toHaveLength(2)
+  stop()
+  expect(FakeSocket.all[1]?.isClosed).toBe(true)
+})
+
+test('connection that is given up while it waits for the next try stays closed', () => {
+  const stop = makeBackend().listen(() => {}, () => {})
+  FakeSocket.all[0]?.onclose({ code: 1006 })
+  stop()
   vi.advanceTimersByTime(60000)
   expect(FakeSocket.all).toHaveLength(1)
 })

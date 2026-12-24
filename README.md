@@ -89,6 +89,7 @@ flowchart LR
 - Tasks wait in the database and the robot gets one at a time, so they also survive a restart of the backend. Where to drive is checked against the robot's own saved map
 - A bridge node connects the robot to the backend once it knows what the robot is already doing. It watches the robot's actions, so patrols and deliveries that were started on the robot itself are recorded too. Without a connection the robot goes on, and up to 10,000 reports wait to be sent. If there are more, positions are dropped first
 - A task that comes while the robot is busy with something started on the robot itself waits until that has ended. If the program that carries out a run crashes, the run is reported as failed within half a minute, and the next task can start
+- The live page shows what the robot's front or wrist camera sees. The robot sends small pictures, by default at most 5 a second of each camera, and only while somebody watches. The next one is sent when the last has arrived, so a slow connection gets fewer pictures and the robot's other messages still get through, though a little later. None are stored
 - The images hold the backend and the built web page. GitHub starts them together on every change to the backend, dashboard or map, and lets the pretend robot do a task, before they are published
 - The public demo needs no server. Visitors drive a robot that is simulated in their own browser, or replay runs recorded in Gazebo with the pictures of the robot's cameras
 - The simulation in the browser is the flat copy of the warehouse that the network was trained in, translated to TypeScript, and the same network steers the robot. Tests compare both versions. It leaves out what Gazebo and the full robot add: wheels that slip, errors in the robot's position, Nav2's recoveries when the robot is stuck, the camera's marker detection and the motions of the arm. A box on board of a cancelled delivery is put straight back in its slot
@@ -256,7 +257,7 @@ cd dashboard
 npm ci
 npm run dev
 ```
-Open <http://localhost:5173> and log in with the email and password from `add-user`. Press on the map where the robot should drive, drag the goal to turn it, then send the task. If the backend runs on another computer without Docker, set `LISTEN_HOST=0.0.0.0` in its `.env`, start the dashboard with `VITE_BACKEND_URL=http://ADDRESS:8000 npm run dev`, and give the bridge `backend_url:=ws://ADDRESS:8000`.
+Open <http://localhost:5173> and log in with the email and password from `add-user`. Press on the map where the robot should drive, drag the goal to turn it, then send the task. Above the tasks is what the robot sees, from its front camera or, with the arm, the one on its wrist. If the backend runs on another computer without Docker, set `LISTEN_HOST=0.0.0.0` in its `.env`, start the dashboard with `VITE_BACKEND_URL=http://ADDRESS:8000 npm run dev`, and give the bridge `backend_url:=ws://ADDRESS:8000`.
 
 To open the demo, which needs no backend or robot, start the dashboard with `VITE_DEMO=true npm run dev`. To replace its recorded runs with your own, start the inspection nodes with `debug_image:=true` and save the camera's pictures while the robot is on a run. For a delivery, save those of the arm's camera too, in another terminal:
 ```bash
