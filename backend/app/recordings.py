@@ -1,4 +1,4 @@
-# Recording of a run, as inspector_recorder writes it -> what the dashboard shows of it
+# Recording of a run, as inspector_recorder writes it -> its signals, positions, goals and pictures
 
 # Needs no ROS: the file describes its own messages
 
@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import pathlib
+import re
 import struct
 import uuid
 from collections.abc import Iterator
@@ -13,14 +14,13 @@ from dataclasses import dataclass, field, replace
 from typing import Any, BinaryIO
 
 import numpy as np
-from mcap.exceptions import EndOfFile, McapError
+from mcap.exceptions import EndOfFile
 from mcap.records import Channel, McapRecord, Message, Schema
 from mcap.stream_reader import StreamReader
 from mcap.well_known import SchemaEncoding
 from mcap_ros2.decoder import DecoderFactory
-from zstandard import ZstdError
 
-from app.models import Kind
+from app.models import NAME_LENGTH, Kind
 
 log = logging.getLogger(__name__)
 
@@ -48,9 +48,15 @@ ACTIVE = (1, 2, 3)
 ABORTED = 6
 # The first one that was recorded is the one that AMCL corrects
 ODOMETRY = ('/odometry/filtered', '/odom')
+# If it stops more than this before the other one, its node has died (s)
+SAME_END_S = 5.0
+# Messages can be this much out of order (s)
+CLOCK_SLACK_S = 1.0
+# How a camera may be called
+CAMERA = re.compile(rf'[a-z0-9_]{{1,{NAME_LENGTH}}}')
 
 
-# A measured value over time, stamps count from the start of the recording (s)
+# A measured value over time, which can be infinite. Stamps count from the start (s)
 @dataclass
 class Signal:
     stamps: np.ndarray
@@ -80,6 +86,8 @@ class Recording:
     # Real time of the first message (ns since 1970), and how long it goes on (s)
     start_ns: int
     length_s: float
+    # When the run itself began, since the recording also has what came before it (s)
+    began_s: float
     signals: dict[str, Signal]
     # Rows of stamp (s), x, y (m) and yaw (rad), by the odometry and by AMCL
     odometry: np.ndarray
@@ -96,6 +104,7 @@ class Recording:
 @dataclass
 class _Notes:
     run: tuple[uuid.UUID, Kind] | None = None
+    began_s: float | None = None
     numbers: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     odometry: dict[str, list[tuple[float, ...]]] = field(default_factory=dict)
     places: list[tuple[float, ...]] = field(default_factory=list)
@@ -103,8 +112,7 @@ class _Notes:
     pictures: list[Picture] = field(default_factory=list)
 
     def add_number(self, name: str, stamp_s: float, value: float) -> None:
-        # Such as endless room around the robot, which a line cannot show
-        if math.isfinite(value):
+        if not math.isnan(value):
             self.numbers.setdefault(name, []).append((stamp_s, value))
 
 
@@ -138,17 +146,20 @@ def _note(notes: _Notes, topic: str, stamp_s: float, message: Any) -> None:
         _note_goals(notes, topic.removesuffix(STATUS).lstrip('/'), stamp_s, message)
     elif topic in ODOMETRY:
         pose, speed = message.pose.pose, message.twist.twist.linear.x
-        notes.odometry.setdefault(topic, []).append(
-            (
-                *(stamp_s, _seconds(message.header)),
-                *(pose.position.x, pose.position.y, _yaw(pose.orientation), speed),
-            )
+        row = (
+            *(stamp_s, _seconds(message.header)),
+            *(pose.position.x, pose.position.y, _yaw(pose.orientation), speed),
         )
+        if all(map(math.isfinite, row)):
+            notes.odometry.setdefault(topic, []).append(row)
     elif topic == '/amcl_pose':
         pose = message.pose.pose
-        notes.places.append(
-            (_seconds(message.header), pose.position.x, pose.position.y, _yaw(pose.orientation))
+        row = (
+            *(stamp_s, _seconds(message.header)),
+            *(pose.position.x, pose.position.y, _yaw(pose.orientation)),
         )
+        if all(map(math.isfinite, row)):
+            notes.places.append(row)
     elif topic == '/cmd_vel':
         notes.add_number('asked_speed', stamp_s, message.linear.x)
     elif topic == '/focus_score':
@@ -160,11 +171,43 @@ def _note(notes: _Notes, topic: str, stamp_s: float, message: Any) -> None:
     elif topic == '/recorder/run':
         said = json.loads(message.data)
         notes.run = uuid.UUID(said['run_id']), Kind(said['kind'])
+        if notes.began_s is None:
+            notes.began_s = stamp_s
     elif topic.startswith('/recorder/') and topic.endswith('/compressed'):
-        notes.pictures.append(Picture(topic.split('/')[2], stamp_s, bytes(message.data)))
+        camera = topic.removeprefix('/recorder/').removesuffix('/compressed')
+        if not CAMERA.fullmatch(camera):
+            raise ValueError(f'{camera[:NAME_LENGTH]!r} is no name of a camera')
+        notes.pictures.append(Picture(camera, stamp_s, bytes(message.data)))
 
 
-# Raises EndOfFile if the file ends in the middle, and McapError or ValueError if it is damaged
+# stamps -> the same moments on another clock, of which these moments are known on both
+# Both clocks are taken to go on equally fast before the first known moment and after the last
+def convert(stamps: np.ndarray | float, known: np.ndarray, wanted: np.ndarray) -> np.ndarray:
+    stamps = np.asarray(stamps, dtype=float)
+    if not len(known):
+        return stamps
+    outside = np.minimum(stamps - known[0], 0.0) + np.maximum(stamps - known[-1], 0.0)
+    return np.interp(stamps, known, wanted) + outside
+
+
+# rows of _Notes.odometry by topic -> those of the best one, all with the same robot's clock
+def _choose_odometry(by_topic: dict[str, list[tuple[float, ...]]]) -> np.ndarray:
+    last_s = max((rows[-1][0] for rows in by_topic.values()), default=0.0)
+    best = next(
+        (
+            by_topic[topic]
+            for topic in ODOMETRY
+            if topic in by_topic and by_topic[topic][-1][0] >= last_s - SAME_END_S
+        ),
+        [],
+    )
+    rows = np.array(best).reshape(-1, 6)
+    # A simulation that was started again begins at 0, and the run is in the last one
+    restarts = np.flatnonzero(np.diff(rows[:, 1]) < 0)
+    return rows[restarts[-1] + 1 :] if len(restarts) else rows
+
+
+# Raises EndOfFile if the file ends in the middle, and other errors if it is damaged
 def _read_records(file: BinaryIO) -> Iterator[McapRecord]:
     records = iter(StreamReader(file, record_size_limit=LARGEST_RECORD_BYTES).records)
     while True:
@@ -175,15 +218,13 @@ def _read_records(file: BinaryIO) -> Iterator[McapRecord]:
         except struct.error as e:
             # Some records are read without a look at how much is left
             if file.read(1):
-                raise ValueError(str(e)) from e
+                raise
             raise EndOfFile from e
-        except (ZstdError, RuntimeError) as e:
-            raise ValueError(f'a part of it cannot be unpacked: {e}') from e
         yield record
 
 
 # file -> its messages as (topic, stamp in ns since 1970, message), those of unknown types left out
-# Raises EndOfFile after the last whole message if the file ends in the middle
+# Raises EndOfFile after the last whole chunk of messages if the file ends in the middle
 def _read_messages(path: pathlib.Path) -> Iterator[tuple[str, int, Any]]:
     schemas: dict[int, Schema] = {}
     channels: dict[int, Channel] = {}
@@ -218,7 +259,8 @@ def find_file(path: pathlib.Path) -> pathlib.Path:
     return files[0]
 
 
-# Raises OSError if it cannot be read, and ValueError if it is no recording of a run
+# recording, or its folder -> what is in it
+# Raises OSError if it cannot be read, and ValueError if it is no whole recording of a run
 def read_recording(path: pathlib.Path) -> Recording:
     file = find_file(path)
     notes = _Notes()
@@ -228,22 +270,27 @@ def read_recording(path: pathlib.Path) -> Recording:
             if start_ns is None:
                 start_ns = stamp_ns
             stamp_s = round((stamp_ns - start_ns) / 1e9, 3)
+            if stamp_s < length_s - CLOCK_SLACK_S:
+                raise ValueError('the clock of the computer went back in it')
             length_s = max(length_s, stamp_s)
             _note(notes, topic, stamp_s, message)
     except EndOfFile:
         is_cut_off = True
-    except (McapError, ArithmeticError, LookupError, TypeError, ValueError) as e:
+    except OSError:
+        raise
+    # Damaged bytes can raise nearly anything in the libraries that take them apart
+    except Exception as e:
         raise ValueError(f'{file.name} is no recording that can be read: {e!r}') from e
     if start_ns is None or notes.run is None:
-        raise ValueError(f'{file.name} does not say which run it is of')
+        end = ', it ends too early' if is_cut_off else ''
+        raise ValueError(f'{file.name} does not say which run it is of{end}')
 
-    odometry = next((notes.odometry[topic] for topic in ODOMETRY if topic in notes.odometry), [])
-    rows = np.array(odometry).reshape(-1, 6)
+    rows = _choose_odometry(notes.odometry)
     clock = rows[:, :2]
-    # Stamps of the robot's clock -> stamps of the recording
-    places = np.array(notes.places).reshape(-1, 4)
-    if len(clock):
-        places[:, 0] = np.interp(places[:, 0], clock[:, 1], clock[:, 0])
+    places = np.array(notes.places).reshape(-1, 5)
+    # Before the odometry nothing says when they were
+    places = places[places[:, 0] >= (clock[0, 0] if len(clock) else math.inf), 1:]
+    places[:, 0] = convert(places[:, 0], clock[:, 1], clock[:, 0])
     signals = {
         name: Signal(*np.array(numbers).T) for name, numbers in sorted(notes.numbers.items())
     }
@@ -255,9 +302,10 @@ def read_recording(path: pathlib.Path) -> Recording:
         kind=kind,
         start_ns=start_ns,
         length_s=length_s,
+        began_s=notes.began_s,
         signals=signals,
         odometry=rows[:, [0, 2, 3, 4]],
-        places=places if len(clock) else places[:0],
+        places=places,
         goals=list(notes.goals.values()),
         pictures=notes.pictures,
         clock=clock,

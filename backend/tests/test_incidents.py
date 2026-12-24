@@ -17,6 +17,7 @@ SPEED = 0.25
 class Drive:
     def __init__(self, length_s: float = 60.0, slowness: float = 1.0) -> None:
         self.length_s = length_s
+        self.began_s = 0.0
         # Seconds of the recording for one on the robot's clock
         self.slowness = slowness
         self.stamps = np.arange(0.0, length_s + 0.05, 0.1)
@@ -59,6 +60,7 @@ class Drive:
             kind=Kind.INSPECT,
             start_ns=0,
             length_s=self.length_s * self.slowness,
+            began_s=self.began_s,
             signals=self.signals,
             odometry=np.stack([recorded, self.x, np.zeros_like(self.x), self.yaw], axis=1),
             places=np.array(places),
@@ -109,6 +111,26 @@ def test_corrections_soon_after_each_other_are_one_incident(drive):
     rows, details = drive.find()
     assert rows == [(IncidentKind.POSITION_JUMP, 10, 13), (IncidentKind.POSITION_JUMP, 30, 30)]
     assert ['90 cm' in details[0], '40 cm' in details[1]] == [True, True]
+
+
+def test_a_jump_and_back_tells_the_larger_one(drive):
+    drive.shift(30.0, 1.0)
+    drive.shift(32.0, 0.0)
+    rows, details = drive.find()
+    assert rows == [(IncidentKind.POSITION_JUMP, 30, 32)]
+    assert '100 cm' in details[0]
+
+
+# AMCL says nothing while the robot stands, here for 20 s in which it is moved
+def test_a_correction_after_a_pause_is_found(drive):
+    drive.stop(20.0, 40.0)
+    drive.goals = []
+    drive.shift(35.0, 1.0)
+    recording = drive.record()
+    is_known = (recording.places[:, 0] <= 20) | (recording.places[:, 0] >= 40)
+    recording.places = recording.places[is_known]
+    (found,) = find_incidents(recording)
+    assert (found.kind, found.start_s) == (IncidentKind.POSITION_JUMP, 40)
 
 
 # 5.5 cm a second are more than 30 cm after 6 s
@@ -219,8 +241,15 @@ def test_too_little_room_is_found(drive):
     assert rows == [(IncidentKind.TOO_CLOSE, 10, 15), (IncidentKind.TOO_CLOSE, 40, 41)]
     assert details == [
         'Something touched the robot',
-        'There was only 1 cm of room around the robot',
+        'There was only 1.0 cm of room around the robot',
     ]
+
+
+def test_endless_room_ends_being_too_close(drive):
+    drive.measure('room', (10, 0.5), (12, 0.004), (50, math.inf), (99, 0.5))
+    rows, details = drive.find()
+    assert rows == [(IncidentKind.TOO_CLOSE, 10, 12)]
+    assert 'only 0.4 cm' in details[0]
 
 
 @pytest.mark.parametrize(
@@ -231,20 +260,97 @@ def test_too_little_room_is_found(drive):
         [Goal('undock_robot', 40.0, 45.0)],
         [Goal('dock_robot', 10.0, 20.0)],
         # The first try failed
-        [Goal('dock_robot', 10, 15), Goal('dock_robot', 16, 20), Goal('undock_robot', 40, 45)],
+        [
+            Goal('dock_robot', 10, 15, was_aborted=True),
+            Goal('dock_robot', 16, 20),
+            Goal('undock_robot', 40, 45),
+        ],
+        # So did the first try to leave
+        [
+            Goal('dock_robot', 10, 20),
+            Goal('undock_robot', 30, 35, was_aborted=True),
+            Goal('undock_robot', 40, 45),
+        ],
     ],
 )
 def test_a_docked_robot_may_be_close(drive, goals):
-    drive.goals += goals
+    drive.goals = goals
     drive.measure('room', (15, 0.5), (44, 0.01), (99, 0.5))
-    assert drive.find()[0] == []
+    assert IncidentKind.TOO_CLOSE not in [kind for kind, *_ in drive.find()[0]]
 
 
 def test_it_may_not_be_close_after_it_has_left_the_dock(drive):
-    drive.goals += [Goal('dock_robot', 10.0, 20.0), Goal('undock_robot', 30.0, 35.0)]
+    drive.goals = [Goal('dock_robot', 10.0, 20.0), Goal('undock_robot', 30.0, 35.0)]
     drive.measure('room', (40, 0.01), (99, 0.5))
     # Before docking and after undocking
     assert [kind for kind, *_ in drive.find()[0]] == [IncidentKind.TOO_CLOSE] * 2
+
+
+# Docking begins with the drive there, on which the robot must keep its distance
+def test_it_may_not_be_close_on_its_way_to_the_dock(drive):
+    drive.goals = [
+        Goal('dock_robot', 5.0, 45.0),
+        Goal('navigate_to_pose', 5.0, 35.0),
+        Goal('undock_robot', 50.0, 55.0),
+    ]
+    drive.measure('room', (20, 0.5), (25, 0.0), (36, 0.5), (54, 0.0), (99, 0.5))
+    assert drive.find()[0] == [(IncidentKind.TOO_CLOSE, 20, 25)]
+
+
+@pytest.mark.parametrize(
+    'goals',
+    [
+        [Goal('dock_robot', 0.0, 20.0, was_aborted=True)],
+        [Goal('dock_robot', 0.0, 10.0), Goal('undock_robot', 15.0, 20.0, was_aborted=True)],
+        # It left without undocking
+        [Goal('dock_robot', 0.0, 10.0), Goal('navigate_to_pose', 20.0, 60.0)],
+    ],
+)
+def test_it_may_only_be_close_for_a_while_after_it_failed_to_dock(drive, goals):
+    drive.goals = goals
+    drive.measure('room', (28, 0.0), (40, 0.5), (44, 0.0), (99, 0.5))
+    found = [row for row in drive.find()[0] if row[0] == IncidentKind.TOO_CLOSE]
+    assert found == [(IncidentKind.TOO_CLOSE, 40, 44)]
+
+
+def test_only_the_first_undocking_can_have_begun_before_the_recording(drive):
+    drive.goals = [
+        Goal('dock_robot', 20.0, 30.0),
+        Goal('undock_robot', 31.0, 33.0, was_aborted=True),
+        Goal('undock_robot', 34.0, 40.0),
+    ]
+    drive.measure('room', (5, 0.5), (6, 0.0), (21, 0.5), (39, 0.0), (99, 0.5))
+    found = [row for row in drive.find()[0] if row[0] == IncidentKind.TOO_CLOSE]
+    assert found == [(IncidentKind.TOO_CLOSE, 5, 6)]
+
+
+# The recording begins before the run, and the one of the run before has that part too
+def test_what_ended_before_the_run_is_left_out(drive):
+    drive.goals += [Goal('wait', 1.0, 2.0), Goal('spin', 20.0, 24.0), Goal('spin', 40.0, 44.0)]
+    drive.began_s = 22.0
+    assert drive.find()[0] == [(IncidentKind.RECOVERY, 20, 24), (IncidentKind.RECOVERY, 40, 44)]
+
+
+# Times after the odometry has stopped are not all the same moment
+def test_incidents_are_dated_without_odometry(drive):
+    drive.goals = [Goal('navigate_to_pose', 0.0, 50.0, was_aborted=True)]
+    drive.measure('room', (30, 0.5), (40, 0.0), (99, 0.5))
+    recording = drive.record()
+    recording.odometry = recording.odometry[:200]
+    recording.clock = recording.clock[:200]
+    recording.places = recording.places[:19]
+    found = [(one.kind, round(one.start_s), round(one.end_s)) for one in find_incidents(recording)]
+    assert found == [(IncidentKind.TOO_CLOSE, 30, 40), (IncidentKind.GAVE_UP, 50, 50)]
+
+
+# Such as a click on the map while the robot is driving
+def test_a_drive_that_was_replaced_was_not_given_up(drive):
+    drive.goals = [
+        Goal('navigate_to_pose', 0.0, 20.1, was_aborted=True),
+        Goal('navigate_to_pose', 20.0, 40.0, was_aborted=True),
+        Goal('navigate_to_pose', 41.0, 60.0),
+    ]
+    assert drive.find()[0] == [(IncidentKind.GAVE_UP, 40, 40)]
 
 
 def test_what_was_given_up_is_found(drive):

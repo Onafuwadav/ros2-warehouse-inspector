@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from app.models import IncidentKind
-from app.recordings import Goal, Recording, Signal
+from app.recordings import Goal, Recording, Signal, convert
 
 # Within this time AMCL corrected the robot's position by at least this much (s, m, rad)
 JUMP_WINDOW_S = 10.0
@@ -22,6 +22,8 @@ STUCK_M = 0.1
 STUCK_RAD = math.radians(15)
 # Less room than this around the robot, though it is not docking (m)
 CLOSE_M = 0.03
+# After docking failed or once it drives off, the robot is still close for this long (s)
+LEAVE_S = 10.0
 # All cores busy for this long, in real time, so that what steers the robot comes too late
 BUSY_PERCENT = 95.0
 BUSY_S = 5.0
@@ -99,7 +101,7 @@ def _pose_at(rows: np.ndarray, turns: np.ndarray, stamp: float) -> np.ndarray:
     )
 
 
-# AMCL's position moved in another way than the wheels and the gyro say
+# odometry and AMCL's positions, rows of stamp, x, y, yaw -> where these moved in another way
 def find_position_jumps(odometry: np.ndarray, places: np.ndarray) -> list[Incident]:
     if not len(odometry):
         return []
@@ -119,7 +121,8 @@ def find_position_jumps(odometry: np.ndarray, places: np.ndarray) -> list[Incide
         # A correction is only counted once
         first = jumps[-1][1] if jumps else 0
         for before in range(after - 1, first - 1, -1):
-            if places[after, 0] - places[before, 0] > JUMP_WINDOW_S:
+            # AMCL is silent while the robot stands, so the place before counts however old it is
+            if before < after - 1 and places[after, 0] - places[before, 0] > JUMP_WINDOW_S:
                 break
             off_m, off_rad = get_error(before, after)
             if off_m >= JUMP_M or off_rad >= JUMP_RAD:
@@ -128,7 +131,11 @@ def find_position_jumps(odometry: np.ndarray, places: np.ndarray) -> list[Incide
     found = []
     for start, end in join([(places[after, 0],) * 2 for _, after in jumps], SAME_S):
         inside = [jump for jump in jumps if start <= places[jump[1], 0] <= end]
-        off_m, off_rad = get_error(inside[0][0], inside[-1][1])
+        # All of them together, or the largest one if it jumped back
+        off_m, off_rad = max(
+            [get_error(inside[0][0], inside[-1][1]), *(get_error(*jump) for jump in inside)],
+            key=lambda error: max(error[0] / JUMP_M, error[1] / JUMP_RAD),
+        )
         found.append(
             Incident(
                 IncidentKind.POSITION_JUMP,
@@ -141,13 +148,18 @@ def find_position_jumps(odometry: np.ndarray, places: np.ndarray) -> list[Incide
     return found
 
 
-# It had somewhere to go, but stayed where it was
+# goal and end of the recording (s) -> when it ended, or the recording did
+def _end(goal: Goal, end_s: float) -> float:
+    return end_s if goal.end_s is None else goal.end_s
+
+
+# odometry, goals and end of the recording (s) -> when it had a goal, but stayed where it was
 def find_stuck(odometry: np.ndarray, goals: list[Goal], end_s: float) -> list[Incident]:
     stays = []
     for goal in goals:
         if goal.action != DRIVE:
             continue
-        until = end_s if goal.end_s is None else goal.end_s
+        until = _end(goal, end_s)
         rows = odometry[(odometry[:, 0] >= goal.start_s) & (odometry[:, 0] <= until)]
         if not len(rows):
             continue
@@ -176,7 +188,7 @@ def find_stuck(odometry: np.ndarray, goals: list[Goal], end_s: float) -> list[In
 
 def find_recoveries(goals: list[Goal], end_s: float) -> list[Incident]:
     used = [
-        (goal.start_s, end_s if goal.end_s is None else goal.end_s, RECOVERIES[goal.action])
+        (goal.start_s, _end(goal, end_s), RECOVERIES[goal.action])
         for goal in goals
         if goal.action in RECOVERIES
     ]
@@ -197,18 +209,29 @@ def find_recoveries(goals: list[Goal], end_s: float) -> list[Incident]:
 
 # goals -> when the robot was docking, docked or undocking, where it has to be close
 def _docked(goals: list[Goal], end_s: float) -> list[tuple[float, float]]:
+    drives = [goal for goal in goals if goal.action == DRIVE]
+    docks = [goal for goal in goals if goal.action == 'dock_robot']
+    undocks = [goal for goal in goals if goal.action == 'undock_robot']
     intervals = []
-    since: float | None = None
-    for goal in sorted(goals, key=lambda goal: goal.start_s):
-        if goal.action == 'dock_robot' and since is None:
-            since = goal.start_s
-        elif goal.action == 'undock_robot':
-            until = end_s if goal.end_s is None else goal.end_s
-            # It was docked already when the recording began
-            intervals.append((0.0 if since is None else since, until))
-            since = None
-    if since is not None:
-        intervals.append((since, end_s))
+    for dock in docks:
+        since, until = dock.start_s, _end(dock, end_s)
+        for drive in drives:
+            # Docking begins with a drive to the front of the dock, on which nothing may be close
+            if drive.start_s < until and _end(drive, end_s) > dock.start_s:
+                since = max(since, min(_end(drive, end_s), until))
+        if dock.was_aborted:
+            intervals.append((since, until + LEAVE_S))
+            continue
+        # Docked until it has left, or has driven off without undocking
+        left = [_end(undock, end_s) for undock in undocks if undock.start_s >= until]
+        left += [drive.start_s + LEAVE_S for drive in drives if drive.start_s >= until]
+        intervals.append((since, min(left, default=end_s)))
+    for undock in undocks:
+        is_first = all(undock.start_s <= other.start_s for other in docks + undocks)
+        # It was docked already when the recording began
+        since = 0.0 if is_first else undock.start_s
+        until = _end(undock, end_s) + (LEAVE_S if undock.was_aborted else 0.0)
+        intervals.append((since, until))
     return intervals
 
 
@@ -224,12 +247,22 @@ def find_too_close(room: Signal, goals: list[Goal], end_s: float) -> list[Incide
                 IncidentKind.TOO_CLOSE,
                 start,
                 end,
-                f'There was only {least_m * 100:.0f} cm of room around the robot'
+                f'There was only {least_m * 100:.1f} cm of room around the robot'
                 if least_m > 0
                 else 'Something touched the robot',
             )
         )
     return found
+
+
+# Nav2 also aborts a goal when it gets a new one of the same kind
+def _was_replaced(goal: Goal, goals: list[Goal]) -> bool:
+    return any(
+        other.action == goal.action
+        and goal.start_s < other.start_s <= goal.end_s
+        and (other.end_s is None or other.end_s > goal.end_s)
+        for other in goals
+    )
 
 
 def find_given_up(goals: list[Goal]) -> list[Incident]:
@@ -241,7 +274,7 @@ def find_given_up(goals: list[Goal]) -> list[Incident]:
     return [
         Incident(IncidentKind.GAVE_UP, goal.end_s, goal.end_s, what[goal.action])
         for goal in goals
-        if goal.was_aborted and goal.end_s is not None and goal.action in what
+        if goal.was_aborted and goal.action in what and not _was_replaced(goal, goals)
     ]
 
 
@@ -259,21 +292,21 @@ def find_overload(load: Signal) -> list[Incident]:
     ]
 
 
-# recording -> all its incidents, the first one first, with stamps of the recording again
+# recording -> all incidents of its run, the first one first, with stamps of the recording again
 def find_incidents(recording: Recording) -> list[Incident]:
     clock = recording.clock
 
-    def to_robot(stamps: np.ndarray | float) -> np.ndarray | float:
-        return np.interp(stamps, clock[:, 0], clock[:, 1]) if len(clock) else stamps
+    def to_robot(stamps: np.ndarray | float) -> np.ndarray:
+        return convert(stamps, clock[:, 0], clock[:, 1])
 
     def to_recording(stamp: float) -> float:
-        return float(np.interp(stamp, clock[:, 1], clock[:, 0])) if len(clock) else float(stamp)
+        return float(convert(stamp, clock[:, 1], clock[:, 0]))
 
     empty = Signal(np.array([]), np.array([]))
 
     def signal(name: str) -> Signal:
         found = recording.signals.get(name, empty)
-        return Signal(np.asarray(to_robot(found.stamps)), found.values)
+        return Signal(to_robot(found.stamps), found.values)
 
     odometry, places = recording.odometry.copy(), recording.places.copy()
     odometry[:, 0], places[:, 0] = to_robot(odometry[:, 0]), to_robot(places[:, 0])
@@ -293,14 +326,14 @@ def find_incidents(recording: Recording) -> list[Incident]:
         *find_too_close(signal('room'), goals, end_s),
         *find_given_up(goals),
     ]
-    return sorted(
-        [
-            *(
-                replace(one, start_s=to_recording(one.start_s), end_s=to_recording(one.end_s))
-                for one in found
-            ),
-            # The computer has only real time
-            *find_overload(recording.signals.get('load', empty)),
-        ],
-        key=lambda one: one.start_s,
-    )
+    found = [
+        *(
+            replace(one, start_s=to_recording(one.start_s), end_s=to_recording(one.end_s))
+            for one in found
+        ),
+        # The computer has only real time
+        *find_overload(recording.signals.get('load', empty)),
+    ]
+    # What ended before the run belongs to the one before, whose recording has it too
+    found = [one for one in found if one.end_s >= recording.began_s]
+    return sorted(found, key=lambda one: one.start_s)

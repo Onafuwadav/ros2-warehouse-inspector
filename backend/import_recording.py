@@ -1,6 +1,7 @@
 # Recordings of runs, as inspector_recorder writes them -> the database, with their incidents
 
-# Usage from backend/, for the folder of each recording (importing one again replaces it):
+# Usage from backend/, for the folder of each recording. Importing one again replaces it, and of
+# two recordings of the same run the longer one is kept:
 #   python import_recording.py ../recordings/*
 
 # Exits 1 if one of them could not be imported, after the others
@@ -28,7 +29,9 @@ async def import_all(paths: list[pathlib.Path]) -> int:
                     recording, incidents = await import_recording(session, warehouse, path)
             except (OSError, ValueError) as e:
                 failed += 1
-                print(f'{path.name} was not imported: {e}')
+                # An OSError names the whole path
+                why = e.strerror if isinstance(e, OSError) else e
+                print(f'{path.name} was not imported: {why}')
                 continue
             print(
                 f'{path.name}: {recording.length_s:.0f} s, {len(incidents)} incidents'

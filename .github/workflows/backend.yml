@@ -8,6 +8,7 @@ on:
     paths: &paths
       - "backend/**"
       - "eval/common.py"
+      - "eval/update_readme.py"
       - "dashboard/src/types.ts"
       - "dashboard/src/questions.ts"
       - "dashboard/src/pages/AskPage.tsx"

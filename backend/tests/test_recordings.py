@@ -5,10 +5,10 @@ import uuid
 import numpy as np
 import pytest
 from mcap_ros2._dynamic import serialize_dynamic
-from tape import ABORTED, RUNNING, START_NS, SUCCEEDED, Tape
+from tape import ABORTED, DEFINITIONS, RUNNING, START_NS, SUCCEEDED, Tape
 
 from app.models import Kind
-from app.recordings import MISSING_DEFINITIONS, Goal, find_file, read_recording
+from app.recordings import Goal, convert, find_file, read_recording
 
 RUN = uuid.UUID('11111111-1111-4111-8111-111111111111')
 
@@ -33,7 +33,7 @@ def test_the_last_name_of_the_run_counts(tape):
     other = uuid.uuid4()
     tape.add_run(other, 'move_box', 1.0)
     recording = read_recording(tape.close())
-    assert (recording.run_id, recording.kind) == (other, Kind.MOVE_BOX)
+    assert (recording.run_id, recording.kind, recording.began_s) == (other, Kind.MOVE_BOX, 0.0)
 
 
 def test_measured_values_become_signals(tape):
@@ -41,15 +41,17 @@ def test_measured_values_become_signals(tape):
     tape.add_number('/recorder/cpu_percent', 1.0, 40.0)
     tape.add_number('/recorder/cpu_percent', 2.0, 60.0)
     tape.add_number('/recorder/room_m', 1.5, 0.5)
-    # Nothing near, which a line cannot show
+    # Nothing near, and then no number at all
     tape.add_number('/recorder/room_m', 1.7, float('inf'))
+    tape.add_number('/recorder/room_m', 1.9, float('nan'))
+    tape.add_odometry(2.9, 99.9, 1.0, speed=float('nan'))
     tape.add_odometry(3.0, 100.0, 1.0, speed=0.125)
     signals = read_recording(tape.close()).signals
     found = {name: (s.stamps.tolist(), s.values.tolist()) for name, s in signals.items()}
     assert found == {
         'asked_speed': ([0.5], [0.25]),
         'load': ([1.0, 2.0], [40.0, 60.0]),
-        'room': ([1.5], [0.5]),
+        'room': ([1.5, 1.7], [0.5, float('inf')]),
         'speed': ([3.0], [0.125]),
     }
 
@@ -60,6 +62,30 @@ def test_the_best_odometry_is_taken(tape, topics, x):
     for i, topic in enumerate(topics, start=1):
         tape.add_odometry(1.0, 100.0, float(i), topic=topic)
     assert read_recording(tape.close()).odometry.tolist() == [[1.0, x, 0.0, 0.0]]
+
+
+# The filter has died, and what the wheels say goes on
+def test_odometry_that_stops_early_is_not_taken(tape):
+    tape.add_odometry(1.0, 100.0, 2.0, topic='/odometry/filtered')
+    tape.add_odometry(4.0, 103.0, 1.0)
+    assert read_recording(tape.close()).odometry[-1].tolist() == [1.0, 2.0, 0.0, 0.0]
+
+
+def test_only_the_last_simulation_counts(tape):
+    tape.add_odometry(1.0, 100.0, 1.0)
+    tape.add_place(1.5, 100.0, 5.0, 5.0)
+    tape.add_odometry(3.0, 2.0, 0.0)
+    tape.add_place(3.5, 2.0, 7.0, 8.0)
+    recording = read_recording(tape.close())
+    assert recording.clock.tolist() == [[3.0, 2.0]]
+    assert recording.places.tolist() == [[3.0, 7.0, 8.0, 0.0]]
+
+
+def test_both_clocks_go_on_outside_of_what_is_known():
+    known, wanted = np.array([10.0, 20.0]), np.array([100.0, 105.0])
+    found = convert(np.array([7.0, 10.0, 14.0, 20.0, 23.0]), known, wanted)
+    assert found.tolist() == [97.0, 100.0, 102.0, 105.0, 108.0]
+    assert convert(3.0, known[:0], wanted[:0]) == 3.0
 
 
 def test_positions_are_dated_by_the_robots_clock(tape):
@@ -94,7 +120,7 @@ def test_goals_are_followed_until_they_end(tape):
 
 # The recorder cannot write this one down
 def test_goals_are_read_without_their_definition(tape):
-    known = MISSING_DEFINITIONS['action_msgs/msg/GoalStatusArray'].decode()
+    known = DEFINITIONS['action_msgs/msg/GoalStatusArray']
     goal = uuid.uuid4()
     encode = serialize_dynamic('action_msgs/msg/GoalStatusArray', known)[
         'action_msgs/msg/GoalStatusArray'
@@ -172,6 +198,39 @@ def test_a_recording_has_to_say_its_run(tmp_path):
 def test_a_run_without_a_proper_name_is_refused(tape, text):
     tape.add('/recorder/run', 'std_msgs/msg/String', 1.0, {'data': text})
     with pytest.raises(ValueError, match='run_0.mcap'):
+        read_recording(tape.close())
+
+
+# What a message says is not always what its topic promises
+@pytest.mark.parametrize(
+    'topic, type_name, message',
+    [
+        ('/cmd_vel', 'std_msgs/msg/Float32', {'data': 1.0}),
+        ('/recorder/run', 'std_msgs/msg/String', {'data': '{"run_id": 5, "kind": "inspect"}'}),
+        ('/recorder/run', 'std_msgs/msg/String', {'data': '[' * 100_000}),
+        ('/recorder/' + 'a' * 65 + '/compressed', 'std_msgs/msg/String', {'data': ''}),
+        ('/recorder/a\0/compressed', 'std_msgs/msg/String', {'data': ''}),
+    ],
+)
+def test_messages_that_make_no_sense_are_refused(tape, topic, type_name, message):
+    tape.add(topic, type_name, 1.0, message)
+    with pytest.raises(ValueError, match='run_0.mcap'):
+        read_recording(tape.close())
+
+
+def test_a_message_that_is_too_short_is_refused(tape):
+    writer = tape._writer._writer
+    schema = writer.register_schema('std_msgs/msg/Float32', 'ros2msg', b'float32 data')
+    channel = writer.register_channel('/recorder/cpu_percent', 'cdr', schema)
+    writer.add_message(channel, START_NS + 10**9, b'\0\1\0\0\0', START_NS)
+    with pytest.raises(ValueError, match='run_0.mcap'):
+        read_recording(tape.close())
+
+
+def test_a_clock_that_went_back_is_refused(tape):
+    tape.add_number('/recorder/cpu_percent', 5.0, 40.0)
+    tape.add_number('/recorder/cpu_percent', 3.0, 40.0)
+    with pytest.raises(ValueError, match='clock of the computer went back'):
         read_recording(tape.close())
 
 

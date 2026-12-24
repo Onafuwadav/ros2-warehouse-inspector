@@ -26,7 +26,10 @@ NEAR_SHELF_M = 1.3
 
 
 # signal -> at most MOST_POINTS of its points, with the lowest and highest of each part
+# Infinite values, such as endless room around the robot, are left out as a line cannot show them
 def thin(signal: Signal) -> Signal:
+    is_finite = np.isfinite(signal.values)
+    signal = Signal(signal.stamps[is_finite], signal.values[is_finite])
     count = len(signal.stamps)
     if count <= MOST_POINTS:
         return signal
@@ -37,7 +40,7 @@ def thin(signal: Signal) -> Signal:
     return Signal(signal.stamps[index], signal.values[index])
 
 
-# all pictures in order -> by camera, not more than one in each PICTURE_PERIOD_S
+# all pictures in order -> by camera, about one in each PICTURE_PERIOD_S
 def choose(pictures: list[Picture]) -> dict[str, list[Picture]]:
     chosen: dict[str, list[Picture]] = {}
     for picture in pictures:
@@ -70,17 +73,22 @@ async def _locate(session: AsyncSession, run: Run, warehouse: Warehouse, at: dt.
     return {'x': pose.x, 'y': pose.y, 'shelf': find_shelf(warehouse, pose.x, pose.y)}
 
 
-# Replaces what was stored of an earlier recording of the run, and leaves the commit to the caller
-# Raises ValueError if the robot did not report this run
+# Replaces what was stored of a recording of the run, and leaves the commit to the caller
+# Raises ValueError if the robot did not report this run, or if a longer part of it is stored
 async def store_recording(
     session: AsyncSession, warehouse: Warehouse, recording: Recording
 ) -> list[Incident]:
     run = await session.get(Run, recording.run_id)
     if run is None:
         raise ValueError(
-            f'the backend knows no run {recording.run_id}, was the bridge running on the robot?'
+            f'the backend knows no run {recording.run_id}. The bridge has to be running, and it '
+            'reports drives only if they are tasks from the backend'
         )
     started_at = dt.datetime.fromtimestamp(recording.start_ns * 1e-9, dt.UTC)
+    # There are two if the recorder was started again during the run
+    stored = await session.get(models.Recording, run.id)
+    if stored and stored.started_at != started_at and stored.length_s > recording.length_s:
+        raise ValueError(f'there is a longer recording of run {recording.run_id} already')
 
     def at(stamp_s: float) -> dt.datetime:
         return started_at + dt.timedelta(seconds=stamp_s)
@@ -110,6 +118,7 @@ async def store_recording(
                 'values': signal.values.round(4).tolist(),
             }
             for name, signal in signals.items()
+            if len(signal.stamps)
         ],
     )
     await add(

@@ -35,10 +35,11 @@ EARLY_S = 1.0
 @dataclass
 class Tried:
     name: str
+    # From the start of the run to the end of the recording
     length_s: float
     # Time that reading the recording and searching it took
     took_s: float
-    # Kind and start of each incident, from the start of the recording (s)
+    # Kind and start of each incident, from the start of the run (s)
     incidents: list[tuple[IncidentKind, float]]
     fault: str | None = None
     staged_s: float | None = None
@@ -63,10 +64,19 @@ class Tried:
             if self.staged_s is None or start_s < self.staged_s - EARLY_S
         ]
 
-    # How long the robot drove without a fault
+    # Incidents since the fault
+    @property
+    def provoked(self) -> list[IncidentKind]:
+        if self.staged_s is None:
+            return []
+        return [kind for kind, start_s in self.incidents if start_s >= self.staged_s - EARLY_S]
+
+    # How long nothing was done to the robot
     @property
     def normal_s(self) -> float:
-        return self.length_s if self.staged_s is None else self.staged_s
+        if self.staged_s is None:
+            return self.length_s
+        return min(max(self.staged_s, 0.0), self.length_s)
 
 
 # folder of one run of run_faults.sh -> its recordings, more than one for deliveries
@@ -81,16 +91,18 @@ def try_run(folder: pathlib.Path) -> list[Tried]:
         found = find_incidents(recording)
         one = Tried(
             f'{folder.name}/{path.name}',
-            recording.length_s,
+            recording.length_s - recording.began_s,
             time.perf_counter() - began,
-            [(incident.kind, incident.start_s) for incident in found],
+            [(incident.kind, incident.start_s - recording.began_s) for incident in found],
         )
         if staged:
             one.fault = staged['fault']
-            one.staged_s = staged['unix_s'] - recording.start_ns / 1e9
+            one.staged_s = staged['unix_s'] - recording.start_ns / 1e9 - recording.began_s
         tried.append(one)
     if not tried:
         raise SystemExit(f'{folder.name} has no recording')
+    if staged and len(tried) != 1:
+        raise SystemExit(f'{folder.name} has {len(tried)} recordings of one fault')
     return tried
 
 
@@ -105,6 +117,10 @@ def summarise(tried: list[Tried]) -> dict:
                 'kind': kind.value,
                 'staged': len(runs),
                 'found': len(after),
+                # Incidents of other kinds after the fault, which it may have caused as well
+                'others': dict(
+                    Counter(k.value for one in runs for k in one.provoked if k is not kind)
+                ),
                 'mean_after_s': round(sum(after) / len(after), 1) if after else None,
             }
         )

@@ -1,6 +1,7 @@
 # Recordings -> the database with import_recording.py, and back from there through the API
 
 import datetime as dt
+import json
 import sys
 import uuid
 
@@ -19,6 +20,7 @@ from app.warehouse import load_warehouse
 
 START = dt.datetime.fromtimestamp(START_NS / 1e9, dt.UTC)
 JPEG = b'\xff\xd8 a picture'
+NAME = json.dumps({'run_id': str(PATROL), 'kind': 'inspect'})
 
 
 @pytest.fixture
@@ -64,10 +66,11 @@ def make_tape(path, run_id=PATROL, **options):
     tape.add_run(run_id, 'inspect')
     first, second = uuid.uuid4(), uuid.uuid4()
     tape.add_status('navigate_to_pose', 10.0, (first, RUNNING))
-    tape.add_status('navigate_to_pose', 25.0, (first, ABORTED), (second, RUNNING))
+    tape.add_status('navigate_to_pose', 25.0, (first, ABORTED))
+    tape.add_status('navigate_to_pose', 26.0, (second, RUNNING))
+    tape.add_picture('wrist', 30.0, JPEG)
     for i in range(6):
         tape.add_picture('front', 30.0 + i / 2, JPEG + bytes([i]))
-    tape.add_picture('wrist', 30.0, JPEG)
     tape.add_status('navigate_to_pose', 50.0, (second, ABORTED))
     tape.add_number('/recorder/cpu_percent', 60.0, 40.0)
     return tape
@@ -113,6 +116,8 @@ def test_importing_again_replaces_the_recording(client, runs, run_import, tmp_pa
     tape = Tape(tmp_path / 'b.mcap')
     tape.add_run(PATROL, 'inspect')
     tape.add_number('/recorder/room_m', 5.0, 0.5)
+    # A signal without a single number that can be shown
+    tape.add_number('/recorder/cpu_percent', 5.0, float('inf'))
     run_import(tmp_path / 'a', tape.close())
     assert 'b.mcap: 5 s, 0 incidents' in capsys.readouterr().out
     found = client.get(f'/runs/{PATROL}/recording').json()
@@ -120,18 +125,52 @@ def test_importing_again_replaces_the_recording(client, runs, run_import, tmp_pa
     assert client.get(f'/runs/{PATROL}/incidents').json() == []
 
 
+# The recorder was started again in the middle of the run
+@pytest.mark.parametrize('order', ['ab', 'ba'])
+def test_the_longer_part_of_a_run_is_kept(client, runs, run_import, tmp_path, capsys, order):
+    make_tape(tmp_path / 'a').close()
+    tape = Tape(tmp_path / 'b')
+    tape.add('/recorder/run', 'std_msgs/msg/String', 70.0, {'data': NAME})
+    tape.add_number('/recorder/room_m', 75.0, 0.5)
+    tape.close()
+    paths = [tmp_path / name for name in order]
+    if order == 'ab':
+        with pytest.raises(SystemExit):
+            run_import(*paths)
+        assert f'there is a longer recording of run {PATROL}' in capsys.readouterr().out
+    else:
+        run_import(*paths)
+    assert client.get(f'/runs/{PATROL}/recording').json()['length_s'] == 60.0
+
+
+def test_a_failed_import_keeps_what_was_stored(client, runs, run_import, tmp_path):
+    path = make_tape(tmp_path / 'a').close()
+    run_import(path)
+    path.write_bytes(b'damaged')
+    with pytest.raises(SystemExit):
+        run_import(path)
+    assert client.get(f'/runs/{PATROL}/recording').json()['length_s'] == 60.0
+    assert len(client.get(f'/runs/{PATROL}/incidents').json()) == 2
+
+
 def test_the_others_are_imported_if_one_fails(client, runs, run_import, tmp_path, capsys):
     unknown = uuid.uuid4()
     make_tape(tmp_path / 'unknown', unknown).close()
     (tmp_path / 'empty').mkdir()
+    damaged = make_tape(tmp_path / 'damaged')
+    damaged.add('/cmd_vel', 'std_msgs/msg/Float32', 61.0, {'data': 1.0})
+    damaged.close()
     make_tape(tmp_path / 'good').close()
     with pytest.raises(SystemExit) as end:
-        run_import(tmp_path / 'unknown', tmp_path / 'empty', tmp_path / 'none', tmp_path / 'good')
+        names = ('unknown', 'empty', 'damaged', 'none', 'good')
+        run_import(*(tmp_path / name for name in names))
     assert end.value.code == 1
     said = capsys.readouterr().out
     assert f'unknown was not imported: the backend knows no run {unknown}' in said
     assert 'empty was not imported: empty has 0 files' in said
-    assert 'none was not imported: ' in said
+    assert 'damaged was not imported: run_0.mcap is no recording that can be read' in said
+    assert 'none was not imported: No such file or directory' in said
+    assert str(tmp_path) not in said
     assert client.get(f'/runs/{PATROL}/recording').status_code == 200
 
 
@@ -223,8 +262,10 @@ def test_long_signals_keep_their_highest_and_lowest_points():
     assert (np.diff(short.stamps) > 0).all()
     found = dict(zip(short.stamps, short.values, strict=True))
     assert found[1234.5] == 9.0 and found[3000.1] == -9.0
-    whole = Signal(stamps[:MOST_POINTS], values[:MOST_POINTS])
-    assert thin(whole) is whole
+    values = values[:MOST_POINTS]
+    values[3] = np.inf
+    whole = thin(Signal(stamps[:MOST_POINTS], values))
+    assert len(whole.stamps) == MOST_POINTS - 1 and whole.stamps[3] == 0.4
 
 
 def test_pictures_that_come_a_little_early_are_kept():
