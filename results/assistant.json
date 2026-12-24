@@ -1,7 +1,7 @@
 {
   "meta": {
     "script": "backend/measure_assistant.py",
-    "git_sha": "b3d5cc1",
+    "git_sha": "574b22c",
     "generated_utc": "2026-12-24T20:01:52+00:00",
     "environment": "simulation",
     "runs": [
@@ -11,16 +11,6 @@
   "metrics": {
     "models": [
       {
-        "model": "qwen3.5:4b",
-        "questions": 20,
-        "correct_pct": 95.0,
-        "confirmed_pct": 90.0,
-        "wrong_unmarked": 1,
-        "mean_lookups": 0.9,
-        "mean_s": 44.3,
-        "max_s": 72.6
-      },
-      {
         "model": "qwen3.5:9b",
         "questions": 20,
         "correct_pct": 95.0,
@@ -29,6 +19,16 @@
         "mean_lookups": 0.8,
         "mean_s": 59.0,
         "max_s": 104.4
+      },
+      {
+        "model": "qwen3.5:4b",
+        "questions": 20,
+        "correct_pct": 90.0,
+        "confirmed_pct": 90.0,
+        "wrong_unmarked": 1,
+        "mean_lookups": 0.9,
+        "mean_s": 44.3,
+        "max_s": 72.6
       },
       {
         "model": "qwen3.5:2b",
@@ -216,7 +216,7 @@
       {
         "model": "qwen3.5:4b",
         "question": "Send the robot to shelf A1.",
-        "correct": true,
+        "correct": false,
         "doubts": "There is no source [1]; Nothing was looked up",
         "lookups": "",
         "seconds": 35.1,

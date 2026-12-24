@@ -570,14 +570,14 @@ This data is from `backend/measure_assistant.py` and shows how well the assistan
 <!-- results:assistant:start -->
 | Model | Questions | Correct (%) | Nothing marked as unconfirmed (%) | Wrong and not marked | Lookups per question | Mean time (s) | Longest time (s) |
 |---|---|---|---|---|---|---|---|
-| qwen3.5:4b | 20 | 95.0 | 90.0 | 1 | 0.9 | 44.3 | 72.6 |
 | qwen3.5:9b | 20 | 95.0 | 80.0 | 1 | 0.8 | 59.0 | 104.4 |
+| qwen3.5:4b | 20 | 90.0 | 90.0 | 1 | 0.9 | 44.3 | 72.6 |
 | qwen3.5:2b | 20 | 65.0 | 45.0 | 2 | 1.4 | 25.7 | 76.8 |
 
-_From `backend/measure_assistant.py` at commit `b3d5cc1`_
+_From `backend/measure_assistant.py` at commit `574b22c`_
 <!-- results:assistant:end -->
 
-"Nothing marked as unconfirmed" means that the check behind each answer found every number, source and shelf in what was looked up. "Wrong and not marked" are the answers that it let through although they are wrong
+"Nothing marked as unconfirmed" means that the check behind each answer found every number, source and shelf in what was looked up. Answers that name no source or looked nothing up are marked too, and that includes right ones such as "I cannot send the robot". "Wrong and not marked" are the answers that it let through although they are wrong
 
 </details>
 
