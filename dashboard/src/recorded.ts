@@ -45,6 +45,6 @@ export function rangeOf(runs: Recorded[]): Range {
   }
 }
 
-// -> address of the page that shows the run at the start of the incident
-export const momentOf = ({ run_id, started_at }: Incident) =>
-  `#/runs/${run_id}?at=${encodeURIComponent(started_at)}`
+// run, and a stamp in it if there is one -> address of the page that shows it
+export const addressOf = (runId: string, at?: string | null) =>
+  `#/runs/${runId}${at ? `?at=${encodeURIComponent(at)}` : ''}`

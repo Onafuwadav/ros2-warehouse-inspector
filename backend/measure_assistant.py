@@ -33,8 +33,8 @@ from app.database import Base, make_engine, make_sessions
 from app.hub import Hub
 from app.language_model import LanguageModel, ModelError
 from app.lookups import Records
-from app.models import Lookup, QuestionStatus, Robot, Run
-from app.schemas import QuestionOut, RunOut
+from app.models import Incident, Lookup, QuestionStatus, Recording, Robot, Run
+from app.schemas import IncidentOut, QuestionOut, RecordingOut, RunOut
 from app.warehouse import load_warehouse
 from export_demo import PUBLIC_DIR, REPORTS, export
 
@@ -44,6 +44,8 @@ from common import REPO_ROOT, RESULTS_DIR, metadata, write_result  # noqa: E402
 QUESTIONS = BACKEND_DIR / 'assistant_questions.yaml'
 # Recorded runs, and the answers for the demo
 RECORDED = PUBLIC_DIR / 'assistant.json'
+# More recorded runs of the demo, with what went wrong in them
+RECORDINGS = PUBLIC_DIR / 'recordings.json'
 RESULTS = RESULTS_DIR / 'assistant.json'
 DATABASE = 'inspector_measure'
 # The recorded patrols and deliveries are all before this moment, at which every question is asked
@@ -143,6 +145,14 @@ async def fill(engine: AsyncEngine, runs: list[dict[str, Any]]) -> None:
                 ]
                 if rows:
                     await connection.execute(insert(table), rows)
+            if 'recording' in recorded:
+                recording = RecordingOut.model_validate(recorded['recording'])
+                columns = recording.model_dump(exclude={'signals', 'pictures'})
+                await connection.execute(insert(Recording).values(run_id=run.id, **columns))
+                incidents = [IncidentOut.model_validate(row) for row in recorded['incidents']]
+                if incidents:
+                    rows = [incident.model_dump() for incident in incidents]
+                    await connection.execute(insert(Incident), rows)
 
 
 # Database with only these runs, which is gone afterwards
@@ -215,7 +225,7 @@ def store(model: str, asked: list[Asked]) -> pathlib.Path:
     rows = [*others(old['models']), summarise(model, asked)]
     answers = [*others(old['answers']), *(describe(model, one) for one in asked)]
     metrics = {'models': sorted(rows, key=lambda row: -row['correct_pct']), 'answers': answers}
-    return write_result('assistant', metadata(__file__, [RECORDED]), metrics)
+    return write_result('assistant', metadata(__file__, [RECORDED, RECORDINGS]), metrics)
 
 
 # exported run and when it should have started -> the same run at that time, with fewer positions
@@ -226,7 +236,7 @@ def move(recorded: dict[str, Any], start: dt.datetime) -> dict[str, Any]:
         moved = {name: dt.datetime.fromisoformat(row[name]) + by for name in names if row[name]}
         return row | {name: time.isoformat() for name, time in moved.items()}
 
-    return {
+    moved = {
         'run': later(recorded['run'], 'started_at', 'ended_at') | {'task_id': None},
         'poses': [later(pose, 'stamp') for pose in thin(recorded)],
         **{
@@ -234,6 +244,12 @@ def move(recorded: dict[str, Any], start: dt.datetime) -> dict[str, Any]:
             for name in ('inspections', 'deliveries', 'events')
         },
     }
+    if 'recording' in recorded:
+        moved['recording'] = later(recorded['recording'], 'started_at')
+        moved['incidents'] = [
+            later(row, 'started_at', 'ended_at') for row in recorded['incidents']
+        ]
+    return moved
 
 
 # exported run -> its positions without small steps, but with each from which a shelf was inspected
@@ -296,7 +312,8 @@ def main() -> None:
         questions = [q for q in questions if args.only.lower() in q['text'].lower()]
         if not questions:
             parser.error('there is no question with this text')
-    asked = asyncio.run(ask_all(settings, questions, recorded['runs']))
+    runs = recorded['runs'] + json.loads(RECORDINGS.read_text())['runs']
+    asked = asyncio.run(ask_all(settings, questions, runs))
     print(summarise(settings.assistant_model, asked))
     if args.only:
         return

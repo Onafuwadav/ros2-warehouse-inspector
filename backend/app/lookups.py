@@ -18,10 +18,12 @@ from app.models import (
     DeliveryOutcome,
     Event,
     EventLevel,
+    Incident,
     Inspection,
     InspectionStatus,
     Kind,
     Pose,
+    Recording,
     Robot,
     Run,
     Task,
@@ -67,11 +69,18 @@ class Records:
     # something that an answer can be based on -> such as [2], the same each time it comes up
     # key tells it apart from the others
     def cite(
-        self, key: Any, label: str, run_id: uuid.UUID | None = None, shelf: str | None = None
+        self,
+        key: Any,
+        label: str,
+        run_id: uuid.UUID | None = None,
+        shelf: str | None = None,
+        at: dt.datetime | None = None,
     ) -> str:
         if key not in self._numbers:
             self._numbers[key] = number = len(self.sources) + 1
-            self.sources.append(SourceOut(number=number, label=label, run_id=run_id, shelf=shelf))
+            self.sources.append(
+                SourceOut(number=number, label=label, run_id=run_id, shelf=shelf, at=at)
+            )
         return f'[{self._numbers[key]}]'
 
     def show_time(self, stamp: dt.datetime) -> str:
@@ -149,6 +158,14 @@ class ListDeliveries(InPeriod):
 
 class ListEvents(InPeriod):
     level: Literal['problems', 'info', 'warn', 'error'] = 'problems'
+    limit: LimitField = 10
+
+
+class ListIncidents(InPeriod):
+    kind: Literal[
+        'any', 'position_jump', 'stuck', 'recovery', 'too_close', 'gave_up', 'overloaded'
+    ] = 'any'
+    shelf: ShelfField = None
     limit: LimitField = 10
 
 
@@ -253,6 +270,10 @@ async def get_run(session: AsyncSession, records: Records, arguments: GetRun) ->
     counts = await _count_by(session, Event.code, problems)
     described['warnings_and_errors_by_code'] = _shorten(counts)
     described['warnings_and_errors'] = await _list_events(session, records, problems, MOST_ROWS)
+    if await session.get(Recording, run.id) is not None:
+        described['incidents_in_recording'] = await _list_incidents(
+            session, records, [Incident.run_id == run.id], MOST_ROWS
+        )
     return described
 
 
@@ -376,6 +397,32 @@ async def list_events(session: AsyncSession, records: Records, arguments: ListEv
         'found': sum(counts.values()),
         'by_code': _shorten(counts),
         'newest_first': rows,
+    }
+
+
+async def list_incidents(
+    session: AsyncSession, records: Records, arguments: ListIncidents
+) -> dict:
+    where = _in_period(Incident.started_at, arguments, records.now)
+    recorded = _in_period(Run.started_at, arguments, records.now)
+    shelf = None
+    what = 'Incidents'
+    if arguments.shelf is not None:
+        shelf = _find_shelf(records.warehouse, arguments.shelf)
+        where.append(Incident.shelf == shelf)
+        what = f'Incidents near {_name(shelf)}'
+    counts = await _count_by(session, Incident.kind, where)
+    if arguments.kind != 'any':
+        where.append(Incident.kind == arguments.kind)
+    return {
+        'source': _cite_count(records, what, counts, arguments, shelf),
+        # Nothing is known of the others
+        'recorded_runs': await session.scalar(
+            select(func.count()).select_from(Recording).join(Run).where(*recorded)
+        ),
+        'incidents': sum(counts.values()),
+        'by_kind': {_name(kind): count for kind, count in counts.items()},
+        'newest_first': await _list_incidents(session, records, where, arguments.limit),
     }
 
 
@@ -603,6 +650,35 @@ async def _list_events(
     ]
 
 
+async def _list_incidents(
+    session: AsyncSession, records: Records, where: Iterable[ColumnElement[bool]], limit: int
+) -> list[dict]:
+    incidents = await session.scalars(
+        select(Incident)
+        .where(*where)
+        .order_by(Incident.started_at.desc(), Incident.run_id, Incident.number.desc())
+        .limit(limit)
+    )
+    return [
+        {
+            'source': records.cite(
+                ('incident', incident.run_id, incident.number),
+                f'{_name(incident.kind)}, {records.show_time(incident.started_at)}',
+                run_id=incident.run_id,
+                shelf=incident.shelf,
+                at=incident.started_at,
+            ),
+            'run': str(incident.run_id)[:SHORT_ID],
+            'time': records.show_time(incident.started_at),
+            'took': _show_duration(incident.ended_at - incident.started_at),
+            'kind': _name(incident.kind),
+            'near_shelf': incident.shelf,
+            'what_happened': incident.detail,
+        }
+        for incident in incidents
+    ]
+
+
 def _describe_period(arguments: InPeriod) -> str:
     return str(arguments.day or arguments.period.replace('_', ' '))
 
@@ -652,7 +728,7 @@ TOOLS = {
         list_runs,
     ),
     'get_run': Tool(
-        'Everything about one run: failed inspections, deliveries, warnings and errors.',
+        'Everything about one run: failed inspections, deliveries, warnings, errors, incidents.',
         GetRun,
         get_run,
     ),
@@ -675,6 +751,12 @@ TOOLS = {
     ),
     'list_events': Tool(
         'Counts and lists warnings and errors that the robot reported.', ListEvents, list_events
+    ),
+    'list_incidents': Tool(
+        'Counts and lists what went wrong with the driving in recorded runs: the robot was stuck, '
+        'lost its position, came too close to something, gave up, or its computer was overloaded.',
+        ListIncidents,
+        list_incidents,
     ),
     'get_robots': Tool(
         'The robots, whether they are online, and their open tasks now.', GetRobots, get_robots

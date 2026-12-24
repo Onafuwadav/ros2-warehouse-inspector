@@ -13,6 +13,7 @@ import {
   splitAnswer,
   useQuestions,
 } from '../questions'
+import { addressOf } from '../recorded'
 import type { Assistant, Citation, Lookup, Question, Source, Warehouse } from '../types'
 import { WarehouseMap } from '../WarehouseMap'
 
@@ -282,7 +283,7 @@ function Answer({ question: { answer, sources } }: { question: Question }) {
           )
         }
         return (
-          <a key={key} href={`#/runs/${source.run_id}`} title={source.label}>
+          <a key={key} href={addressOf(source.run_id, source.at)} title={source.label}>
             [{part}]
           </a>
         )
@@ -292,7 +293,7 @@ function Answer({ question: { answer, sources } }: { question: Question }) {
 }
 
 const SourceName = ({ source }: { source: Citation }) =>
-  source.run_id ? <a href={`#/runs/${source.run_id}`}>{source.label}</a> : <>{source.label}</>
+  source.run_id ? <a href={addressOf(source.run_id, source.at)}>{source.label}</a> : <>{source.label}</>
 
 type Row = Record<string, unknown>
 

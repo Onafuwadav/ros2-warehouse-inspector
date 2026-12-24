@@ -299,6 +299,8 @@ class SourceOut(BaseModel):
     # None if it is not about a single run, or about no shelf
     run_id: uuid.UUID | None
     shelf: str | None
+    # Moment of the run to look at in its recording, None if it has none
+    at: dt.datetime | None = None
 
 
 # Something the assistant looked up on the way to its answer

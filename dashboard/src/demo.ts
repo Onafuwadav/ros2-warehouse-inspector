@@ -1,5 +1,6 @@
 // Data of the page without a backend: recorded runs and answers, and a simulated robot
 
+import { DemoRecordings, type RecordingsFile } from './demoRecordings'
 import { type AnswersFile, RecordedAnswers } from './recordedAnswers'
 import { type Recording, Replay } from './replay'
 import { Simulation, type SimulationFile } from './sim/Simulation'
@@ -22,7 +23,8 @@ export class Demo {
     private file: DemoFile,
     simulationFile: SimulationFile,
     private answers: AnswersFile,
-    // Address of the folder with the videos
+    private recorded: RecordingsFile,
+    // Address of the folder with the videos and pictures
     private folder: string,
   ) {
     const simulation = new Simulation(file.warehouse, simulationFile)
@@ -44,10 +46,10 @@ export class Demo {
         }
       },
       assistant,
+      recordings: new DemoRecordings(recorded.runs, folder),
       getRuns: async (robotId, limit) => {
         const own = await simulation.getRuns(robotId, limit)
-        const recorded = this.listNewest([...this.file.runs, ...this.answers.runs])
-        return [...own, ...recorded].slice(0, limit)
+        return [...own, ...this.listNewest(this.allRuns)].slice(0, limit)
       },
       getRun: async (runId) => this.find(runId)?.run ?? simulation.getRun(runId),
       getReports: async (runId) => this.find(runId) ?? simulation.getReports(runId),
@@ -72,8 +74,17 @@ export class Demo {
   // -> address of what the cameras saw during a recorded run
   videoOf = (runId: string) => `${this.folder}${runId}.mp4`
 
+  // The first recorded run in which something went wrong, undefined if there is none
+  get faulty() {
+    return this.recorded.runs.find(({ incidents }) => incidents.length > 0)?.run
+  }
+
+  private get allRuns(): Recording[] {
+    return [...this.file.runs, ...this.answers.runs, ...this.recorded.runs]
+  }
+
   private find(runId: string): Recording | undefined {
-    return [...this.file.runs, ...this.answers.runs].find(({ run }) => run.id === runId)
+    return this.allRuns.find(({ run }) => run.id === runId)
   }
 
   private listNewest = (recordings: Recording[]) =>

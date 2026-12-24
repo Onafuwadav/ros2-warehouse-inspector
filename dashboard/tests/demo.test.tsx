@@ -8,7 +8,14 @@ import { App } from '../src/App'
 import { Demo } from '../src/demo'
 import type { SimulationFile } from '../src/sim/Simulation'
 import type { Kind } from '../src/types'
-import { makeQuestion, makeRecording, stamp, warehouse } from './data'
+import {
+  makeIncident,
+  makeQuestion,
+  makeRecorded,
+  makeRecording,
+  stamp,
+  warehouse,
+} from './data'
 
 const simulationFile: SimulationFile = JSON.parse(readFileSync('public/simulation.json', 'utf8'))
 
@@ -21,6 +28,20 @@ const makeRun = (id: string, kind: Kind, start: number) => {
 const answers = {
   runs: [makeRecording('run-0', -1000, 100)],
   questions: [makeQuestion({ sources: [{ number: 1, label: 'Patrol', run_id: 'run-0', shelf: null }] })],
+}
+
+// Older still, with something that went wrong
+const recordings = {
+  runs: [
+    {
+      ...makeRecording('run-r', -5000, 100),
+      recording: { ...makeRecorded({ lead: 10, length: 110 }).recording, started_at: stamp(-5010) },
+      incidents: [
+        makeIncident(1, -4980, { run_id: 'run-r' }),
+        makeIncident(2, -4970, { run_id: 'run-r', kind: 'recovery', shelf: null }),
+      ],
+    },
+  ],
 }
 
 const play = vi.fn(async () => undefined)
@@ -43,7 +64,7 @@ afterEach(() => {
 async function open(address = '') {
   window.location.hash = address
   const runs = [makeRun('run-1', 'inspect', 0), makeRun('run-2', 'move_box', 1000)]
-  const demo = new Demo({ warehouse, runs }, simulationFile, answers, '/folder/')
+  const demo = new Demo({ warehouse, runs }, simulationFile, answers, recordings, '/folder/')
   render(<App backendUrl="" demo={demo} />)
   await screen.findByText('Robot online')
   return { demo, user: userEvent.setup() }
@@ -187,7 +208,7 @@ test('a video that is missing, and a run that was not recorded, are told', async
 
 test('several recorded runs of a kind can be told apart', async () => {
   const runs = [makeRun('run-1', 'inspect', 0), makeRun('run-2', 'inspect', 1000)]
-  const demo = new Demo({ warehouse, runs }, simulationFile, answers, '/')
+  const demo = new Demo({ warehouse, runs }, simulationFile, answers, recordings, '/')
   render(<App backendUrl="" demo={demo} />)
   const link = await screen.findByRole('link', { name: 'Watch a patrol (2)' })
   expect(link.getAttribute('href')).toBe('#/watch/run-1')
@@ -199,8 +220,8 @@ test('own runs and recorded ones are listed, and a recorded one links to its rep
   await user.click(screen.getByRole('link', { name: 'Runs' }))
   await screen.findAllByRole('row')
   const kinds = screen.getAllByRole('row').map((row) => row.children[1]?.textContent)
-  expect(kinds).toEqual(['What', 'inspect', 'move box', 'inspect', 'inspect'])
-  await user.click(screen.getAllByRole('link').at(-2) as HTMLElement)
+  expect(kinds).toEqual(['What', 'inspect', 'move box', 'inspect', 'inspect', 'inspect'])
+  await user.click(screen.getAllByRole('link').at(-3) as HTMLElement)
   const link = await screen.findByRole('link', { name: 'Watch it again' })
   expect(link.getAttribute('href')).toBe('#/watch/run-1')
   expect(await demo.source.getRuns(1, 2)).toHaveLength(2)
@@ -232,4 +253,46 @@ test('nothing is told any more once nobody listens', async () => {
   await demo.source.assistant?.ask('Which shelf failed?', null)
   await demo.source.addTask(1, { kind: 'drive', x: 1, y: 0, yaw: 0 })
   expect(told).not.toHaveBeenCalled()
+})
+
+test('what went wrong in a recorded run can be looked at, with pictures loaded once', async () => {
+  URL.createObjectURL = vi.fn((picture: Blob) => `blob:${picture.size}`)
+  URL.revokeObjectURL = vi.fn()
+  const pictures = { front: ['', 'eA==', 'eHg='] }
+  const fetched = vi.fn(async () => new Response(JSON.stringify(pictures)))
+  vi.stubGlobal('fetch', fetched)
+  const { user } = await open()
+  await user.click(screen.getByRole('link', { name: 'Find out what went wrong' }))
+  const picture = await screen.findByRole('img', { name: 'Picture of the front camera' })
+  expect(slider().value).toBe('20')
+  expect(picture.getAttribute('src')).toBe('blob:2')
+  fireEvent.change(slider(), { target: { value: '-3' } })
+  await vi.waitFor(() => expect(picture.getAttribute('src')).toBe('blob:1'))
+  expect(fetched).toHaveBeenCalledExactlyOnceWith('/folder/run-r.json')
+  vi.unstubAllGlobals()
+})
+
+test('incidents of the demo can be searched', async () => {
+  const { demo } = await open()
+  const search = async (fields: object, limit = 9) =>
+    (await demo.source.recordings!.search({ robotId: 1, ...fields }, limit)).map((one) => one.number)
+  expect(await search({})).toEqual([2, 1])
+  expect(await search({}, 1)).toEqual([2])
+  expect(await search({ kind: 'stuck' })).toEqual([1])
+  expect(await search({ shelf: 'shelf_A1' })).toEqual([1])
+  expect(await search({ robotId: 2 })).toEqual([])
+  expect(await demo.source.recordings!.get('run-1')).toBeNull()
+  expect(await demo.source.recordings!.getIncidents('run-1')).toEqual([])
+})
+
+test('pictures that could not be loaded are asked for again', async () => {
+  const { demo } = await open()
+  const fetched = vi.fn(async () => new Response('', { status: 404 }))
+  vi.stubGlobal('fetch', fetched)
+  const get = (number: number) => demo.source.recordings!.getPicture('run-r', 'front', number)
+  await expect(get(0)).rejects.toThrow('The pictures could not be loaded')
+  fetched.mockImplementation(async () => new Response('{"front": ["eA=="]}'))
+  expect((await get(0)).size).toBe(1)
+  await expect(get(1)).rejects.toThrow('There is no such picture')
+  vi.unstubAllGlobals()
 })

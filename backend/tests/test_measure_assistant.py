@@ -231,6 +231,17 @@ def test_questions_are_asked_about_the_recorded_runs_only(ask):
     assert second.lookups == [] and second.answer.doubts
 
 
+def test_incidents_of_the_recorded_runs_can_be_looked_up(ask, monkeypatch):
+    recorded = json.loads(measure_assistant.RECORDINGS.read_text())['runs']
+    monkeypatch.setitem(RECORDED, 'runs', recorded)
+    count = sum(len(run['incidents']) for run in recorded)
+    (one,) = ask(Reply('', [Call('a', 'list_incidents', '{}')]), Reply(f'{count} [1].', []))
+    found = one.lookups[0].result
+    assert (found['incidents'], found['recorded_runs']) == (count, len(recorded))
+    first = max(incident['started_at'] for run in recorded for incident in run['incidents'])
+    assert one.records.sources[1].at == dt.datetime.fromisoformat(first)
+
+
 def test_model_without_an_answer_does_not_end_the_measurement(ask):
     (one,) = ask(SHELVES, ModelError('It took too long'))
     assert one.answer is None and len(one.lookups) == 1

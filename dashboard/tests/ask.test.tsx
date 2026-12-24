@@ -8,7 +8,7 @@ import { describeLookup, listShelves, put, show, splitAnswer } from '../src/ques
 import { RecordedAnswers } from '../src/recordedAnswers'
 import type { Assistant, LiveMessage, Question } from '../src/types'
 import { WarehouseMap } from '../src/WarehouseMap'
-import { makeQuestion, makeSource, warehouse } from './data'
+import { makeQuestion, makeSource, stamp, warehouse } from './data'
 
 afterEach(() => {
   cleanup()
@@ -97,6 +97,13 @@ test('a shelf that is not on the map is not pointed out', async () => {
   await screen.findByText('shelf Z9')
   expect(screen.queryByRole('button', { name: 'Show on the map' })).toBeNull()
   expect(document.querySelector('.ring')).toBeNull()
+})
+
+test('a source with a moment leads there', async () => {
+  const source = { number: 1, label: 'stuck, 12:20', run_id: 'run-1', shelf: null, at: stamp(20) }
+  await open([makeQuestion({ answer: 'It was stuck [1].', sources: [source] })])
+  const link = await screen.findByRole('link', { name: 'stuck, 12:20' })
+  expect(link.getAttribute('href')).toBe(`#/runs/run-1?at=${encodeURIComponent(stamp(20))}`)
 })
 
 test('what the data does not confirm is marked', async () => {

@@ -221,6 +221,8 @@ export interface Citation {
   label: string
   run_id: string | null
   shelf: string | null
+  // Moment to look at in the recording of the run, if it is about one
+  at?: string | null
 }
 
 // Something the assistant looked up, whose result has the single field "error" if that failed

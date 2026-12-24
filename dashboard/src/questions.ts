@@ -67,6 +67,7 @@ const LOOKUPS: Record<string, string> = {
   compare_shelves: 'All shelves compared',
   list_deliveries: 'Deliveries',
   list_events: 'Warnings and errors',
+  list_incidents: 'Incidents',
   get_robots: 'Robots',
 }
 

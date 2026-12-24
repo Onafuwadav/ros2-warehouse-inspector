@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { date, INCIDENTS, words } from '../format'
 import { Problem, useLoaded } from '../parts'
-import { momentOf } from '../recorded'
+import { addressOf } from '../recorded'
 import type { IncidentKind, Recordings } from '../types'
 
 const STEP = 50
@@ -75,7 +75,7 @@ export function IncidentsPage({ recordings, robotId, shelves }: Props) {
             {incidents.slice(0, limit).map((incident) => (
               <tr key={`${incident.run_id} ${incident.number}`}>
                 <td>
-                  <a href={momentOf(incident)}>
+                  <a href={addressOf(incident.run_id, incident.started_at)}>
                     {date(incident.started_at)}
                   </a>
                 </td>

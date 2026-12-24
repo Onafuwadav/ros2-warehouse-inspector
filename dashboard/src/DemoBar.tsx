@@ -51,6 +51,7 @@ export function DemoBar({ demo, watched }: { demo: Demo; watched: Simulation | R
             {name}
           </a>
         ))}
+        {demo.faulty && <a href={`#/runs/${demo.faulty.id}`}>Find out what went wrong</a>}
       </nav>
       {watched && (
         <>

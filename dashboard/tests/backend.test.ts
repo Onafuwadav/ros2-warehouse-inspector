@@ -160,9 +160,9 @@ test('pictures of a recording are fetched with the token', async () => {
   const { recordings } = makeBackend()
   fetched.mockResolvedValueOnce(answer(200, 'jpeg'))
   expect((await recordings.getPicture('run-1', 'front', 7)).size).toBe(4)
-  const [url, init] = fetched.mock.calls[0] ?? []
-  expect(url).toBe('https://example.com/runs/run-1/recording/front/7')
-  expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer secret')
+  expect(fetched.mock.calls[0]?.[0]).toBe('https://example.com/runs/run-1/recording/front/7')
+  const headers = fetched.mock.calls[0]?.[1]?.headers as Record<string, string>
+  expect(headers.Authorization).toBe('Bearer secret')
   fetched.mockResolvedValueOnce(answer(404, { detail: 'Picture not found' }))
   await expect(recordings.getPicture('run-1', 'front', 8)).rejects.toThrow('Picture not found')
 })
