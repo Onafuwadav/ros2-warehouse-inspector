@@ -510,6 +510,44 @@ test('login is asked for, kept, and forgotten when logging out', async () => {
   expect(sessionStorage.getItem('token')).toBeNull()
 })
 
+test('login that takes long says that the backend may be starting up', async () => {
+  vi.useFakeTimers()
+  let answer: (response: Response) => void = () => {}
+  vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => (answer = resolve)))
+  render(<App backendUrl="http://localhost" />)
+  const form = document.querySelector('form') as HTMLFormElement
+  await act(async () => vi.advanceTimersByTime(60000))
+  expect(screen.queryByRole('status')).toBeNull()
+  fireEvent.submit(form)
+  await act(async () => vi.advanceTimersByTime(2000))
+  expect(screen.queryByRole('status')).toBeNull()
+  await act(async () => vi.advanceTimersByTime(2000))
+  expect(screen.getByRole('status').textContent).toContain('starting up')
+  const refuse = () => answer(new Response('{"detail": "Wrong password"}', { status: 401 }))
+  await act(async () => refuse())
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.getByRole('alert').textContent).toContain('Wrong password')
+  // A quick answer leaves nothing behind that says it later
+  fireEvent.submit(form)
+  await act(async () => refuse())
+  await act(async () => vi.advanceTimersByTime(60000))
+  expect(screen.queryByRole('status')).toBeNull()
+})
+
+test('first page that takes long says that the backend may be starting up', async () => {
+  vi.useFakeTimers()
+  let answer = () => {}
+  const wait = new Promise<void>((resolve) => (answer = resolve))
+  const { source } = makeSource()
+  const getRobots = async () => wait.then(() => source.getRobots())
+  await act(async () => render(<App backendUrl="" demo={{ ...source, getRobots }} />))
+  expect(screen.queryByText(/starting up/)).toBeNull()
+  await act(async () => vi.advanceTimersByTime(4000))
+  expect(screen.getByText(/starting up/)).toBeTruthy()
+  await act(async () => answer())
+  expect(screen.queryByText(/starting up/)).toBeNull()
+})
+
 test('login that has expired is explained, but an old one does not end a new one', async () => {
   const answers: ((response: Response) => void)[] = []
   let logins = 0

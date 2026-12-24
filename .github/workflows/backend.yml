@@ -18,9 +18,10 @@ on:
     paths: *paths
   workflow_dispatch: {}
 
+# Only a pull request cancels its older run, since Render waits for every run on main
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:

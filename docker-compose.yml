@@ -1,6 +1,7 @@
-# Database of the backend, for running it on this computer
+# Backend, its database and the dashboard, for running them on this computer
 
-# Usage:
+# Usage, once backend/.env has a JWT_SECRET:
+#   docker compose up --build --wait
 #   docker compose up -d --wait db
 
 services:
@@ -16,6 +17,35 @@ services:
       test: ["CMD", "pg_isready", "--host", "localhost", "--username", "inspector"]
       interval: 2s
       retries: 15
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    # The database alone also starts without this file
+    env_file: [{path: backend/.env, required: false}]
+    # Inside Docker these hold, whatever backend/.env says
+    environment:
+      DATABASE_URL: postgresql://inspector:inspector@db:5432/inspector
+      LISTEN_HOST: 0.0.0.0
+      PORT: 8000
+      BRINGUP_DIR: /inspector/ros2_ws/src/inspector_bringup
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on: {db: {condition: service_healthy}}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      interval: 5s
+      retries: 12
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile
+    ports: ["127.0.0.1:5173:8080"]
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/"]
+      interval: 5s
+      retries: 12
 
 volumes:
   db-data:

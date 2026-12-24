@@ -1,6 +1,10 @@
 # Connection to Postgres
 
-from sqlalchemy import MetaData
+import ssl
+from typing import Any
+
+from sqlalchemy import URL, MetaData, make_url
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -22,10 +26,36 @@ class Base(DeclarativeBase):
     __mapper_args__ = {'eager_defaults': True}
 
 
+# address of a database, also in the form that hosts give -> address and options for asyncpg
+# Raises ArgumentError if it is not an address, or if one from a host has options besides these two
+def read_address(address: str) -> tuple[URL, dict[str, Any]]:
+    try:
+        url = make_url(address.strip())
+    except ValueError:
+        # The error itself can show a part of the password
+        raise ArgumentError('The port in the address of the database is not a number') from None
+    query = dict(url.query)
+    options = {}
+    if 'sslmode' in query:
+        options['ssl'] = query.pop('sslmode')
+    # asyncpg cannot do this check for a server in the middle, but the certificate shows it too
+    is_bound = query.pop('channel_binding', None) == 'require'
+    if is_bound or options.get('ssl') in ('verify-ca', 'verify-full'):
+        options['ssl'] = ssl.create_default_context()
+    # With the driver in it, the address was written for asyncpg
+    if url.drivername in ('postgres', 'postgresql'):
+        if query:
+            raise ArgumentError(f'Unknown in the address of the database: {", ".join(query)}')
+        url = url.set(drivername='postgresql+asyncpg')
+    return url.set(query=query), options
+
+
 # settings -> engine, which connects at the first query
+# Raises ArgumentError if the address of the database cannot be used
 def make_engine(settings: Settings) -> AsyncEngine:
+    url, options = read_address(settings.database_url.get_secret_value())
     # A hosted database closes idle connections, so each one is checked before use
-    return create_async_engine(settings.database_url.get_secret_value(), pool_pre_ping=True)
+    return create_async_engine(url, connect_args=options, pool_pre_ping=True)
 
 
 # engine -> factory of sessions whose objects can still be read after a commit

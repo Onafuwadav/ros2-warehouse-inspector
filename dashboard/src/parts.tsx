@@ -34,6 +34,24 @@ export const Problem = ({ children, onRetry }: { children: ReactNode; onRetry?: 
     </div>
   ) : null
 
+// Wait before saying that the backend may be starting up (ms)
+const SLOW_MS = 3000
+
+// Shown while the first answer is awaited, since a free host stops the backend when nobody uses it
+export function SlowStart() {
+  const [isSlow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), SLOW_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  if (!isSlow) return null
+  return (
+    <p className="quiet" role="status">
+      The backend may be starting up, which takes about a minute
+    </p>
+  )
+}
+
 export const Legend = () => (
   <ul className="legend">
     {Object.values(INSPECTIONS).map(({ sign, label, tone }) => (
