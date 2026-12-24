@@ -155,13 +155,24 @@ main {
   border-radius: 6px;
 }
 .camera video,
+.camera img,
 .drawing {
   width: 100%;
   border-radius: 6px;
 }
-.camera video {
+.camera video,
+.camera img {
   display: block;
 }
+.no-picture {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 1rem;
+  text-align: center;
+  border-radius: 6px;
+}
+.no-picture,
 .drawing {
   aspect-ratio: 4 / 3;
   overflow: hidden;

@@ -1,19 +1,23 @@
-# WebSockets: /ws/robot for the robot, and /ws/dashboard for live data in the browser
+# WebSockets: /ws/robot for the robot, and two for the browser, one with live data and one with
+# the pictures of a camera
 
 # The robot's messages are described in app/messages.py
 
-# The dashboard sends {"type": "login", "token": "..."} first, so the token is in no address or log
+# The browser sends {"type": "login", "token": "..."} first, so the token is in no address or log
 
-# It is answered with {"type": "logged_in"} and then hears everything that happens:
+# On /ws/dashboard it is answered with {"type": "logged_in"} and hears everything that happens:
 #   {"type": "robot", "robot_id": 1, "online": true}
 #   {"type": "task", "task": {TaskOut}} and {"type": "run", "run": {RunOut}}
 #   {"type": "pose", "robot_id": 1, "run_id": "...", "data": {PoseData}}, the same way for
 #   "inspection", "delivery" and "event"
 
+# On /ws/robots/<id>/cameras/<front or wrist> it gets JPEG pictures as binary messages, and sends
+# any text after each one to get the next
+
 import asyncio
 import datetime as dt
 import json
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, WebSocket, WebSocketDisconnect, status
@@ -21,8 +25,8 @@ from pydantic import ValidationError
 from sqlalchemy import func, select, update
 
 from app import tasks, telemetry
-from app.hub import Connection, RobotConnection
-from app.messages import FromRobot, Ready, RunEnd, RunStart, TaskReport
+from app.hub import Connection, RobotConnection, Viewer
+from app.messages import Camera, FromRobot, Picture, Ready, RunEnd, RunStart, TaskReport
 from app.models import TEXT_LENGTH, Robot, User
 from app.security import Token, hash_robot_key, read_token
 
@@ -93,6 +97,8 @@ async def _handle(state: Any, robot_id: int, connection: RobotConnection, messag
             case Ready():
                 await telemetry.give_up_runs(session, state.hub, robot_id, message.run_id)
                 await tasks.resume(session, state.hub, robot_id, connection, message)
+            case Picture():
+                state.hub.show_picture(robot_id, message.camera, message.jpeg)
             case _:
                 await telemetry.store(session, state.hub, robot_id, message)
 
@@ -118,25 +124,46 @@ def _find_seq(text: str) -> int | None:
 
 @router.websocket('/ws/dashboard')
 async def dashboard_socket(socket: WebSocket) -> None:
-    state = socket.app.state
+    hub = socket.app.state.hub
+    token = await _accept(socket)
+    if token is None:
+        return
+    connection = Connection(socket)
+    hub.add_dashboard(connection)
+    try:
+        await _run_until_closed(connection, _wait_for_expiry(socket, connection, token))
+    finally:
+        hub.remove_dashboard(connection)
+
+
+@router.websocket('/ws/robots/{robot_id}/cameras/{camera}')
+async def camera_socket(socket: WebSocket, robot_id: int, camera: Camera) -> None:
+    hub = socket.app.state.hub
+    token = await _accept(socket)
+    if token is None:
+        return
+    viewer = Viewer(socket, robot_id, camera)
+    hub.add_viewer(viewer)
+    try:
+        await _run_until_closed(viewer, _wait_for_expiry(socket, viewer, token, viewer.say_ready))
+    finally:
+        hub.remove_viewer(viewer)
+
+
+# socket of a browser -> token of its login, None if there is none and the socket is closed
+async def _accept(socket: WebSocket) -> Token | None:
     await socket.accept()
     try:
         token = await _log_in(socket)
     except WebSocketDisconnect:
-        return
+        return None
     if token is None:
         await socket.close(status.WS_1008_POLICY_VIOLATION, 'Not logged in')
-        return
-    connection = Connection(socket)
-    state.hub.add_dashboard(connection)
-    try:
-        await _run_until_closed(connection, _wait_for_expiry(socket, connection, token))
-    finally:
-        state.hub.remove_dashboard(connection)
+    return token
 
 
-# first message of a dashboard -> its token, None if it is not valid or did not come in time
-# Raises WebSocketDisconnect if the dashboard goes away first
+# first message of a browser -> its token, None if it is not valid or did not come in time
+# Raises WebSocketDisconnect if the browser goes away first
 async def _log_in(socket: WebSocket) -> Token | None:
     try:
         async with asyncio.timeout(LOGIN_TIMEOUT_S):
@@ -152,13 +179,20 @@ async def _log_in(socket: WebSocket) -> Token | None:
     return token
 
 
-# Closes the connection when the login expires, or earlier if the dashboard goes away
-async def _wait_for_expiry(socket: WebSocket, connection: Connection, token: Token) -> None:
+# Closes the connection when the login expires, or earlier if the browser goes away
+# Calls on_text for each text message
+async def _wait_for_expiry(
+    socket: WebSocket,
+    connection: Connection,
+    token: Token,
+    on_text: Callable[[], None] = lambda: None,
+) -> None:
     left = token.expires_at - dt.datetime.now(dt.UTC)
     try:
         async with asyncio.timeout(left.total_seconds()):
             while True:
                 await _receive_text(socket)
+                on_text()
     except TimeoutError:
         connection.close(status.WS_1008_POLICY_VIOLATION, 'Login expired')
     await asyncio.Event().wait()

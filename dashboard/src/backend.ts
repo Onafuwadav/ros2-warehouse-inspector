@@ -1,6 +1,7 @@
 // Data from the backend over HTTP and its WebSocket
 
 import type {
+  CameraName,
   LiveMessage,
   Reports,
   Robot,
@@ -105,17 +106,36 @@ export class Backend implements Source {
     return { poses, inspections, deliveries, events }
   }
 
-  listen(onMessage: (message: LiveMessage) => void, onLost: () => void): () => void {
+  listen = (onMessage: (message: LiveMessage) => void, onLost: () => void) =>
+    this.connect(
+      '/ws/dashboard',
+      (data) => onMessage(JSON.parse(data as string) as LiveMessage),
+      onLost,
+    )
+
+  watch = (robotId: number, camera: CameraName, onPicture: (jpeg: Blob) => void) =>
+    this.connect(`/ws/robots/${robotId}/cameras/${camera}`, (data, socket) => {
+      onPicture(new Blob([data as Blob], { type: 'image/jpeg' }))
+      // Asks for the next one, so that a slow connection does not fall behind
+      socket.send('next')
+    })
+
+  // path of a WebSocket -> function that ends the connection, which is made again if it is lost
+  private connect(
+    path: string,
+    onData: (data: unknown, socket: WebSocket) => void,
+    onLost = () => {},
+  ): () => void {
     let socket: WebSocket
     let timer: ReturnType<typeof setTimeout> | undefined
     let wait = FIRST_WAIT_MS
     let stopped = false
-    const connect = () => {
-      socket = new WebSocket(`${this.url.replace(/^http/, 'ws')}/ws/dashboard`)
+    const open = () => {
+      socket = new WebSocket(`${this.url.replace(/^http/, 'ws')}${path}`)
       socket.onopen = () => socket.send(JSON.stringify({ type: 'login', token: this.token }))
       socket.onmessage = (event) => {
         wait = FIRST_WAIT_MS
-        onMessage(JSON.parse(event.data as string) as LiveMessage)
+        onData(event.data, socket)
       }
       socket.onclose = (event) => {
         if (stopped) return
@@ -124,11 +144,11 @@ export class Backend implements Source {
           this.onLoggedOut()
           return
         }
-        timer = setTimeout(connect, wait)
+        timer = setTimeout(open, wait)
         wait = Math.min(2 * wait, LONGEST_WAIT_MS)
       }
     }
-    connect()
+    open()
     return () => {
       stopped = true
       clearTimeout(timer)

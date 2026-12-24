@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Backend } from './backend'
-import { DrawnCamera, RecordedCamera } from './Camera'
+import { DrawnCamera, LiveCamera, RecordedCamera } from './Camera'
 import type { Demo } from './demo'
 import { DemoBar } from './DemoBar'
 import { LivePage } from './pages/LivePage'
@@ -129,7 +129,13 @@ export function Pages({ source, demo, onLogOut }: PagesProps) {
             source={source}
             warehouse={value.warehouse}
             robotId={robot}
-            camera={demo && <DrawnCamera simulation={demo.simulation} />}
+            camera={
+              demo ? (
+                <DrawnCamera simulation={demo.simulation} />
+              ) : (
+                source.watch && <LiveCamera robotId={robot} watch={source.watch} />
+              )
+            }
           />
         )}
         {value && robot !== undefined && !isLive && !runId && (

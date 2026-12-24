@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+from typing import get_args
 
 import httpx2
 import pytest
@@ -26,6 +27,7 @@ from alembic import command
 from app import main, schemas
 from app.config import BACKEND_DIR, Settings
 from app.main import create_app
+from app.messages import Camera
 from app.models import (
     NAME_LENGTH,
     TEXT_LENGTH,
@@ -109,6 +111,7 @@ def test_dashboard_knows_the_fields_of_the_backend():
         ('InspectionStatus', InspectionStatus),
         ('DeliveryOutcome', DeliveryOutcome),
         ('EventLevel', EventLevel),
+        ('CameraName', get_args(Camera)),
     ],
 )
 def test_dashboard_knows_the_words_of_the_backend(name, values):

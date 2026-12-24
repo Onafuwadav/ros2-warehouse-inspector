@@ -16,6 +16,8 @@ def generate_launch_description():
                               description='Address of the backend, wss:// if it is on the web'),
         DeclareLaunchArgument('pose_rate_hz', default_value='5.0',
                               description='How often the position is sent while the robot moves'),
+        DeclareLaunchArgument('camera_rate_hz', default_value='5.0',
+                              description='Most pictures per second of a camera that is watched'),
         Node(
             package='inspector_bridge', executable='bridge_node', name='bridge_node',
             output='screen',
@@ -24,6 +26,8 @@ def generate_launch_description():
                 'backend_url': LaunchConfiguration('backend_url'),
                 'pose_rate_hz': ParameterValue(
                     LaunchConfiguration('pose_rate_hz'), value_type=float),
+                'camera_rate_hz': ParameterValue(
+                    LaunchConfiguration('camera_rate_hz'), value_type=float),
             }],
         ),
     ])

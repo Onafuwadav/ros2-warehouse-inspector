@@ -11,10 +11,14 @@
 #   {"type": "task", "task": {TaskOut}}
 #   {"type": "cancel_task", "task_id": 3}          may come twice for the same task
 
+# Tells which cameras somebody watches, at first none:
+#   {"type": "cameras", "cameras": ["front"]}
+# The robot sends the next "picture" of a camera when the last one is answered, so none pile up
+
 import uuid
 from typing import Annotated, Literal
 
-from pydantic import Field, TypeAdapter
+from pydantic import AfterValidator, Base64Bytes, Field, TypeAdapter
 
 from app.models import Kind, RunStatus, TaskStatus
 from app.schemas import (
@@ -28,6 +32,14 @@ from app.schemas import (
     Stamp,
     Text,
 )
+
+Camera = Literal['front', 'wrist']
+
+
+def check_jpeg(data: bytes) -> bytes:
+    if not data.startswith(b'\xff\xd8\xff'):
+        raise ValueError('not a JPEG')
+    return data
 
 
 class RobotMessage(Input):
@@ -91,7 +103,17 @@ class Ready(RobotMessage):
     task_id: Int | None
 
 
+# Passed on to whoever watches the camera, but not stored
+class Picture(RobotMessage):
+    type: Literal['picture']
+    camera: Camera
+    # In base64
+    jpeg: Annotated[Base64Bytes, AfterValidator(check_jpeg)]
+
+
 Report = PoseReport | InspectionReport | DeliveryReport | EventReport
 FromRobot = TypeAdapter(
-    Annotated[RunStart | RunEnd | Report | TaskReport | Ready, Field(discriminator='type')]
+    Annotated[
+        RunStart | RunEnd | Report | TaskReport | Ready | Picture, Field(discriminator='type')
+    ]
 )

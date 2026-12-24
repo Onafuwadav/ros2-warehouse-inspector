@@ -14,13 +14,15 @@ def kinds(outbox, after=0):
 def test_messages_wait_in_order_until_they_are_answered():
     outbox = Outbox(10)
     for name in ('run_start', 'pose', 'event'):
-        outbox.add(name, run_id='a')
+        last = outbox.add(name, run_id='a')
     (first, text), (second, _), (third, _) = outbox.after(0)
-    assert first < second < third
+    assert first < second < third == last
     assert json.loads(text) == {'type': 'run_start', 'seq': first, 'run_id': 'a'}
     assert kinds(outbox, after=first) == ['pose', 'event']
     assert outbox.after(third) == []
+    assert outbox.has(second)
     assert outbox.remove(second) == 'pose'
+    assert not outbox.has(second)
     assert outbox.remove(second) is None
     assert kinds(outbox) == ['run_start', 'event']
 
@@ -33,17 +35,19 @@ def test_numbers_go_on_after_a_restart():
     assert second.after(0)[0][0] > first.after(0)[0][0]
 
 
-def test_positions_go_first_when_there_is_no_room():
+def test_pictures_and_positions_go_first_when_there_is_no_room():
     outbox = Outbox(4)
-    for name in ('run_start', 'pose', 'inspection', 'event'):
+    for name in ('run_start', 'pose', 'picture', 'inspection'):
         outbox.add(name)
+    outbox.add('event')
+    assert kinds(outbox) == ['run_start', 'pose', 'inspection', 'event']
     outbox.add('run_end')
     assert kinds(outbox) == ['run_start', 'inspection', 'event', 'run_end']
     outbox.add('delivery')
     assert kinds(outbox) == ['run_start', 'inspection', 'run_end', 'delivery']
     outbox.add('run_start')
     outbox.add('task_status')
-    assert outbox.dropped == 4
+    assert outbox.dropped == 5
     # Without these the backend could not make sense of the rest
     outbox.add('run_end')
     assert kinds(outbox) == ['run_start', 'run_end', 'run_start', 'task_status', 'run_end']

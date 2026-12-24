@@ -1,4 +1,4 @@
-// What the robot's camera sees: a video of a recorded run, or a drawing of the simulation
+// What the robot's camera sees: now, in a video of a recorded run, or drawn for the simulation
 
 import { useEffect, useRef, useState } from 'react'
 import { useClock } from './clock'
@@ -6,6 +6,7 @@ import { Problem } from './parts'
 import type { Replay } from './replay'
 import type { Drawing, View } from './sim/drawing'
 import type { Simulation } from './sim/Simulation'
+import type { CameraName, Source } from './types'
 
 // The video may be this far from the time of the replay (s), and more at a higher speed
 const DRIFT_S = 0.25
@@ -62,9 +63,83 @@ export function RecordedCamera({ replay, video: url }: { replay: Replay; video: 
   )
 }
 
-const VIEWS: { view: View; label: string }[] = [
-  { view: 'robot', label: "Robot's camera" },
-  { view: 'behind', label: 'Behind the robot' },
+// A picture is taken away if no other follows for this long (ms)
+const SILENCE_MS = 3000
+
+const CAMERAS: { value: CameraName; label: string }[] = [
+  { value: 'front', label: 'Front' },
+  { value: 'wrist', label: 'Wrist' },
+]
+
+export function LiveCamera({
+  robotId,
+  watch,
+}: {
+  robotId: number
+  watch: NonNullable<Source['watch']>
+}) {
+  const [camera, setCamera] = useState<CameraName>('front')
+  return (
+    <section className="panel camera">
+      <h2>What the robot sees</h2>
+      <LivePicture key={camera} robotId={robotId} camera={camera} watch={watch} />
+      <Choices label="Camera" choices={CAMERAS} value={camera} onChange={setCamera} />
+    </section>
+  )
+}
+
+interface LivePictureProps {
+  robotId: number
+  camera: CameraName
+  watch: NonNullable<Source['watch']>
+}
+
+function LivePicture({ robotId, camera, watch }: LivePictureProps) {
+  const [url, setUrl] = useState('')
+  const [isSilent, setSilent] = useState(false)
+  useEffect(() => {
+    let current = ''
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const show = (jpeg: Blob | null) => {
+      const last = current
+      current = jpeg ? URL.createObjectURL(jpeg) : ''
+      setUrl(current)
+      setSilent(true)
+      if (last) URL.revokeObjectURL(last)
+      if (jpeg) wait()
+    }
+    const wait = () => {
+      setSilent(false)
+      clearTimeout(timer)
+      timer = setTimeout(show, SILENCE_MS, null)
+    }
+    let stop: (() => void) | undefined
+    // The robot need not send pictures to a tab that nobody can see
+    const follow = () => {
+      stop?.()
+      stop = document.hidden ? undefined : watch(robotId, camera, show)
+      wait()
+    }
+    follow()
+    document.addEventListener('visibilitychange', follow)
+    return () => {
+      document.removeEventListener('visibilitychange', follow)
+      stop?.()
+      clearTimeout(timer)
+      if (current) URL.revokeObjectURL(current)
+    }
+  }, [robotId, camera, watch])
+  if (url) return <img src={url} alt={`Newest picture of the ${camera} camera`} />
+  return (
+    <p className="no-picture quiet">
+      {isSilent ? `The robot sends no pictures of its ${camera} camera.` : 'Waiting for a picture'}
+    </p>
+  )
+}
+
+const VIEWS: { value: View; label: string }[] = [
+  { value: 'robot', label: "Robot's camera" },
+  { value: 'behind', label: 'Behind the robot' },
 ]
 
 export function DrawnCamera({ simulation }: { simulation: Simulation }) {
@@ -105,21 +180,34 @@ export function DrawnCamera({ simulation }: { simulation: Simulation }) {
       ) : (
         <>
           <div ref={holder} className="drawing" role="img" aria-label="The robot in the warehouse" />
-          <div className="choices two" role="radiogroup" aria-label="Camera">
-            {VIEWS.map((choice) => (
-              <label key={choice.view}>
-                <input
-                  type="radio"
-                  name="view"
-                  checked={view === choice.view}
-                  onChange={() => setView(choice.view)}
-                />
-                {choice.label}
-              </label>
-            ))}
-          </div>
+          <Choices label="Camera" choices={VIEWS} value={view} onChange={setView} />
         </>
       )}
     </section>
+  )
+}
+
+interface ChoicesProps<Value extends string> {
+  label: string
+  choices: { value: Value; label: string }[]
+  value: Value
+  onChange: (value: Value) => void
+}
+
+function Choices<Value extends string>({ label, choices, value, onChange }: ChoicesProps<Value>) {
+  return (
+    <div className="choices two" role="radiogroup" aria-label={label}>
+      {choices.map((choice) => (
+        <label key={choice.value}>
+          <input
+            type="radio"
+            name="camera"
+            checked={value === choice.value}
+            onChange={() => onChange(choice.value)}
+          />
+          {choice.label}
+        </label>
+      ))}
+    </div>
   )
 }
