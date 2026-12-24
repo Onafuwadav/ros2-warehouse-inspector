@@ -26,15 +26,18 @@ import pretend_robot
 from alembic import command
 from app import main, schemas
 from app.config import BACKEND_DIR, Settings
+from app.lookups import TOOLS
 from app.main import create_app
 from app.messages import Camera
 from app.models import (
     NAME_LENGTH,
+    QUESTION_LENGTH,
     TEXT_LENGTH,
     DeliveryOutcome,
     EventLevel,
     InspectionStatus,
     Kind,
+    QuestionStatus,
     Robot,
     RunStatus,
     TaskStatus,
@@ -98,6 +101,9 @@ def test_dashboard_knows_the_fields_of_the_backend():
         'Inspection': schemas.InspectionData,
         'Delivery': schemas.DeliveryData,
         'RobotEvent': schemas.EventData,
+        'Question': schemas.QuestionOut,
+        'Citation': schemas.SourceOut,
+        'Lookup': schemas.LookupOut,
     }.items():
         assert fields[name] == set(schema.model_fields), name
 
@@ -111,6 +117,7 @@ def test_dashboard_knows_the_fields_of_the_backend():
         ('InspectionStatus', InspectionStatus),
         ('DeliveryOutcome', DeliveryOutcome),
         ('EventLevel', EventLevel),
+        ('QuestionStatus', QuestionStatus),
         ('CameraName', get_args(Camera)),
     ],
 )
@@ -118,6 +125,15 @@ def test_dashboard_knows_the_words_of_the_backend(name, values):
     text = (DASHBOARD / 'src' / 'types.ts').read_text()
     (union,) = re.findall(rf'^export type {name} =(.*?)\n\n', text, re.MULTILINE | re.DOTALL)
     assert re.findall(r"'(\w+)'", union) == list(values)
+
+
+def test_dashboard_knows_the_limits_and_lookups_of_the_assistant():
+    page = (DASHBOARD / 'src' / 'pages' / 'AskPage.tsx').read_text()
+    (longest,) = re.findall(r'^const LONGEST_QUESTION = (\d+)$', page, re.MULTILINE)
+    assert int(longest) == QUESTION_LENGTH
+    text = (DASHBOARD / 'src' / 'questions.ts').read_text()
+    (names,) = re.findall(r'^const LOOKUPS.*?\{\n(.*?)^\}', text, re.MULTILINE | re.DOTALL)
+    assert re.findall(r'^  (\w+):', names, re.MULTILINE) == list(TOOLS)
 
 
 def test_wrong_settings_are_refused_without_showing_them():

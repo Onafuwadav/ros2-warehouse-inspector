@@ -3,7 +3,7 @@
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Query, Request, status
+from fastapi import Depends, HTTPException, Path, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,6 +54,8 @@ async def get_user(
 
 
 UserDep = Annotated[User, Depends(get_user)]
+# Fits the id columns
+Id = Annotated[int, Path(ge=1, lt=2**31)]
 # Part of a long list
 Limit = Annotated[int, Query(ge=1, le=5000)]
 Offset = Annotated[int, Query(ge=0, lt=2**31)]

@@ -16,7 +16,7 @@ BRINGUP = BACKEND_DIR.parent / 'ros2_ws' / 'src' / 'inspector_bringup'
 def make_room(robot_radius):
     pixels = bytearray(b'\xfe' * 20)
     pixels[4] = 0
-    return Warehouse(bytes(pixels), 5, 4, 1.0, (10.0, 20.0), robot_radius, [], {}, [])
+    return Warehouse(bytes(pixels), 5, 4, 1.0, (10.0, 20.0), robot_radius, [], {}, [], 0.0)
 
 
 @pytest.mark.parametrize(

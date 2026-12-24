@@ -8,9 +8,9 @@ import uuid
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, String, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, declared_attr, mapped_column
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
 from app.database import Base
 
@@ -18,6 +18,7 @@ from app.database import Base
 EMAIL_LENGTH = 320
 NAME_LENGTH = 64
 TEXT_LENGTH = 1000
+QUESTION_LENGTH = 500
 
 
 # What the robot can be asked to do
@@ -73,6 +74,15 @@ class EventLevel(StrEnum):
     INFO = 'info'
     WARN = 'warn'
     ERROR = 'error'
+
+
+class QuestionStatus(StrEnum):
+    # The model answers one question at a time
+    WAITING = 'waiting'
+    RUNNING = 'running'
+    ANSWERED = 'answered'
+    FAILED = 'failed'
+    CANCELLED = 'cancelled'
 
 
 def time_column(**options: Any) -> Any:
@@ -201,3 +211,37 @@ class Event(Report, Base):
     # For programs, such as DELIVERY_STARTED
     code: Mapped[str] = mapped_column(String(NAME_LENGTH))
     message: Mapped[str] = mapped_column(String(TEXT_LENGTH))
+
+
+# What the assistant looked up, stored with what it found, so that an answer can be checked later
+class Lookup(Base):
+    __tablename__ = 'lookups'
+
+    question_id: Mapped[int] = mapped_column(
+        ForeignKey('questions.id', ondelete='CASCADE'), primary_key=True
+    )
+    # Counts from 1
+    number: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    tool: Mapped[str] = mapped_column(String(NAME_LENGTH))
+    arguments: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    result: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+# Something a user asked the assistant, described in QuestionOut in app/schemas.py
+class Question(Base):
+    __tablename__ = 'questions'
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asked_by: Mapped[int | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'))
+    follows: Mapped[int | None] = mapped_column(ForeignKey('questions.id', ondelete='SET NULL'))
+    text: Mapped[str] = mapped_column(String(QUESTION_LENGTH))
+    status: Mapped[str] = enum_column(default=QuestionStatus.WAITING)
+    answer: Mapped[str] = mapped_column(Text, default='')
+    doubts: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    sources: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    detail: Mapped[str] = mapped_column(String(TEXT_LENGTH), default='')
+    model: Mapped[str] = mapped_column(String(TEXT_LENGTH))
+    asked_at: Mapped[dt.datetime] = time_column(server_default=func.now())
+    ended_at: Mapped[dt.datetime | None] = time_column()
+    # Always read with the question, since async code cannot do it later
+    lookups: Mapped[list[Lookup]] = relationship(order_by=Lookup.number, lazy='selectin')

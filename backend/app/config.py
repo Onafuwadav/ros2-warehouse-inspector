@@ -26,3 +26,11 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ['http://localhost:5173']
     # Folder with the maps/ and config/ that the robot drives by
     bringup_dir: pathlib.Path = BACKEND_DIR.parent / 'ros2_ws' / 'src' / 'inspector_bringup'
+    # Language model that answers questions, for example qwen3.5:4b. Without one nobody can ask
+    assistant_model: str = ''
+    # Its chat API, by default Ollama on this computer, and the key if it needs one
+    assistant_url: str = 'http://localhost:11434/v1'
+    assistant_key: SecretStr = SecretStr('')
+    # How much it thinks before it answers, which takes long without a graphics card
+    # Empty leaves it to the model, as some hosts refuse this
+    assistant_reasoning: str = 'none'

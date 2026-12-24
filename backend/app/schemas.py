@@ -2,18 +2,30 @@
 
 import datetime as dt
 import uuid
+import zoneinfo
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    StringConstraints,
+    ValidationError,
+)
 
 from app.models import (
     EMAIL_LENGTH,
     NAME_LENGTH,
+    QUESTION_LENGTH,
     TEXT_LENGTH,
     DeliveryOutcome,
     EventLevel,
     InspectionStatus,
     Kind,
+    QuestionStatus,
     RunStatus,
     TaskStatus,
 )
@@ -41,6 +53,27 @@ Stamp = Annotated[
     AwareDatetime,
     Field(ge=dt.datetime(2020, 1, 1, tzinfo=dt.UTC), lt=dt.datetime(2100, 1, 1, tzinfo=dt.UTC)),
 ]
+
+
+# name as a browser gives it -> name that is known here
+def check_time_zone(name: str) -> str:
+    # What browsers say when they cannot tell
+    if name == 'Etc/Unknown':
+        return 'UTC'
+    try:
+        zoneinfo.ZoneInfo(name)
+    # An unknown one is a KeyError, and a name that is a folder an OSError
+    except (KeyError, OSError, ValueError):
+        raise ValueError('unknown time zone') from None
+    return name
+
+
+# errors of an input, and what it is called -> one line that names each field
+def describe_problems(error: ValidationError, name: str) -> str:
+    return '; '.join(
+        f'{".".join(map(str, e["loc"])) or name}: {e["msg"]}'
+        for e in error.errors(include_url=False, include_context=False, include_input=False)
+    )
 
 
 # Input, where a misspelled field is an error instead of being ignored
@@ -212,3 +245,55 @@ class EventData(ReportData):
     source: Name
     code: Name
     message: Text
+
+
+class QuestionIn(Input):
+    text: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=QUESTION_LENGTH),
+        AfterValidator(without_nul),
+    ]
+    # Question that this one goes on from, None for a new conversation
+    follows: Annotated[int, Field(ge=1, lt=2**31)] | None = None
+    # Where today begins, and in which times are told, for example Europe/London
+    time_zone: Annotated[Name, AfterValidator(check_time_zone)] = 'UTC'
+
+
+# Something the assistant saw, which its answer names as [number]
+class SourceOut(BaseModel):
+    number: int
+    label: str
+    # None if it is not about a single run, or about no shelf
+    run_id: uuid.UUID | None
+    shelf: str | None
+
+
+# Something the assistant looked up on the way to its answer
+class LookupOut(Output):
+    tool: str
+    arguments: dict[str, Any]
+    # With the single field "error" if there was nothing to look at
+    result: dict[str, Any]
+
+
+class QuestionOut(Output):
+    id: int
+    follows: int | None
+    text: str
+    status: QuestionStatus
+    # Empty until it is answered
+    answer: str
+    # What the answer says that the lookups do not show, in words
+    doubts: list[str]
+    sources: list[SourceOut]
+    lookups: list[LookupOut]
+    # Why there is no answer
+    detail: str
+    model: str
+    asked_at: dt.datetime
+    ended_at: dt.datetime | None
+
+
+class AssistantOut(BaseModel):
+    # Name of the language model, None if there is none to ask
+    model: str | None

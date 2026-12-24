@@ -8,6 +8,7 @@
 # It is answered with {"type": "logged_in"}, and then /ws/dashboard tells everything that happens:
 #   {"type": "robot", "robot_id": 1, "online": true}
 #   {"type": "task", "task": {TaskOut}} and {"type": "run", "run": {RunOut}}
+#   {"type": "question", "question": {QuestionOut}}
 #   {"type": "pose", "robot_id": 1, "run_id": "...", "data": {PoseData}}, the same way for
 #   "inspection", "delivery" and "event"
 
@@ -28,6 +29,7 @@ from app import tasks, telemetry
 from app.hub import Connection, RobotConnection, Viewer
 from app.messages import Camera, FromRobot, Picture, Ready, RunEnd, RunStart, TaskReport
 from app.models import TEXT_LENGTH, Robot, User
+from app.schemas import describe_problems
 from app.security import Token, hash_robot_key, read_token
 
 LOGIN_TIMEOUT_S = 10
@@ -74,7 +76,7 @@ async def _listen_to_robot(socket: WebSocket, robot_id: int, connection: RobotCo
             # An error of the database ends the connection, and then the robot tries again
             await _handle(socket.app.state, robot_id, connection, message)
         except ValueError as e:
-            detail = _describe(e) if isinstance(e, ValidationError) else str(e)
+            detail = describe_problems(e, 'message') if isinstance(e, ValidationError) else str(e)
             error = {'type': 'error', 'seq': _find_seq(text), 'detail': detail[:TEXT_LENGTH]}
             connection.send(error)
         else:
@@ -101,14 +103,6 @@ async def _handle(state: Any, robot_id: int, connection: RobotConnection, messag
                 state.hub.show_picture(robot_id, message.camera, message.jpeg)
             case _:
                 await telemetry.store(session, state.hub, robot_id, message)
-
-
-# Errors of a message -> one line that names each field
-def _describe(error: ValidationError) -> str:
-    return '; '.join(
-        f'{".".join(map(str, e["loc"])) or "message"}: {e["msg"]}'
-        for e in error.errors(include_url=False, include_context=False, include_input=False)
-    )
 
 
 # refused message -> its seq, None if it has none that can be read

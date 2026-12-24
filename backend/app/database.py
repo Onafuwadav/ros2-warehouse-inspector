@@ -50,10 +50,12 @@ def read_address(address: str) -> tuple[URL, dict[str, Any]]:
     return url.set(query=query), options
 
 
-# settings -> engine, which connects at the first query
+# settings, and maybe another database on the same server -> engine, which connects when needed
 # Raises ArgumentError if the address of the database cannot be used
-def make_engine(settings: Settings) -> AsyncEngine:
+def make_engine(settings: Settings, database: str | None = None) -> AsyncEngine:
     url, options = read_address(settings.database_url.get_secret_value())
+    if database is not None:
+        url = url.set(database=database)
     # A hosted database closes idle connections, so each one is checked before use
     return create_async_engine(url, connect_args=options, pool_pre_ping=True)
 

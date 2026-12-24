@@ -25,6 +25,8 @@ class Warehouse:
     # Shelves and bays -> x, y and yaw of the robot when it is docked there (m, rad)
     stations: dict[str, list[float]]
     colours: list[str]
+    # Focus score below which the robot reports a marker as blurry
+    focus_threshold: float
 
     @property
     def shelves(self) -> list[str]:
@@ -83,4 +85,5 @@ def load_warehouse(bringup: pathlib.Path) -> Warehouse:
         waypoints=load('config/inspection_waypoints.yaml')['waypoints'],
         stations={name: dock['pose'] for name, dock in load('config/docks.yaml')['docks'].items()},
         colours=list(load('config/stock.yaml')['colours']),
+        focus_threshold=load('config/inspection_camera.yaml')['focus_threshold'],
     )

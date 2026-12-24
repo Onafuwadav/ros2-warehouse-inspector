@@ -11,17 +11,20 @@ dependencies = [
     "alembic~=1.20",
     "asyncpg~=0.32",
     "fastapi~=0.168",
+    "httpx2~=2.18",
     "pwdlib[argon2]~=0.4",
     "pydantic-settings~=2.16",
     "pyjwt~=2.15",
     "pyyaml~=6.0",
     "sqlalchemy[asyncio]~=2.1",
+    # Debian lacks old names of time zones, which some browsers still use
+    "tzdata>=2026.1",
     "uvicorn[standard]~=0.58",
     "websockets~=17.4",
 ]
 
 [project.optional-dependencies]
-dev = ["httpx2~=2.18", "pytest~=9.2", "pytest-timeout~=2.4", "ruff~=0.17"]
+dev = ["pytest~=9.2", "pytest-timeout~=2.4", "ruff~=0.17"]
 
 [build-system]
 requires = ["setuptools>=80"]
@@ -45,7 +48,8 @@ quote-style = "single"
 # In a terminal with ROS sourced pytest would load these too, but they need packages from outside
 addopts = "-p no:launch_testing -p no:launch_ros"
 testpaths = ["tests"]
-pythonpath = ["."]
+# measure_assistant.py shares a module with the scripts in eval/
+pythonpath = [".", "../eval"]
 # Seconds, a WebSocket test that waits for a message that never comes would hang
 timeout = 60
 # Or else a failed check in a thread would only be a warning

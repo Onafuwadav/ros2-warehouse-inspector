@@ -1,13 +1,12 @@
 # Tasks that users give the robots
 
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 
 from app import tasks
 from app.dependencies import (
     HubDep,
+    Id,
     Limit,
     Offset,
     SessionDep,
@@ -19,9 +18,6 @@ from app.models import Task
 from app.schemas import TaskIn, TaskOut
 
 router = APIRouter(tags=['tasks'], dependencies=[Depends(get_user)])
-
-# Fits the id columns
-Id = Annotated[int, Path(ge=1, lt=2**31)]
 
 
 @router.post('/robots/{robot_id}/tasks', status_code=status.HTTP_201_CREATED)
