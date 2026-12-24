@@ -58,9 +58,8 @@ flowchart LR
   br -->|WebSocket: positions, results| api[FastAPI]
   api --> db[(PostgreSQL)]
   api <-->|WebSocket| ui[Dashboard]
-  ui -->|Questions| ast[LLM assistant]
-  ast -->|Read only tools| api
-  ui -->|Click map| api
+  ui -->|Click map, questions| api
+  api <-->|Questions, read only lookups| llm[Language model]
   api -->|WebSocket: tasks| br
 ```
 
@@ -88,9 +87,12 @@ flowchart LR
 - A bridge node connects the robot to the backend once it knows what the robot is already doing. It watches the robot's actions, so patrols and deliveries that were started on the robot itself are recorded too. Without a connection the robot goes on, and up to 10,000 reports wait to be sent. If there are more, positions are dropped first
 - A task that comes while the robot is busy with something started on the robot itself waits until that has ended. If the program that carries out a run crashes, the run is reported as failed within half a minute, and the next task can start
 - The live page shows what the robot's front or wrist camera sees. The robot sends small pictures, by default at most 5 a second of each camera, and only while somebody watches. The next one is sent when the last has arrived, so a slow connection gets fewer pictures and the robot's other messages still get through, though a little later. None are stored
-- The images hold the backend and the built web page. GitHub starts them together on every change to the backend, dashboard or map, and lets the pretend robot do a task, before they are published
+- The images hold the backend and the built web page. GitHub starts them together on every change to the backend, dashboard or map, and lets the pretend robot do a task and a small language model answer a question about it, before they are published
 - The public demo needs no server. Visitors drive a robot that is simulated in their own browser, or replay runs recorded in Gazebo with the pictures of the robot's cameras
 - The simulation in the browser is the flat copy of the warehouse that the network was trained in, translated to TypeScript, and the same network steers the robot. Tests compare both versions. It leaves out what Gazebo and the full robot add: wheels that slip, errors in the robot's position, Nav2's recoveries when the robot is stuck, the camera's marker detection and the motions of the arm. A box on board of a cancelled delivery is put straight back in its slot
+- The assistant never sees the database. It can ask for seven fixed lookups, in transactions that Postgres itself keeps read only. Each row they find has a number, and the answer names the numbers it is based on
+- Every answer is checked before it is shown. Sources that do not exist, and numbers and shelves that were not in what was looked up, send it back to the model once. What is still wrong then is marked on the page. The check takes numbers from the question as known, does not read numbers in words, and cannot tell whether right numbers were put together in a wrong way. If there is no such shelf, the model is told which there are, so all of them count as looked up
+- The language model is any that Ollama runs, or a hosted one with the same chat API. It gets six lookups for a question, and one question at a time, since a model without a graphics card needs the whole computer
 - There is no sign-up. Users and robots are added on the command line, and each robot has its own key, of which only a hash is stored
 </details>
 
@@ -268,6 +270,27 @@ cd backend
 source .venv/bin/activate
 python export_demo.py --runs RUN_ID --cameras ../eval/runs/frames/robot ../eval/runs/frames/arm
 ```
+
+### Ask about the runs
+The page "Ask" answers questions such as "Why did shelf B3 fail?" with a language model, which runs on the same computer for free. It needs about 6 GB of memory, a download of 3.4 GB and, without a graphics card, a minute or two for each answer. Add these lines to `backend/.env`:
+```bash
+ASSISTANT_MODEL=qwen3.5:4b
+ASSISTANT_URL=http://model:11434/v1
+```
+Then start everything together with the model, and download it, once:
+```bash
+docker compose --profile assistant up -d --build --wait
+docker compose exec model ollama pull qwen3.5:4b
+```
+`docker compose --profile assistant down` stops the model too
+
+Without Docker, leave out `ASSISTANT_URL` and install [Ollama](https://ollama.com/download). It starts by itself with a limit that is too small for what the assistant looks up, so stop it first (`sudo systemctl stop ollama` on Linux, or quit the app), and run
+```bash
+OLLAMA_CONTEXT_LENGTH=16384 ollama serve
+```
+Then download the model in another terminal with `ollama pull qwen3.5:4b`, and restart the backend
+
+For a hosted model, set its address as `ASSISTANT_URL` and its key as `ASSISTANT_KEY`, and `ASSISTANT_REASONING=` if it refuses `none`. What is looked up is then sent to that host
 
 ### Put it online
 The demo goes to GitHub Pages for free:
@@ -539,19 +562,24 @@ Every stop was reached in all of these runs, without collisions. The trained net
 
 </details>
 
-<!-- Part D
 <details>
   <summary>Assistant evaluation</summary>
 
-This data is from `eval/assistant_eval.py` and shows that the assistant's answers are grounded in the data. Each row is a model asked 20 fixed questions about recorded runs
--->
+This data is from `backend/measure_assistant.py` and shows how well the assistant answers with models that run on a laptop. Each was asked the same 20 questions about runs recorded in the simulation, on 4 CPU cores without a graphics card. They are cores of a server with instructions made for such models (AMX), so most laptops will take longer. The runs have staged faults, so the right answers are known. Some questions have no answer in the data, and the right thing is then to say so or to ask back. The lookups were adjusted with the 4B model on these questions, so new questions will go less well
 
 <!-- results:assistant:start -->
+| Model | Questions | Correct (%) | Nothing marked as unconfirmed (%) | Wrong and not marked | Lookups per question | Mean time (s) | Longest time (s) |
+|---|---|---|---|---|---|---|---|
+| qwen3.5:4b | 20 | 95.0 | 90.0 | 1 | 0.9 | 44.3 | 72.6 |
+| qwen3.5:9b | 20 | 95.0 | 80.0 | 1 | 0.8 | 59.0 | 104.4 |
+| qwen3.5:2b | 20 | 65.0 | 45.0 | 2 | 1.4 | 25.7 | 76.8 |
+
+_From `backend/measure_assistant.py` at commit `b3d5cc1`_
 <!-- results:assistant:end -->
 
-<!-- Part D
+"Nothing marked as unconfirmed" means that the check behind each answer found every number, source and shelf in what was looked up. "Wrong and not marked" are the answers that it let through although they are wrong
+
 </details>
--->
 
 
 ## Roadmap
@@ -569,7 +597,7 @@ This data is from `eval/assistant_eval.py` and shows that the assistant's answer
 - [x] Docker, CI and a public demo link
 - [x] Demo that visitors can drive themselves, simulated in the browser
 - [x] Simulation regression tests in CI
-- [ ] Inspection data grounded LLM ops assistant for run analysis
+- [x] Inspection data grounded LLM ops assistant for run analysis
 - [ ] Automatic shelf route optimisation
 
 
@@ -590,10 +618,8 @@ David Onafuwa: [LinkedIn](https://www.linkedin.com/in/david-onafuwa) · [Donafuw
 - [FastAPI](https://fastapi.tiangolo.com/), [SQLAlchemy](https://www.sqlalchemy.org/) and [Alembic](https://alembic.sqlalchemy.org/) for the backend
 - [websockets](https://websockets.readthedocs.io/) for the bridge, and [React](https://react.dev/), [three.js](https://threejs.org/) and [Vite](https://vite.dev/) for the dashboard
 - Hosting: [GitHub Pages](https://pages.github.com/) for the demo, [Render](https://render.com/) for the backend and [Neon](https://neon.com/) for its database
+- Local language models: [Ollama](https://ollama.com/) and [Qwen](https://github.com/QwenLM/Qwen3.5)
 <!-- 
-
-Part D
-- Local model serving: [Ollama](https://ollama.com/).
 
 Part F
 - Recording and replay: [rosbag2](https://github.com/ros2/rosbag2)
