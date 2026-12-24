@@ -43,7 +43,7 @@ export type Tone = 'good' | 'warning' | 'serious' | 'critical' | 'active' | 'qui
 export function toneOf(status: string): Tone {
   if (['succeeded', 'delivered'].includes(status)) return 'good'
   if (['running', 'sent', 'cancelling'].includes(status)) return 'active'
-  if (['pending', 'cancelled', 'canceled'].includes(status)) return 'quiet'
+  if (['pending', 'waiting', 'cancelled', 'canceled'].includes(status)) return 'quiet'
   return status === 'returned' ? 'warning' : 'critical'
 }
 

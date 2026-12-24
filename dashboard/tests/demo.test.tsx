@@ -8,13 +8,19 @@ import { App } from '../src/App'
 import { Demo } from '../src/demo'
 import type { SimulationFile } from '../src/sim/Simulation'
 import type { Kind } from '../src/types'
-import { makeRecording, stamp, warehouse } from './data'
+import { makeQuestion, makeRecording, stamp, warehouse } from './data'
 
 const simulationFile: SimulationFile = JSON.parse(readFileSync('public/simulation.json', 'utf8'))
 
 const makeRun = (id: string, kind: Kind, start: number) => {
   const recording = makeRecording(id, start, 100)
   return { ...recording, run: { ...recording.run, kind } }
+}
+
+// Older than the runs with a video
+const answers = {
+  runs: [makeRecording('run-0', -1000, 100)],
+  questions: [makeQuestion({ sources: [{ number: 1, label: 'Patrol', run_id: 'run-0', shelf: null }] })],
 }
 
 const play = vi.fn(async () => undefined)
@@ -37,7 +43,7 @@ afterEach(() => {
 async function open(address = '') {
   window.location.hash = address
   const runs = [makeRun('run-1', 'inspect', 0), makeRun('run-2', 'move_box', 1000)]
-  const demo = new Demo({ warehouse, runs }, simulationFile, '/folder/')
+  const demo = new Demo({ warehouse, runs }, simulationFile, answers, '/folder/')
   render(<App backendUrl="" demo={demo} />)
   await screen.findByText('Robot online')
   return { demo, user: userEvent.setup() }
@@ -181,7 +187,7 @@ test('a video that is missing, and a run that was not recorded, are told', async
 
 test('several recorded runs of a kind can be told apart', async () => {
   const runs = [makeRun('run-1', 'inspect', 0), makeRun('run-2', 'inspect', 1000)]
-  const demo = new Demo({ warehouse, runs }, simulationFile, '/')
+  const demo = new Demo({ warehouse, runs }, simulationFile, answers, '/')
   render(<App backendUrl="" demo={demo} />)
   const link = await screen.findByRole('link', { name: 'Watch a patrol (2)' })
   expect(link.getAttribute('href')).toBe('#/watch/run-1')
@@ -193,11 +199,37 @@ test('own runs and recorded ones are listed, and a recorded one links to its rep
   await user.click(screen.getByRole('link', { name: 'Runs' }))
   await screen.findAllByRole('row')
   const kinds = screen.getAllByRole('row').map((row) => row.children[1]?.textContent)
-  expect(kinds).toEqual(['What', 'inspect', 'move box', 'inspect'])
-  await user.click(screen.getAllByRole('link').at(-1) as HTMLElement)
+  expect(kinds).toEqual(['What', 'inspect', 'move box', 'inspect', 'inspect'])
+  await user.click(screen.getAllByRole('link').at(-2) as HTMLElement)
   const link = await screen.findByRole('link', { name: 'Watch it again' })
   expect(link.getAttribute('href')).toBe('#/watch/run-1')
   expect(await demo.source.getRuns(1, 2)).toHaveLength(2)
   expect((await demo.source.getReports('simulated-1')).poses).not.toHaveLength(0)
   expect((await demo.source.getRun('run-1')).ended_at).toBe(stamp(100))
+})
+
+test('questions with recorded answers can be asked, which lead to runs without a video', async () => {
+  const { user } = await open()
+  await user.click(screen.getByRole('link', { name: 'Ask' }))
+  // The bar with what to watch belongs to the other pages
+  expect(screen.queryByRole('navigation', { name: 'What to watch' })).toBeNull()
+  expect(await screen.findByText(/no language model behind this page/)).toBeTruthy()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  await user.click(await screen.findByRole('button', { name: 'Which shelf failed?' }))
+  expect(await screen.findByText('running')).toBeTruthy()
+  const source = await screen.findByRole('link', { name: 'Patrol' }, { timeout: 3000 })
+  expect(screen.queryByRole('button', { name: 'Ask more about this' })).toBeNull()
+  await user.click(source)
+  expect(await screen.findByText('12.3 m')).toBeTruthy()
+  expect(screen.queryByRole('link', { name: 'Watch it again' })).toBeNull()
+})
+
+test('nothing is told any more once nobody listens', async () => {
+  const { demo } = await open()
+  const told = vi.fn()
+  demo.source.listen(told, () => undefined)()
+  told.mockClear()
+  await demo.source.assistant?.ask('Which shelf failed?', null)
+  await demo.source.addTask(1, { kind: 'drive', x: 1, y: 0, yaw: 0 })
+  expect(told).not.toHaveBeenCalled()
 })

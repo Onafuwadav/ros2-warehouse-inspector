@@ -41,9 +41,11 @@ test('angles and colours', () => {
   expect(degrees(-Math.PI / 2)).toBe(-90)
   expect(radians(degrees(1.234))).toBeCloseTo(1.234, 12)
   expect([fixed(-0.02, 1), fixed(-0.06, 1)]).toEqual(['0.0', '-0.1'])
-  expect(['succeeded', 'sent', 'pending', 'returned', 'lost', 'dock_failed'].map(toneOf)).toEqual([
+  const statuses = ['succeeded', 'sent', 'waiting', 'pending', 'returned', 'lost', 'dock_failed']
+  expect(statuses.map(toneOf)).toEqual([
     'good',
     'active',
+    'quiet',
     'quiet',
     'warning',
     'critical',

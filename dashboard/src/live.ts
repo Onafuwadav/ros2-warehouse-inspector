@@ -65,6 +65,7 @@ export function update(live: Live, robotId: number, change: Change): Live {
     case 'lost':
       return { ...live, online: false, pose: null }
     case 'logged_in':
+    case 'question':
       return live
     case 'task': {
       if (change.task.robot_id !== robotId) return live

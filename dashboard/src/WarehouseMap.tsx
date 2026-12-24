@@ -16,8 +16,10 @@ const SHORTEST_DRAG_M = 0.2
 interface Props {
   warehouse: Warehouse
   robot?: Place | null
-  path: Place[]
-  inspections: Inspection[]
+  path?: Place[]
+  inspections?: Inspection[]
+  // Shelves to point out
+  highlighted?: string[]
   // Where the robot is on its way to, shown while no goal is being picked
   target?: Place | null
   goal?: Place | null
@@ -27,7 +29,23 @@ interface Props {
 
 const ARROW = 'M0.2 0L-0.14 0.13L-0.06 0L-0.14 -0.13Z'
 
-export function WarehouseMap({ warehouse, robot, path, inspections, target, goal, onPick }: Props) {
+// The same ones each time, so that nothing is drawn again for them
+const NO_PLACES: Place[] = []
+const NO_INSPECTIONS: Inspection[] = []
+
+// Radius of the ring around a shelf that is pointed out (m)
+const RING_M = 0.45
+
+export function WarehouseMap({
+  warehouse,
+  robot,
+  path = NO_PLACES,
+  inspections = NO_INSPECTIONS,
+  highlighted = [],
+  target,
+  goal,
+  onPick,
+}: Props) {
   const { path: walls, box } = useMemo(() => drawWalls(warehouse.map), [warehouse])
   const drawing = useRef<SVGSVGElement>(null)
   // Place that is being turned, and where the pointer was pressed to do so
@@ -96,6 +114,17 @@ export function WarehouseMap({ warehouse, robot, path, inspections, target, goal
       onPointerCancel={stop}
     >
       <Floor warehouse={warehouse} walls={walls} />
+      {highlighted
+        // An older map can have had others
+        .filter((shelf) => warehouse.shelves.includes(shelf))
+        .map((shelf) => {
+          const { x, y } = placeOf(warehouse, shelf)
+          return (
+            <circle key={shelf} className="ring" cx={x} cy={-y} r={RING_M}>
+              <title>{words(shelf)}</title>
+            </circle>
+          )
+        })}
       <Trail path={path} />
       <Marks warehouse={warehouse} inspections={inspections} />
       {shown && (
@@ -118,13 +147,16 @@ export function WarehouseMap({ warehouse, robot, path, inspections, target, goal
   )
 }
 
+const placeOf = (warehouse: Warehouse, shelf: string) =>
+  middleOf(warehouse.waypoints.filter((waypoint) => waypoint.shelf === shelf))
+
 const Floor = memo(({ warehouse, walls }: { warehouse: Warehouse; walls: string }) => {
   const bays = warehouse.stations.filter(({ name }) => !warehouse.shelves.includes(name))
   return (
     <>
       <path className="walls" d={walls} />
       {warehouse.shelves.map((shelf) => {
-        const { x, y } = middleOf(warehouse.waypoints.filter((w) => w.shelf === shelf))
+        const { x, y } = placeOf(warehouse, shelf)
         return (
           <text key={shelf} x={x} y={-y} className="name">
             {words(shelf).replace('shelf ', '')}
@@ -147,7 +179,7 @@ const Trail = memo(({ path }: { path: Place[] }) => (
   <polyline className="path" points={path.map(({ x, y }) => `${x},${-y}`).join(' ')} />
 ))
 
-type MarksProps = Pick<Props, 'warehouse' | 'inspections'>
+type MarksProps = Required<Pick<Props, 'warehouse' | 'inspections'>>
 
 const Marks = memo(({ warehouse, inspections }: MarksProps) => {
   // The last one for each marker counts

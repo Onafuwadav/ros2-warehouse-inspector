@@ -152,6 +152,42 @@ export interface Reports {
   events: RobotEvent[]
 }
 
+export type QuestionStatus = 'waiting' | 'running' | 'answered' | 'failed' | 'cancelled'
+
+// Something the assistant saw, which its answer names as [number]
+export interface Citation {
+  number: number
+  label: string
+  run_id: string | null
+  shelf: string | null
+}
+
+// Something the assistant looked up, whose result has the single field "error" if that failed
+export interface Lookup {
+  tool: string
+  arguments: Record<string, unknown>
+  result: Record<string, unknown>
+}
+
+export interface Question {
+  id: number
+  // Question that this one goes on from
+  follows: number | null
+  text: string
+  status: QuestionStatus
+  // Empty until it is answered
+  answer: string
+  // What the answer says that the lookups do not show, in words
+  doubts: string[]
+  sources: Citation[]
+  lookups: Lookup[]
+  // Why there is no answer
+  detail: string
+  model: string
+  asked_at: string
+  ended_at: string | null
+}
+
 interface Report<Type extends string, Data> {
   type: Type
   robot_id: number
@@ -165,6 +201,7 @@ export type LiveMessage =
   | { type: 'robot'; robot_id: number; online: boolean }
   | { type: 'task'; task: Task }
   | { type: 'run'; run: Run }
+  | { type: 'question'; question: Question }
   | Report<'pose', Pose>
   | Report<'inspection', Inspection>
   | Report<'delivery', Delivery>
@@ -172,6 +209,19 @@ export type LiveMessage =
 
 // Cameras in backend/app/messages.py
 export type CameraName = 'front' | 'wrist'
+
+// Answers questions about the runs, changes to them come as messages of the source
+export interface Assistant {
+  // The only questions it can answer, any if there are none
+  examples?: string[]
+  // Name of the language model, null if there is none
+  getModel(): Promise<string | null>
+  // Newest first
+  getQuestions(): Promise<Question[]>
+  // follows is a question to go on from, if any
+  ask(text: string, follows: number | null): Promise<Question>
+  cancel(questionId: number): Promise<Question>
+}
 
 // Where the pages get their data from: a backend, a recorded run or a simulation
 export interface Source {
@@ -192,6 +242,8 @@ export interface Source {
   // Calls back with each message and when the connection comes or goes, until the returned
   // function is called
   listen(onMessage: (message: LiveMessage) => void, onLost: () => void): () => void
+  // Not there for a single recorded run
+  assistant?: Assistant
   // Calls back with each new JPEG of the camera until the returned function is called
   // Only there if the robot sends pictures while it drives
   watch?(robotId: number, camera: CameraName, onPicture: (jpeg: Blob) => void): () => void

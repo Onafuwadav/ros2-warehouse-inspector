@@ -1,5 +1,6 @@
-// What the page shows without a backend: recorded runs, and a robot simulated in the browser
+// Data of the page without a backend: recorded runs and answers, and a simulated robot
 
+import { type AnswersFile, RecordedAnswers } from './recordedAnswers'
 import { type Recording, Replay } from './replay'
 import { Simulation, type SimulationFile } from './sim/Simulation'
 import type { Source, Warehouse } from './types'
@@ -20,12 +21,14 @@ export class Demo {
   constructor(
     private file: DemoFile,
     simulationFile: SimulationFile,
+    private answers: AnswersFile,
     // Address of the folder with the videos
     private folder: string,
   ) {
     const simulation = new Simulation(file.warehouse, simulationFile)
     this.simulation = simulation
     simulation.greet()
+    const assistant = new RecordedAnswers(answers.questions)
     this.source = {
       readOnly: false,
       now: simulation.now,
@@ -34,27 +37,32 @@ export class Demo {
       getTasks: simulation.getTasks,
       addTask: simulation.addTask,
       cancelTask: simulation.cancelTask,
-      listen: simulation.listen,
+      listen: (onMessage) => {
+        const stops = [assistant.listen(onMessage), simulation.listen(onMessage)]
+        return () => {
+          for (const stop of stops) stop()
+        }
+      },
+      assistant,
       getRuns: async (robotId, limit) => {
         const own = await simulation.getRuns(robotId, limit)
-        return [...own, ...this.recordings].slice(0, limit)
+        const recorded = this.listNewest([...this.file.runs, ...this.answers.runs])
+        return [...own, ...recorded].slice(0, limit)
       },
       getRun: async (runId) => this.find(runId)?.run ?? simulation.getRun(runId),
       getReports: async (runId) => this.find(runId) ?? simulation.getReports(runId),
     }
   }
 
-  // Newest first
+  // Those with a video, newest first
   get recordings() {
-    return this.file.runs
-      .map(({ run }) => run)
-      .sort((a, b) => b.started_at.localeCompare(a.started_at))
+    return this.listNewest(this.file.runs)
   }
 
-  // -> replay of a recorded run, undefined if there is none
+  // -> replay of a run with a video, undefined if there is none
   // It is kept, so that it goes on where somebody left it
   replay(runId: string): Replay | undefined {
-    const recording = this.find(runId)
+    const recording = this.file.runs.find(({ run }) => run.id === runId)
     if (!recording) return undefined
     const replay = this.replays.get(runId) ?? new Replay(this.file.warehouse, recording)
     this.replays.set(runId, replay)
@@ -65,6 +73,9 @@ export class Demo {
   videoOf = (runId: string) => `${this.folder}${runId}.mp4`
 
   private find(runId: string): Recording | undefined {
-    return this.file.runs.find(({ run }) => run.id === runId)
+    return [...this.file.runs, ...this.answers.runs].find(({ run }) => run.id === runId)
   }
+
+  private listNewest = (recordings: Recording[]) =>
+    recordings.map(({ run }) => run).sort((a, b) => b.started_at.localeCompare(a.started_at))
 }

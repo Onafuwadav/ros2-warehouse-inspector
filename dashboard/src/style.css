@@ -391,6 +391,71 @@ button:disabled {
   font-size: 0.85rem;
 }
 
+.ask {
+  display: flex;
+  gap: 0.6rem;
+}
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.examples button {
+  text-align: left;
+}
+/* Wide tables scroll inside of these instead of making them wider */
+.question,
+.lookups,
+.lookups dl {
+  grid-template-columns: minmax(0, 1fr);
+}
+.question h2::first-letter {
+  text-transform: none;
+}
+.question.shown {
+  border-color: var(--accent);
+}
+.question .line button {
+  min-height: 1.9rem;
+  padding: 0.1rem 0.6rem;
+  font-size: 0.85rem;
+}
+.answer {
+  white-space: pre-wrap;
+}
+.lookups,
+.sources {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+}
+.lookups {
+  color: var(--quiet);
+}
+.lookups summary {
+  cursor: pointer;
+}
+.lookups dl {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.5rem 0 0.5rem 1rem;
+}
+.lookups dt {
+  font-size: 0.85rem;
+}
+.lookups dt::first-letter {
+  text-transform: uppercase;
+}
+.lookups dd {
+  color: var(--text);
+}
+@media (min-width: 60rem) {
+  .aside {
+    position: sticky;
+    top: 1rem;
+  }
+}
+
 .events,
 .scroll {
   max-height: 18rem;
@@ -461,6 +526,12 @@ button:disabled {
 .map .name.small {
   font-size: 0.2px;
   text-anchor: start;
+}
+.ring {
+  fill: color-mix(in srgb, var(--accent) 18%, transparent);
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
 }
 .path {
   fill: none;

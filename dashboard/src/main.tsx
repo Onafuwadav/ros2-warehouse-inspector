@@ -7,14 +7,14 @@ import { Demo } from './demo'
 import './style.css'
 
 async function loadDemo(): Promise<Demo> {
-  const [runs, simulation] = await Promise.all(
-    ['demo.json', 'simulation.json'].map(async (name) => {
+  const [runs, simulation, answers] = await Promise.all(
+    ['demo.json', 'simulation.json', 'assistant.json'].map(async (name) => {
       const response = await fetch(import.meta.env.BASE_URL + name)
       if (!response.ok) throw new Error('A part of the demo is missing')
       return response.json()
     }),
   )
-  return new Demo(runs, simulation, import.meta.env.BASE_URL)
+  return new Demo(runs, simulation, answers, import.meta.env.BASE_URL)
 }
 
 // Address of the backend, or VITE_DEMO=true for the demo in public/, which needs none

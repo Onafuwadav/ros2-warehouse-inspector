@@ -73,6 +73,27 @@ test('requests carry the token, and post only when there is something to post', 
   expect(headers.Authorization).toBe('Bearer secret')
 })
 
+test('questions go to the assistant with the time zone of the browser', async () => {
+  fetched.mockImplementation(async () => answer(200, { model: 'small:4b' }))
+  const { assistant } = makeBackend()
+  expect(await assistant.getModel()).toBe('small:4b')
+  await assistant.getQuestions()
+  await assistant.ask('Why?', 7)
+  await assistant.cancel(8)
+  const time_zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const calls = fetched.mock.calls.map(([url, init]) => [
+    String(url).replace('https://example.com', ''),
+    init?.method,
+    init?.body && JSON.parse(init.body as string),
+  ])
+  expect(calls).toEqual([
+    ['/assistant', 'GET', undefined],
+    ['/questions', 'GET', undefined],
+    ['/questions', 'POST', { text: 'Why?', follows: 7, time_zone }],
+    ['/questions/8/cancel', 'POST', {}],
+  ])
+})
+
 test.each([
   [422, { detail: 'The robot does not fit' }, 'The robot does not fit'],
   [

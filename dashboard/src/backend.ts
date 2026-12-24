@@ -1,8 +1,10 @@
 // Data from the backend over HTTP and its WebSocket
 
 import type {
+  Assistant,
   CameraName,
   LiveMessage,
+  Question,
   Reports,
   Robot,
   Run,
@@ -94,6 +96,19 @@ export class Backend implements Source {
   addTask = (robotId: number, task: TaskRequest) =>
     this.call<Task>(`/robots/${robotId}/tasks`, task)
   cancelTask = (taskId: number) => this.call<Task>(`/tasks/${taskId}/cancel`, {})
+
+  assistant: Assistant = {
+    getModel: async () => (await this.call<{ model: string | null }>('/assistant')).model,
+    getQuestions: () => this.call<Question[]>('/questions'),
+    ask: (text, follows) =>
+      this.call<Question>('/questions', {
+        text,
+        follows,
+        // Says where today begins
+        time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }),
+    cancel: (questionId) => this.call<Question>(`/questions/${questionId}/cancel`, {}),
+  }
 
   async getReports(runId: string): Promise<Reports> {
     const path = `/runs/${encodeURIComponent(runId)}`

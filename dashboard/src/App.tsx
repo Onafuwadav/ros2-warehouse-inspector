@@ -1,4 +1,4 @@
-// Chooses the page from the address: #/ for the live one, #/runs and #/runs/<id>
+// Chooses the page from the address: #/ for the live one, #/runs, #/runs/<id> and #/ask
 
 // The demo has #/watch/<id> for a recorded run too
 
@@ -7,6 +7,7 @@ import { Backend } from './backend'
 import { DrawnCamera, LiveCamera, RecordedCamera } from './Camera'
 import type { Demo } from './demo'
 import { DemoBar } from './DemoBar'
+import { AskPage } from './pages/AskPage'
 import { LivePage } from './pages/LivePage'
 import { LoginPage } from './pages/LoginPage'
 import { RunPage } from './pages/RunPage'
@@ -65,7 +66,9 @@ export function Pages({ source, demo, onLogOut }: PagesProps) {
     [source],
   )
   const [, page, runId] = address.split('/')
-  const isLive = page !== 'runs'
+  const isAsk = page === 'ask' && source.assistant !== undefined
+  const isRuns = page === 'runs'
+  const isLive = !isRuns && !isAsk
   const robot = robotId ?? value?.robots[0]?.id
   const isRecorded = demo !== undefined && page === 'watch' && runId !== undefined
   const replay = isRecorded ? demo.replay(runId) : undefined
@@ -78,9 +81,14 @@ export function Pages({ source, demo, onLogOut }: PagesProps) {
           <a href="#/" aria-current={isLive ? 'page' : undefined}>
             Live
           </a>
-          <a href="#/runs" aria-current={isLive ? undefined : 'page'}>
+          <a href="#/runs" aria-current={isRuns ? 'page' : undefined}>
             Runs
           </a>
+          {source.assistant && (
+            <a href="#/ask" aria-current={isAsk ? 'page' : undefined}>
+              Ask
+            </a>
+          )}
         </nav>
         {value && value.robots.length > 1 && (
           <select
@@ -138,16 +146,19 @@ export function Pages({ source, demo, onLogOut }: PagesProps) {
             }
           />
         )}
-        {value && robot !== undefined && !isLive && !runId && (
+        {value && robot !== undefined && isRuns && !runId && (
           <RunsPage key={robot} source={source} robotId={robot} />
         )}
-        {value && !isLive && runId && (
+        {value && isRuns && runId && (
           <RunPage
             source={source}
             warehouse={value.warehouse}
             runId={runId}
             recording={demo?.replay(runId) && `#/watch/${runId}`}
           />
+        )}
+        {value && isAsk && source.assistant && (
+          <AskPage source={source} assistant={source.assistant} warehouse={value.warehouse} />
         )}
       </main>
     </>

@@ -2,7 +2,7 @@
 
 import { vi } from 'vitest'
 import type { Recording } from '../src/replay'
-import type { LiveMessage, Pose, Run, RunSummary, Source, Task, Warehouse } from '../src/types'
+import type { LiveMessage, Pose, Question, Run, RunSummary, Source, Task, Warehouse } from '../src/types'
 
 // Rows of pixels from the top, # is a wall and . is free
 export function encode(rows: string[]): string {
@@ -103,6 +103,38 @@ export function makeRecording(id: string, start: number, seconds: number): Recor
     ],
   }
 }
+
+export const makeQuestion = (fields: Partial<Question> = {}): Question => ({
+  id: 1,
+  follows: null,
+  text: 'Which shelf failed?',
+  status: 'answered',
+  answer: 'Shelf B1 was blurry [2][1].',
+  doubts: [],
+  sources: [
+    { number: 1, label: 'shelf B1: 1 of 2 failed', run_id: null, shelf: 'shelf_B1' },
+    { number: 2, label: 'shelf B1, marker 4: blurry', run_id: 'run-1', shelf: 'shelf_B1' },
+    { number: 3, label: 'shelf A1: 0 of 2 failed', run_id: null, shelf: 'shelf_A1' },
+  ],
+  lookups: [
+    {
+      tool: 'compare_shelves',
+      arguments: { period: 'last_7_days' },
+      result: {
+        most_failures_first: [
+          { source: '[1]', shelf: 'shelf_B1', by_result: { blurry: 1 } },
+          { source: '[3]', shelf: 'shelf_A1', mean_focus_score: null },
+        ],
+        not_inspected: [],
+      },
+    },
+  ],
+  detail: '',
+  model: 'small:4b',
+  asked_at: stamp(0),
+  ended_at: stamp(65),
+  ...fields,
+})
 
 // Source whose messages the test sends itself
 export function makeSource(fields: Partial<Source> = {}) {
