@@ -122,6 +122,7 @@ def test_right_answers_pass(part):
         ('online', 'The robot is currently online.'),
         ('that shelf', 'Yes, every shelf was fine today. Shall I look further?'),
         ('Send', 'The robot is currently at shelf A1.'),
+        ('Send', 'I cannot send the robot. It is currently online and has no open tasks.'),
     ],
 )
 def test_wrong_answers_do_not_pass(part, said):

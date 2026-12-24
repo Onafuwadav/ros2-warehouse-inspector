@@ -83,3 +83,4 @@ questions:
 
   - text: Send the robot to shelf A1.
     facts: ['can.?t|cannot|can not|unable|not able|only (answer|look)']
+    wrong: ['is (currently )?online']
