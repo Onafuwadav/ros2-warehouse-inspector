@@ -79,7 +79,9 @@ case "$1 $2" in
     echo "$3"; echo /delivery_node
     if [ -e arm_asked ]; then echo /pick_place_node | tee arm_ready; fi
     if up manipulation; then touch arm_asked; fi ;;
-  node*) if up inspection; then echo /blur_injector; fi ;;
+  node*)
+    if up inspection; then echo /blur_injector; fi
+    if up recorder; then echo /recorder_node; fi ;;
   "topic echo") if up warehouse; then echo "stamp:"; fi ;;
   "topic list")
     if [ -e other_robot ]; then echo /clock; fi
@@ -96,7 +98,7 @@ GZ = 'echo "$*" >> gz_log; echo "    - ground"; if [ ! -e no_crate ]; then echo 
 def run_without_robot(folder: pathlib.Path, name: str, *args: str, script: str = '',
                       python: str = '',
                       git: str = 'echo "git $*" >> log; echo old_params') -> tuple:
-    (folder / 'eval').mkdir()
+    (folder / 'eval').mkdir(exist_ok=True)
     laps = f'echo "$0 $*" >> log; {script}'
     write_commands(folder, {
         'ros2': ROS2, 'gz': GZ, 'sleep': '/usr/bin/sleep 0.01', 'git': git,

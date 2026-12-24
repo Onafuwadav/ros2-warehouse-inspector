@@ -111,6 +111,30 @@ ASSISTANT_COLS = [
     ('max_s', 'Longest time (s)'),
 ]
 
+INCIDENT_COLS = [
+    ('fault', 'What was done to the robot'),
+    ('kind', 'Incident that shows it'),
+    ('staged', 'Runs'),
+    ('found', 'Found'),
+    ('mean_after_s', 'Found after (s)'),
+]
+
+# How the README names the faults of eval/run_with_fault.py and the incidents of the backend
+FAULT_NAMES = {
+    'push': 'Moved back by 1 m and turned by 30 degrees',
+    'wall_in': 'Walls around it',
+    'crowd': 'Crate 1.5 cm beside it',
+    'load': 'Twice as many busy programs as CPU cores for 20 s',
+}
+INCIDENT_NAMES = {
+    'position_jump': 'Position jump',
+    'stuck': 'Stuck',
+    'recovery': 'Nav2 recovery',
+    'too_close': 'Too close',
+    'gave_up': 'Drive given up',
+    'overloaded': 'Computer overloaded',
+}
+
 # How the README names the scenarios of eval/run_deliveries.py
 SCENARIO_NAMES = {
     'get': 'Get from a named shelf',
@@ -179,6 +203,17 @@ def assistant_body(metrics: dict) -> str:
     return table(metrics['models'], ASSISTANT_COLS)
 
 
+def incident_body(metrics: dict) -> str:
+    normal = metrics['normal']
+    reported = ', '.join(f'{count} x "{INCIDENT_NAMES[kind]}"'
+                         for kind, count in sorted(normal['incidents'].items()))
+    return (table([dict(r, fault=FAULT_NAMES[r['fault']], kind=INCIDENT_NAMES[r['kind']])
+                   for r in metrics['faults']], INCIDENT_COLS)
+            + f"\nIncidents in {normal['minutes']} minutes without a fault: {reported or 'none'}. "
+              'Reading 10 minutes of recording and searching it takes '
+              f"{metrics['s_per_10_minutes']} s\n")
+
+
 # README marker name -> results file and the function that turns its metrics into Markdown
 SECTIONS = {
     'nav': ('nav_success', nav_body),
@@ -189,6 +224,7 @@ SECTIONS = {
     'learning': ('learning', learning_body),
     'localization': ('localization_error', localization_body),
     'assistant': ('assistant', assistant_body),
+    'incidents': ('incidents', incident_body),
 }
 
 
