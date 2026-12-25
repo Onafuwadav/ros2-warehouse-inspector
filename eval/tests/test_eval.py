@@ -186,6 +186,67 @@ def test_result_without_rows_removes_the_old_table(tmp_path, monkeypatch):
     assert not (tmp_path / 'x.csv').exists()
 
 
+def summary_results():
+    def controller(name, lap_s):
+        return {'controller': name, 'mean_lap_s': lap_s, 'collisions': 2}
+
+    def model(name, correct_pct):
+        return {'model': name, 'correct_pct': correct_pct, 'questions': 50}
+
+    def level(sigma_px, ok_pct):
+        return {'sigma_px': sigma_px, 'reached': 32, 'ok_pct': ok_pct}
+
+    return {
+        'nav_success': {'laps': [{}] * 3, 'total': {'attempted': 48, 'success_rate': 97.9}},
+        'detection_rate': {'levels': [level(0.0, 100.0), level(4.0, 3.1), level(6.0, 0.0)]},
+        'localization_error': {'setups': [
+            {'setup': name, 'nav2_pose': {'rms_cm': rms_cm}}
+            for name, rms_cm in (('untuned', 8.5), ('wheels', 3.0), ('tuned', 2.5))]},
+        'learning': {'controllers': [
+            controller('nav2', 300.4), controller('reinforcement', 200.6)]},
+        'delivery_success': {
+            'total': {'succeeded': 9, 'trials': 10, 'mean_slot_error_cm': 1.5}},
+        'assistant': {'models': [model('small', 60.0), model('large', 84.0)]},
+        'incidents': {
+            'faults': [{'found': 2, 'staged': 3}, {'found': 3, 'staged': 3}],
+            'normal': {'minutes': 45.7, 'incidents': {'stuck': 1, 'recovery': 2}}},
+    }
+
+
+def test_summary_has_the_numbers_of_every_table():
+    lines = update_readme.summary_body(summary_results()).splitlines()
+    assert [line.split(' | ')[1].removesuffix(' |') for line in lines[2:]] == [
+        '47 of 48 reached',
+        '1 of 64',
+        '2.5 cm, 8.5 cm before tuning',
+        '201 s, 300 s with Nav2, 2 collisions',
+        '9 of 10, on average 1.5 cm from their slot',
+        '84% of 50 with large',
+        '5 of 6, 3 false alarms in 46 minutes',
+    ]
+
+
+# The summary needs all results, and each table only its own
+def test_summary_waits_for_all_results(tmp_path, monkeypatch):
+    readme = tmp_path / 'README.md'
+    readme.write_text(''.join(
+        f'<!-- results:{name}:start -->\nold {name}\n<!-- results:{name}:end -->\n'
+        for name in ('nav', 'focus', 'summary')))
+    monkeypatch.setattr(update_readme, 'README', readme)
+    monkeypatch.setattr(update_readme, 'RESULTS_DIR', tmp_path)
+    monkeypatch.setattr(update_readme, 'SECTIONS', {
+        name: (name, lambda _: 'new\n') for name in ('nav', 'focus')})
+    monkeypatch.setattr(update_readme, 'summary_body', lambda results: f'{sorted(results)}\n')
+    result = json.dumps({'meta': {'script': 'x.py', 'git_sha': 'abc'}, 'metrics': {}})
+    (tmp_path / 'nav.json').write_text(result)
+    update_readme.main()
+    assert re.findall('old .*', readme.read_text()) == ['old focus', 'old summary']
+    (tmp_path / 'focus.json').write_text(result)
+    update_readme.main()
+    assert 'old' not in readme.read_text()
+    assert "['focus', 'nav']" in readme.read_text()
+
+
 # Two runs at 10 Hz: 5 frames over 0.8 s where 9 were sent, and 3 over 0.2 s where all 3 arrived
 def latency_metrics(tmp_path):
     fields = ['stamp', 'markers', 'detect_ms', 'pose_ms']

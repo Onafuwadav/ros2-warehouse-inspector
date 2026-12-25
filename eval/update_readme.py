@@ -221,6 +221,60 @@ def incident_body(metrics: dict) -> str:
               f"{metrics['s_per_10_minutes']} s\n")
 
 
+SUMMARY_COLS = [
+    ('what', 'What was measured'),
+    ('result', 'Result'),
+]
+# A camera this much out of focus must never let a marker pass as OK (px)
+STRONG_BLUR_PX = 4.0
+
+
+# items, key and value -> the only item that has this value there
+def pick(items: list, key: str, value) -> dict:
+    found, = [item for item in items if item[key] == value]
+    return found
+
+
+# all metrics by results file -> the most telling number of each table
+def summary_body(results: dict) -> str:
+    laps = results['nav_success']['total']
+    # Laps that did not finish have stops that count as not reached
+    reached = round(laps['attempted'] * laps['success_rate'] / 100)
+    blurred = [level for level in results['detection_rate']['levels']
+               if level['sigma_px'] >= STRONG_BLUR_PX]
+    passed = sum(round(level['reached'] * level['ok_pct'] / 100) for level in blurred)
+    setups = results['localization_error']['setups']
+    before, now = (pick(setups, 'setup', name)['nav2_pose']['rms_cm']
+                   for name in ('untuned', 'tuned'))
+    controllers = results['learning']['controllers']
+    trained, nav2 = (pick(controllers, 'controller', name)
+                     for name in ('reinforcement', 'nav2'))
+    boxes = results['delivery_success']['total']
+    best = max(results['assistant']['models'], key=lambda model: model['correct_pct'])
+    faults = results['incidents']['faults']
+    normal = results['incidents']['normal']
+    return table([
+        {'what': f"Stops at shelves in {len(results['nav_success']['laps'])} patrols",
+         'result': f"{reached} of {laps['attempted']} reached"},
+        {'what': 'Markers read as OK with the camera far out of focus',
+         'result': f"{passed} of {sum(level['reached'] for level in blurred)}"},
+        {'what': "Error of the robot's position (RMS)",
+         'result': f'{now} cm, {before} cm before tuning'},
+        {'what': 'Time per patrol with the trained network',
+         'result': f"{trained['mean_lap_s']:.0f} s, {nav2['mean_lap_s']:.0f} s with Nav2, "
+                   f"{trained['collisions']} collisions"},
+        {'what': 'Boxes delivered with the arm',
+         'result': f"{boxes['succeeded']} of {boxes['trials']}, "
+                   f"on average {boxes['mean_slot_error_cm']} cm from their slot"},
+        {'what': 'Questions the assistant answers correctly',
+         'result': f"{best['correct_pct']:.0f}% of {best['questions']} with {best['model']}"},
+        {'what': 'Staged faults found by the flight recorder',
+         'result': f"{sum(f['found'] for f in faults)} of {sum(f['staged'] for f in faults)}, "
+                   f"{sum(normal['incidents'].values())} false alarms "
+                   f"in {normal['minutes']:.0f} minutes"},
+    ], SUMMARY_COLS)
+
+
 # README marker name -> results file and the function that turns its metrics into Markdown
 SECTIONS = {
     'nav': ('nav_success', nav_body),
@@ -248,15 +302,19 @@ def replace(readme: str, name: str, body: str) -> str:
 
 def main():
     readme = README.read_text()
+    results = {}
     for name, (result_name, body) in SECTIONS.items():
         path = RESULTS_DIR / f'{result_name}.json'
         if not path.exists():
             print(f'skipped {name}, no results/{path.name} yet')
             continue
         result = json.loads(path.read_text())
+        results[result_name] = result['metrics']
         meta = result['meta']
         footer = f"\n_From `{meta['script']}` at commit `{meta['git_sha']}`_\n"
         readme = replace(readme, name, body(result['metrics']) + footer)
+    if len(results) == len(SECTIONS):
+        readme = replace(readme, 'summary', summary_body(results))
     README.write_text(readme)
 
 

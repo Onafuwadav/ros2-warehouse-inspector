@@ -35,35 +35,48 @@
 </div>
 
 ## About The Project
-Shelf audits done by hand are slow making them rare and causing inventory records to become inaccurate drift between them. This robot audits shelves on patrols and checks their markers and reports to a live web dashboard, with a grounded AI assistant for querying inspection data to speed up fault diagnosis
+Shelf audits done by hand are slow, so they are rare and inventory records drift away from what is on the shelves. This robot audits the shelves on its patrols, checks their markers and reports to a live web dashboard, with a grounded AI assistant for querying inspection data to speed up fault diagnosis
 
 With its robot arm fitted it also gets boxes from the shelves and stocks new ones
 
+Everything runs in simulation, and each number comes from a script in this repo:
+
+<!-- results:summary:start -->
+| What was measured | Result |
+|---|---|
+| Stops at shelves in 10 patrols | 160 of 160 reached |
+| Markers read as OK with the camera far out of focus | 0 of 96 |
+| Error of the robot's position (RMS) | 1.9 cm, 7.7 cm before tuning |
+| Time per patrol with the trained network | 238 s, 374 s with Nav2, 0 collisions |
+| Boxes delivered with the arm | 30 of 30, on average 1.0 cm from their slot |
+| Questions the assistant answers correctly | 92% of 25 with qwen3.5:4b |
+| Staged faults found by the flight recorder | 12 of 12, 0 false alarms in 46 minutes |
+<!-- results:summary:end -->
+
+[Results](#results) has the full tables, and how each was measured
 
 <details>
   <summary>System Architecture</summary>
-  
-This is the planned system architecture. See the Roadmap for what is built so far:
 
 ```mermaid
-flowchart LR
-  subgraph Robot["Simulated Robot"]
-    sim[Warehouse sim] --> nav[SLAM, EKF, AMCL, Nav2]
-    sim --> per[ArUco + focus]
-    nav --> mis[Mission nodes]
-    per --> mis
-    mis <--> arm[Arm: box detection, MoveIt 2]
-    mis --> br[Bridge node]
-    nav --> rec[Flight recorder]
-    mis --> rec
+flowchart TB
+  subgraph robot["Robot, ROS 2"]
+    sim[Gazebo] -->|camera| per[ArUco, focus]
+    sim -->|laser, wheels, gyro| nav[EKF, AMCL, Nav2]
+    policy[Trained network] <-->|topics| nav
+    per -->|topics| mis[Patrols, deliveries]
+    mis <-->|actions| nav
+    mis <-->|actions| arm[MoveIt 2, box detection]
+    mis <-->|actions, topics| br[Bridge]
+    nav -->|topics| rec[Flight recorder]
   end
-  rec -->|Recordings: signals, pictures| api
-  br -->|WebSocket: positions, results| api[FastAPI]
-  api --> db[(PostgreSQL)]
-  api <-->|WebSocket| ui[Dashboard]
-  ui -->|Click map, questions| api
-  api <-->|Questions, read only lookups| llm[Language model]
-  api -->|WebSocket: tasks| br
+  subgraph server["Server, Docker"]
+    api[FastAPI] <-->|SQL| db[(PostgreSQL)]
+    api <-->|HTTP| llm[Language model]
+  end
+  br <-->|WebSocket: reports, tasks| api
+  rec -->|MCAP files| api
+  ui[React dashboard] <-->|HTTP, WebSocket| api
 ```
 
 </details>
@@ -639,6 +652,15 @@ _From `backend/measure_incidents.py` at commit `6bfee5d`_
 
 </details>
 
+
+## Limitations
+- The robot has only ever driven in simulation. Lighting, reflections, worn markers and uneven floors are missing there, and so is the noise of the depth camera, so expect a real robot to do worse
+- There is one robot, one warehouse and one map. The trained networks learned in this same warehouse, and the limits of the incident rules were set in it
+- Nav2 sometimes stands still beside shelf A2 for up to half a minute before it goes on, which the flight recorder found
+- The assistant can be wrong in ways its check does not see, so it names its sources for looking them up
+- The backend keeps its connections in memory, so it runs as a single process
+
+On a real TurtleBot3 the nodes would stay the same, and Gazebo would be replaced by the drivers of its laser, camera and wheels. The TurtleBot3 has a board of its own for the wheels and the gyro. A robot built from scratch needs one too, since this code must always be on time, for example an STM32 with FreeRTOS that talks to the rest through micro-ROS. What would be new is an emergency stop that does not depend on the computer, calibration of the camera, and new limits for speed, sharpness and AMCL, measured with the same scripts
 
 ## Roadmap
  
