@@ -230,7 +230,7 @@ def test_summary_names_what_each_number_is():
         '| Stops at shelves that were reached | 47 of 48 in 3 patrols |',
         '| Markers with a blur of 4 px or more wrongly passed as OK | 1 of 52 |',
         "| Error of the robot's position (RMS) | 2.5 cm, before tuning 8.5 cm |",
-        '| Mean time from the first to the last shelf, steered by the trained network '
+        '| Mean time from the first to the last shelf with the trained network, camera off '
         "| 200.6 s, with Nav2's own controller 300.4 s |",
         '| Boxes that the arm put in the right place '
         '| 9 of 10, on average 1.5 cm from their slot |',

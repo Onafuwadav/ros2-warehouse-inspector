@@ -47,7 +47,7 @@ Everything runs in simulation, and each number comes from a script in this repo:
 | Stops at shelves that were reached | 160 of 160 in 10 patrols |
 | Markers with a blur of 4 px or more wrongly passed as OK | 0 of 96 |
 | Error of the robot's position (RMS) | 1.9 cm, before tuning 7.7 cm |
-| Mean time from the first to the last shelf, steered by the trained network | 233.6 s, with Nav2's own controller 351.4 s |
+| Mean time from the first to the last shelf with the trained network, camera off | 233.6 s, with Nav2's own controller 351.4 s |
 | Boxes that the arm put in the right place | 30 of 30, on average 0.8 cm from their slot |
 | Questions answered correctly, with the assistant tuned on the same ones | 23 of 25 with qwen3.5:4b |
 | Staged faults found in the recordings | 12 of 12, and 0 incidents in 45.7 minutes without a fault |
@@ -65,6 +65,7 @@ flowchart TB
     sim <-->|laser, wheels, gyro, speed commands| nav[EKF, AMCL, Nav2]
     sim <-->|wrist camera, joints| arm[MoveIt 2, box detection]
     policy[Trained network] <-->|topics| nav
+    sim -->|laser| policy
     per -->|topics| mis[Patrols, deliveries]
     mis <-->|actions| nav
     mis <-->|actions| arm
@@ -72,6 +73,7 @@ flowchart TB
     nav <-->|actions, topics| br
     nav -->|topics| rec[Flight recorder]
     mis -->|topics| rec
+    per -->|topics| rec
     sim -->|cameras, laser| rec
     sim -->|cameras| br
   end
@@ -454,7 +456,7 @@ bash eval/run_scenarios.sh patrol boxes
 
 ## Results
 
-All numbers below come from simulation runs. `eval/update_readme.py` fills in the tables from what the scripts measured, and names the script and commit under each. Only the table of the regression gate is written by hand, from the runs on GitHub. The patrol, detection, latency and localisation tables were measured without the arm.
+All numbers below come from simulation runs. `eval/update_readme.py` fills in the tables from what the scripts measured, and names the script and commit under each. Only the table of the regression gate is written by hand, from the runs on GitHub. The patrol, detection, focus, latency, localisation and learned navigation tables were measured without the arm
 
 <details>
   <summary>Navigation over 10 laps</summary>
@@ -571,7 +573,7 @@ _From `eval/delivery_success.py` at commit `46075f4`_
 <details>
   <summary>Learned navigation: Nav2 against imitation and reinforcement learning</summary>
 
-This data from `eval/compare_controllers.py` compares Nav2's own controller with a network trained to copy it (imitation), and with that network after it trained on by trial and error (reinforcement learning), over the same patrols in the same simulation, with the camera switched off. Least room is the closest the robot's body came to anything
+This data from `eval/compare_controllers.py` compares Nav2's own controller with a network trained to copy it (imitation), and with that network after it trained on by trial and error (reinforcement learning), over the same patrols in the same simulation. The camera was switched off, so every stop waits its full 5 s for a marker, and laps take about 70 s longer than in the other tables. Least room is the closest the robot's body came to anything
 
 All three drive with the same top speed over the same goals, 32 to 34 m per lap. The networks are faster because they stand or turn on the spot for less time, which reinforcement learning cut from 65 s to 19 s per lap. Its laps are 34% shorter than Nav2's and 18% shorter than those of imitation. The price is less room: it came as close as 6 cm to a shelf, in a narrow gap between two of them. Both networks drive with the rule from the design notes that keeps them clear of things, and Nav2 drives without it. They were trained in this same warehouse and have not seen another one
 

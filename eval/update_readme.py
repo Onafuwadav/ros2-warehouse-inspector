@@ -313,7 +313,7 @@ SUMMARY_ROWS = (
     (f'Markers with a blur of {STRONG_BLUR_PX:g} px or more wrongly passed as OK',
      'detection_rate', summarise_blur),
     ("Error of the robot's position (RMS)", 'localization_error', summarise_position),
-    ('Mean time from the first to the last shelf, steered by the trained network',
+    ('Mean time from the first to the last shelf with the trained network, camera off',
      'learning', summarise_learning),
     ('Boxes that the arm put in the right place', 'delivery_success', summarise_deliveries),
     ('Questions answered correctly, with the assistant tuned on the same ones',
