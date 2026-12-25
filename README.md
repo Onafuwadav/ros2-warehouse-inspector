@@ -48,7 +48,7 @@ Everything runs in simulation, and each number comes from a script in this repo:
 | Blurred markers wrongly passed as OK | 0 of 96 |
 | Error of the robot's position (RMS) | 1.9 cm, 7.7 cm before tuning |
 | Mean time from the first to the last shelf, steered by the trained network | 237.9 s, with Nav2's own controller 374.1 s |
-| Boxes delivered with the arm | 30 of 30, on average 1.0 cm from their slot |
+| Boxes delivered with the arm | 30 of 30, on average 0.8 cm from their slot |
 | Questions answered correctly, with the assistant tuned on the same ones | 23 of 25 with qwen3.5:4b |
 | Staged faults found in the recordings | 12 of 12, and 0 incidents in 45.7 minutes without a fault |
 <!-- results:summary:end -->
@@ -555,13 +555,13 @@ The simulated depth camera has no noise and the lidar sees past the arm's column
 <!-- results:deliveries:start -->
 | Scenario | Trials | Success rate (%) | Picked at first grasp (%) | Mean time (s) | Mean distance from slot (cm) | Worst distance from slot (cm) | Other boxes knocked |
 |---|---|---|---|---|---|---|---|
-| Get from a named shelf | 12 | 100.0 | 100.0 | 121.3 | 0.7 | 1.5 | 0 |
-| Stock a shelf | 12 | 100.0 | 100.0 | 114.2 | 1.1 | 2.3 | 0 |
-| Search every shelf | 3 | 100.0 | 100.0 | 244.3 | 1.4 | 1.6 | 0 |
-| Bay full, take the box back | 3 | 100.0 | 100.0 | 151.7 | 1.2 | 1.5 | 0 |
-| **All** | 30 | 100.0 | 100.0 | 133.8 | 1.0 | 2.3 | 0 |
+| Get from a named shelf | 12 | 100.0 | 100.0 | 117.9 | 0.8 | 1.7 | 0 |
+| Stock a shelf | 12 | 100.0 | 100.0 | 112.5 | 0.8 | 1.5 | 0 |
+| Search every shelf | 3 | 100.0 | 100.0 | 232.8 | 1.0 | 1.5 | 0 |
+| Bay full, take the box back | 3 | 100.0 | 100.0 | 148.9 | 0.6 | 0.9 | 0 |
+| **All** | 30 | 100.0 | 100.0 | 130.3 | 0.8 | 1.7 | 0 |
 
-_From `eval/delivery_success.py` at commit `ea04951`_
+_From `eval/delivery_success.py` at commit `46075f4`_
 <!-- results:deliveries:end -->
 
 </details>

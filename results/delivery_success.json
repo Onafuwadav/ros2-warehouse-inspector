@@ -1,11 +1,11 @@
 {
   "meta": {
     "script": "eval/delivery_success.py",
-    "git_sha": "ea04951",
-    "generated_utc": "2026-12-22T12:52:20+00:00",
+    "git_sha": "46075f4",
+    "generated_utc": "2026-12-25T01:49:11+00:00",
     "environment": "simulation",
     "runs": [
-      "eval/runs/deliveries_01"
+      "eval/runs/deliveries_20261225-002133"
     ]
   },
   "metrics": {
@@ -16,9 +16,9 @@
         "succeeded": 12,
         "success_rate": 100.0,
         "first_grasp_pct": 100.0,
-        "mean_duration_s": 121.3,
-        "mean_slot_error_cm": 0.7,
-        "worst_slot_error_cm": 1.5,
+        "mean_duration_s": 117.9,
+        "mean_slot_error_cm": 0.8,
+        "worst_slot_error_cm": 1.7,
         "knocked": 0
       },
       {
@@ -27,9 +27,9 @@
         "succeeded": 12,
         "success_rate": 100.0,
         "first_grasp_pct": 100.0,
-        "mean_duration_s": 114.2,
-        "mean_slot_error_cm": 1.1,
-        "worst_slot_error_cm": 2.3,
+        "mean_duration_s": 112.5,
+        "mean_slot_error_cm": 0.8,
+        "worst_slot_error_cm": 1.5,
         "knocked": 0
       },
       {
@@ -38,9 +38,9 @@
         "succeeded": 3,
         "success_rate": 100.0,
         "first_grasp_pct": 100.0,
-        "mean_duration_s": 244.3,
-        "mean_slot_error_cm": 1.4,
-        "worst_slot_error_cm": 1.6,
+        "mean_duration_s": 232.8,
+        "mean_slot_error_cm": 1.0,
+        "worst_slot_error_cm": 1.5,
         "knocked": 0
       },
       {
@@ -49,9 +49,9 @@
         "succeeded": 3,
         "success_rate": 100.0,
         "first_grasp_pct": 100.0,
-        "mean_duration_s": 151.7,
-        "mean_slot_error_cm": 1.2,
-        "worst_slot_error_cm": 1.5,
+        "mean_duration_s": 148.9,
+        "mean_slot_error_cm": 0.6,
+        "worst_slot_error_cm": 0.9,
         "knocked": 0
       }
     ],
@@ -61,9 +61,9 @@
       "succeeded": 30,
       "success_rate": 100.0,
       "first_grasp_pct": 100.0,
-      "mean_duration_s": 133.8,
-      "mean_slot_error_cm": 1.0,
-      "worst_slot_error_cm": 2.3,
+      "mean_duration_s": 130.3,
+      "mean_slot_error_cm": 0.8,
+      "worst_slot_error_cm": 1.7,
       "knocked": 0
     }
   }
