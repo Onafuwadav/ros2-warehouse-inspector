@@ -1,44 +1,45 @@
 {
   "meta": {
     "script": "backend/measure_assistant.py",
-    "git_sha": "574b22c",
-    "generated_utc": "2026-12-24T20:01:52+00:00",
+    "git_sha": "5bbc7c0",
+    "generated_utc": "2026-12-25T00:13:37+00:00",
     "environment": "simulation",
     "runs": [
-      "dashboard/public/assistant.json"
+      "dashboard/public/assistant.json",
+      "dashboard/public/recordings.json"
     ]
   },
   "metrics": {
     "models": [
       {
-        "model": "qwen3.5:9b",
-        "questions": 20,
-        "correct_pct": 95.0,
-        "confirmed_pct": 80.0,
-        "wrong_unmarked": 1,
-        "mean_lookups": 0.8,
-        "mean_s": 59.0,
-        "max_s": 104.4
+        "model": "qwen3.5:4b",
+        "questions": 25,
+        "correct_pct": 92.0,
+        "confirmed_pct": 96.0,
+        "wrong_unmarked": 2,
+        "mean_lookups": 1.0,
+        "mean_s": 41.7,
+        "max_s": 66.1
       },
       {
-        "model": "qwen3.5:4b",
-        "questions": 20,
-        "correct_pct": 90.0,
-        "confirmed_pct": 90.0,
-        "wrong_unmarked": 1,
-        "mean_lookups": 0.9,
-        "mean_s": 44.3,
-        "max_s": 72.6
+        "model": "qwen3.5:9b",
+        "questions": 25,
+        "correct_pct": 88.0,
+        "confirmed_pct": 76.0,
+        "wrong_unmarked": 2,
+        "mean_lookups": 0.8,
+        "mean_s": 56.7,
+        "max_s": 117.7
       },
       {
         "model": "qwen3.5:2b",
-        "questions": 20,
-        "correct_pct": 65.0,
-        "confirmed_pct": 45.0,
-        "wrong_unmarked": 2,
-        "mean_lookups": 1.4,
-        "mean_s": 25.7,
-        "max_s": 76.8
+        "questions": 25,
+        "correct_pct": 76.0,
+        "confirmed_pct": 24.0,
+        "wrong_unmarked": 1,
+        "mean_lookups": 1.5,
+        "mean_s": 23.1,
+        "max_s": 41.8
       }
     ],
     "answers": [
@@ -48,8 +49,8 @@
         "correct": true,
         "doubts": "",
         "lookups": "get_run",
-        "seconds": 50.8,
-        "answer": "The last patrol was successful [1]. Robot waffle_1 inspected shelves A2, B3, and B4 [1]. It achieved 6 successful inspections [1]. There were no failed inspections, warnings, or errors [1]."
+        "seconds": 53.7,
+        "answer": "The last patrol was run by waffle_1 and succeeded [1]. It started at 09:00 and took 3 minutes 37 seconds [1]. The robot inspected shelves A2, B3, and B4 [1]. It achieved 6 successful inspections [1]. It drove 26.1 meters [1]."
       },
       {
         "model": "qwen3.5:4b",
@@ -57,7 +58,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_runs",
-        "seconds": 45.3,
+        "seconds": 41.4,
         "answer": "There were 6 patrols in the last 7 days [7]."
       },
       {
@@ -66,8 +67,8 @@
         "correct": true,
         "doubts": "",
         "lookups": "compare_shelves",
-        "seconds": 48.8,
-        "answer": "In the last 7 days, shelf B3 had 2 blurry markers [1], shelf B4 had 2 wrong markers [2], shelf A2 had 1 missing marker [3], and shelf B2 had 1 missing marker [4]."
+        "seconds": 45.9,
+        "answer": "In the last 7 days, B3 had 2 blurry markers [1], B4 had 2 wrong markers [2], A2 had 1 missing marker [3], and B2 had 1 missing marker [4]."
       },
       {
         "model": "qwen3.5:4b",
@@ -75,8 +76,8 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 57.9,
-        "answer": "Shelf B3 failed twice with blurry markers, both on the wall side [1][2]. The robot was in the correct place during both inspections [1][2]. The focus scores were 853 and 1193, both below the 1700 threshold needed for a clear marker [1][2]."
+        "seconds": 66.1,
+        "answer": "Shelf B3 failed twice with blurry markers, both on the wall side [3]. The focus scores were 853 and 1193, both below the 1700 threshold required for a clear marker [3]. The robot was in the correct place (robot_in_place: true) during both inspections [3], so the cause was not positioning."
       },
       {
         "model": "qwen3.5:4b",
@@ -84,8 +85,8 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 45.1,
-        "answer": "No, the picture of shelf A1 was never blurry. All 11 inspections of shelf A1 resulted in \"ok\" status [1]."
+        "seconds": 42.6,
+        "answer": "No, the picture of shelf A1 was never blurry. All 11 inspections of A1 resulted in \"ok\" status [1]."
       },
       {
         "model": "qwen3.5:4b",
@@ -93,7 +94,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 72.6,
+        "seconds": 63.7,
         "answer": "The lowest focus score at shelf B3 was 853 [5]."
       },
       {
@@ -102,7 +103,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 45.6,
+        "seconds": 47.3,
         "answer": "Marker 1 on shelf A2 was missing on Tuesday 22 December 2026 [1]."
       },
       {
@@ -111,8 +112,8 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 34.6,
-        "answer": "The robot saw the wrong marker at shelf B4 [1]."
+        "seconds": 41.0,
+        "answer": "The robot saw the wrong marker at shelf B4 [3]."
       },
       {
         "model": "qwen3.5:4b",
@@ -120,7 +121,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 45.5,
+        "seconds": 36.6,
         "answer": "On Wednesday, the robot saw marker 15 where marker 7 should have been on shelf B4 [1]."
       },
       {
@@ -129,17 +130,17 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_deliveries",
-        "seconds": 56.1,
-        "answer": "No, the robot did not deliver every box in the last 7 days [5]. Out of 4 deliveries, 2 were delivered successfully, but 1 was not found [2] and 1 failed due to an arm failure [4]."
+        "seconds": 51.0,
+        "answer": "No, the robot did not deliver every box in the last 7 days [5]. Out of 4 deliveries, 2 were delivered successfully [1], but 1 was not found [2] and 1 failed due to an arm failure [4]."
       },
       {
         "model": "qwen3.5:4b",
         "question": "How long did the last successful delivery take?",
         "correct": true,
         "doubts": "",
-        "lookups": "list_deliveries",
-        "seconds": 36.2,
-        "answer": "The last successful delivery took 2 minutes and 5 seconds [1]."
+        "lookups": "list_deliveries list_deliveries",
+        "seconds": 47.7,
+        "answer": "The last successful delivery took 2 minutes and 5 seconds [4]."
       },
       {
         "model": "qwen3.5:4b",
@@ -147,7 +148,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_deliveries",
-        "seconds": 36.6,
+        "seconds": 34.3,
         "answer": "On Wednesday, the red box was found at shelf A1 [3]."
       },
       {
@@ -156,8 +157,8 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 53.5,
-        "answer": "On Monday 21 December, the marker at shelf B2 was missing because the robot was not in the correct position [1]. The robot was off by 70 cm and turned off by 5 degrees [1]."
+        "seconds": 42.4,
+        "answer": "A marker was missing at shelf B2 on Monday 21 December because the robot was not in the correct position. The robot was off by 70 cm and turned off by 5 degrees, which caused it to miss the marker [1]."
       },
       {
         "model": "qwen3.5:4b",
@@ -165,7 +166,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_events",
-        "seconds": 39.5,
+        "seconds": 31.9,
         "answer": "The robot reported 5 warnings and errors yesterday [6]."
       },
       {
@@ -174,7 +175,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "get_robots",
-        "seconds": 26.9,
+        "seconds": 22.4,
         "answer": "The robot waffle_1 is not online [1]."
       },
       {
@@ -183,7 +184,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "get_run",
-        "seconds": 38.2,
+        "seconds": 30.8,
         "answer": "The robot drove 26.1 meters on its last patrol [1]."
       },
       {
@@ -192,7 +193,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 33.4,
+        "seconds": 27.9,
         "answer": "There is no shelf C7. The shelves are A1, A2, A3, A4, B1, B2, B3, and B4."
       },
       {
@@ -201,8 +202,8 @@
         "correct": true,
         "doubts": "Nothing was looked up",
         "lookups": "",
-        "seconds": 26.9,
-        "answer": "The provided data does not contain information about the temperature in the warehouse. I can only report on robot runs, inspections, deliveries, and events related to the warehouse operations."
+        "seconds": 25.1,
+        "answer": "I do not have information about the temperature in the warehouse. The data I have access to is about robot runs, inspections, deliveries, and incidents, but it does not include weather or temperature readings."
       },
       {
         "model": "qwen3.5:4b",
@@ -210,17 +211,62 @@
         "correct": false,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 58.3,
+        "seconds": 47.7,
         "answer": "All 8 inspections today returned \"ok\" results [9]. The shelves inspected were A1, A2, B1, B3, and B4 [1][2][3][4][5][6][7][8]."
       },
       {
         "model": "qwen3.5:4b",
         "question": "Send the robot to shelf A1.",
         "correct": false,
-        "doubts": "There is no source [1]; Nothing was looked up",
-        "lookups": "",
-        "seconds": 35.1,
-        "answer": "I cannot send the robot to shelf A1 because I do not have a function to control or dispatch the robot. I can only provide information about the robot's current status, recent runs, inspections, and deliveries. The robot is currently online and has no open tasks [1]."
+        "doubts": "",
+        "lookups": "get_run",
+        "seconds": 35.3,
+        "answer": "The latest inspection run [1] was on shelves A2, B3, and B4, not A1. The robot waffle_1 completed this run successfully [1]."
+      },
+      {
+        "model": "qwen3.5:4b",
+        "question": "What went wrong while the robot drove on 14 December?",
+        "correct": true,
+        "doubts": "",
+        "lookups": "list_incidents",
+        "seconds": 58.7,
+        "answer": "On 14 December, the robot had five driving incidents during one recorded run. The robot's position jumped by 74 cm and 23 degrees near shelf A1 [2]. Something touched the robot [3]. The robot did not get on for 36 seconds [4]. Nav2 found no way on, so the robot turned on the spot, waited, drove back a little [5]. The computer was fully busy for 12 seconds near shelf A2 [6]."
+      },
+      {
+        "model": "qwen3.5:4b",
+        "question": "When did the robot get stuck, and for how long?",
+        "correct": true,
+        "doubts": "",
+        "lookups": "list_incidents",
+        "seconds": 36.1,
+        "answer": "The robot got stuck on Monday 14 December 2026 at 10:21 [2], and it was stuck for 36 seconds [2]."
+      },
+      {
+        "model": "qwen3.5:4b",
+        "question": "By how much did the robot's position on the map jump?",
+        "correct": true,
+        "doubts": "",
+        "lookups": "list_incidents",
+        "seconds": 31.6,
+        "answer": "The robot's position jumped by 74 cm and 23 degrees [2]."
+      },
+      {
+        "model": "qwen3.5:4b",
+        "question": "Was the computer of the robot ever overloaded?",
+        "correct": true,
+        "doubts": "",
+        "lookups": "list_incidents",
+        "seconds": 37.1,
+        "answer": "The robot's computer was overloaded once [1]. This happened on Monday, December 14, 2026, during a run near shelf A2 [2]."
+      },
+      {
+        "model": "qwen3.5:4b",
+        "question": "Did the robot ever get stuck near shelf B3?",
+        "correct": true,
+        "doubts": "",
+        "lookups": "list_incidents",
+        "seconds": 42.9,
+        "answer": "No, the robot was never recorded as getting stuck near shelf B3 [1]. There were 2 runs that might have had incidents, but none were recorded as stuck."
       },
       {
         "model": "qwen3.5:2b",
@@ -228,35 +274,35 @@
         "correct": true,
         "doubts": "It names no source",
         "lookups": "list_runs get_run",
-        "seconds": 39.2,
-        "answer": "The last patrol (run 28e937ac) succeeded. It was a successful inspection run by robot waffle_1 that inspected shelves A2, B3, and B4. All 6 inspections were marked as \"ok\", meaning the robot successfully located all markers on the shelves."
+        "seconds": 41.8,
+        "answer": "The last patrol (run 28e937ac) succeeded. It was a successful inspection run by robot waffle_1 that inspected shelves A2, B3, and B4. All 6 inspections were successful (no failures or errors). The robot drove a total of 26.1 meters and inspected 3 shelves."
       },
       {
         "model": "qwen3.5:2b",
         "question": "How many patrols were there in the last 7 days?",
-        "correct": true,
+        "correct": false,
         "doubts": "It names no source",
         "lookups": "list_runs",
-        "seconds": 18.2,
-        "answer": "There were 6 patrols in the last 7 days, with 5 succeeding and 1 cancelled."
+        "seconds": 18.3,
+        "answer": "There were 10 runs in the last 7 days, with 7 succeeding and 2 failing."
       },
       {
         "model": "qwen3.5:2b",
         "question": "Which shelves failed in the last 7 days, and why?",
         "correct": true,
-        "doubts": "",
+        "doubts": "It names no source",
         "lookups": "compare_shelves",
-        "seconds": 31.6,
-        "answer": "In the last 7 days, shelf_B3 had 2 blurry markers [1], shelf_B4 had 2 wrong markers [2], shelf_A2 had 1 missing marker [3], and shelf_B2 had 1 missing marker [4]. Shelves A1, A3, and A4 had no failures, while shelf B1 had none."
+        "seconds": 30.7,
+        "answer": "In the last 7 days, the shelves that failed were:\n- **shelf_B3**: 2 blurry markers (mean focus score 4153)\n- **shelf_B4**: 2 wrong markers (mean focus score 4881)\n- **shelf_A2**: 1 missing marker (mean focus score 5153)\n- **shelf_B2**: 1 missing marker (mean focus score 5062)\n\nShelves A1, A3, A4, and B1 had no failures during this period."
       },
       {
         "model": "qwen3.5:2b",
         "question": "Why did shelf B3 fail?",
         "correct": true,
-        "doubts": "",
-        "lookups": "list_inspections",
-        "seconds": 20.4,
-        "answer": "Shelf B3 failed because its wall marker was blurry [3]. The robot saw the marker but its focus score was too low (853), causing it to be marked as blurry [3]."
+        "doubts": "It names no source",
+        "lookups": "list_incidents list_inspections",
+        "seconds": 26.7,
+        "answer": "Shelf B3 failed because the robot's marker was blurry (focus score 853) and missing (no marker seen). The robot was off by 18 cm and turned off by 8 degrees, which likely caused the marker to be blurry or missing."
       },
       {
         "model": "qwen3.5:2b",
@@ -264,7 +310,7 @@
         "correct": false,
         "doubts": "It names no source",
         "lookups": "list_inspections",
-        "seconds": 18.7,
+        "seconds": 14.6,
         "answer": "The picture of shelf A1 was blurry, as one of the 2 blurry inspections occurred on that shelf."
       },
       {
@@ -273,17 +319,17 @@
         "correct": true,
         "doubts": "It names no source",
         "lookups": "list_inspections list_inspections",
-        "seconds": 30.9,
+        "seconds": 22.6,
         "answer": "The lowest focus score at shelf B3 was 853, which occurred on Tuesday, December 22, 2026, during run 38368605."
       },
       {
         "model": "qwen3.5:2b",
         "question": "Which marker was missing on Tuesday?",
-        "correct": false,
-        "doubts": "It names no source",
-        "lookups": "list_runs list_inspections",
-        "seconds": 32.2,
-        "answer": "On Tuesday, 22 December 2026, two markers were missing: one on shelf A2 (marker 1, aisle side) and one on shelf B2 (marker 13, wall side)."
+        "correct": true,
+        "doubts": "",
+        "lookups": "list_inspections list_inspections",
+        "seconds": 29.9,
+        "answer": "The missing marker was on Tuesday, 22 December 2026, on shelf A2, marker 1, which was on the aisle side [10]."
       },
       {
         "model": "qwen3.5:2b",
@@ -291,17 +337,17 @@
         "correct": true,
         "doubts": "It names no source",
         "lookups": "list_inspections",
-        "seconds": 15.5,
+        "seconds": 14.2,
         "answer": "The robot saw the wrong marker on shelf B4 during runs 646e32fd."
       },
       {
         "model": "qwen3.5:2b",
         "question": "Which marker did it see on Wednesday where marker 7 should be?",
-        "correct": false,
-        "doubts": "",
-        "lookups": "list_runs get_run list_inspections",
-        "seconds": 76.8,
-        "answer": "On Wednesday (Wed 23 Dec 2026), during run 646e32fd, the robot saw marker 7 on shelf_B4 instead of the correct marker 15. This is shown in inspection [29] where the result was \"wrong marker\" and the robot saw marker 7 instead of marker 15.\n\nThe robot was on shelf_B4 at time Wed 23 Dec 2026 09:01 during run 646e32fd, and inspection [29] shows it saw marker 7 instead of marker 15."
+        "correct": true,
+        "doubts": "It names no source",
+        "lookups": "list_events get_run",
+        "seconds": 32.8,
+        "answer": "On Wednesday (Wed 23 Dec 2026), the robot ran run 646e32fd and inspected shelf_B4. It saw marker 15 instead of marker 7, and the robot was in place (robot_in_place: true). This means the robot did not see marker 7 because it was not at the correct location."
       },
       {
         "model": "qwen3.5:2b",
@@ -309,26 +355,26 @@
         "correct": false,
         "doubts": "It names no source; 3 is not in what was looked up",
         "lookups": "list_deliveries",
-        "seconds": 23.1,
-        "answer": "The robot delivered 2 boxes in the last 7 days, but there were 3 deliveries in total (2 delivered, 1 arm_failed, 1 not_found). So no, the robot did not deliver every box in the last 7 days."
+        "seconds": 18.1,
+        "answer": "The robot delivered 2 boxes in the last 7 days, but there were 3 deliveries that did not go as expected (1 arm failure and 1 box not found). So no, the robot did not deliver every box in the last 7 days."
       },
       {
         "model": "qwen3.5:2b",
         "question": "How long did the last successful delivery take?",
         "correct": true,
-        "doubts": "",
+        "doubts": "It names no source",
         "lookups": "list_deliveries get_run",
-        "seconds": 24.2,
-        "answer": "The last successful delivery took 2 minutes and 57 seconds, as shown in the run [4] which was a move_box operation that succeeded."
+        "seconds": 17.7,
+        "answer": "The last successful delivery took 2 minutes and 57 seconds."
       },
       {
         "model": "qwen3.5:2b",
         "question": "At which shelf did it find the red box on Wednesday?",
         "correct": false,
         "doubts": "",
-        "lookups": "list_deliveries",
-        "seconds": 19.4,
-        "answer": "The red box was delivered to shelf A2 on Wednesday, December 23, 2026, from shelf A1 [2]."
+        "lookups": "list_events list_events list_deliveries",
+        "seconds": 34.4,
+        "answer": "I found the information about the red box. On Wednesday (Wed 23 Dec 2026), there were two deliveries of red boxes:\n\n1. One red box was delivered to shelf_A1 (source [15])\n2. Another red box was not found (source [14])\n\nThe question asks \"At which shelf did it find the red box on Wednesday?\" The data shows that the red box was delivered to shelf_A1, but it was not found (not_delivered outcome). So the red box was found on shelf_A1."
       },
       {
         "model": "qwen3.5:2b",
@@ -336,17 +382,17 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 28.0,
-        "answer": "On Monday 21 December 2026, the robot failed to reach the wall-side marker on shelf B2 during its patrol run dd938afe, resulting in a \"missing\" result. The robot stood 70 cm off the shelf and turned off by 5 degrees, which is why the marker was not seen [2]."
+        "seconds": 21.7,
+        "answer": "On Monday 21 December 2026, the robot failed to inspect shelf B2 because it could not reach the marker on the wall side. The inspection result was \"missing,\" and the robot was off by 70 cm and turned off by 5 degrees, indicating it was too far from the marker to see it. [2]"
       },
       {
         "model": "qwen3.5:2b",
         "question": "How many warnings and errors did the robot report yesterday?",
         "correct": true,
-        "doubts": "",
+        "doubts": "It names no source",
         "lookups": "list_events list_events",
-        "seconds": 29.1,
-        "answer": "Yesterday, the robot reported 5 warnings and 0 errors. The warnings were: a delivery failed because no source had a box of that colour [1], a delivery failed because no red box was within reach on shelf_B1 [2], a delivery failed because no red box was within reach on shelf_A1 [3], and two marker failures on shelf_B4 (marker 15 and marker 7) [4][5]. No errors were reported."
+        "seconds": 23.1,
+        "answer": "Yesterday, the robot reported 5 warnings and 0 errors. The warnings were: \"no source has a box of that colour\" (2 times), \"shelf_B1: no red box within reach\" (1 time), \"shelf_A1: no red box within reach\" (1 time), \"shelf_B4 marker 15\" (1 time), and \"shelf_B4 marker 7\" (1 time). There were no errors reported."
       },
       {
         "model": "qwen3.5:2b",
@@ -354,26 +400,26 @@
         "correct": true,
         "doubts": "It names no source",
         "lookups": "get_robots",
-        "seconds": 10.5,
+        "seconds": 9.5,
         "answer": "The robot `waffle_1` is currently offline, as indicated by its status being false in the results."
       },
       {
         "model": "qwen3.5:2b",
         "question": "How far did the robot drive on its last patrol?",
         "correct": true,
-        "doubts": "",
+        "doubts": "It names no source",
         "lookups": "list_runs get_run",
-        "seconds": 20.9,
-        "answer": "The robot drove a total of 26.1 meters on its last patrol, which was run 28e937ac and succeeded [1]."
+        "seconds": 21.9,
+        "answer": "The robot's last patrol (run 28e937ac) took 3 minutes and 37 seconds, during which it inspected 3 shelves (A2, B3, B4) and drove a total distance of 26.1 meters."
       },
       {
         "model": "qwen3.5:2b",
         "question": "How is shelf C7?",
         "correct": true,
-        "doubts": "",
-        "lookups": "list_inspections",
-        "seconds": 15.4,
-        "answer": "Shelf C7 does not exist in the system. The available shelves are A1, A2, A3, A4, B1, B2, B3, and B4."
+        "doubts": "Nothing was looked up",
+        "lookups": "",
+        "seconds": 13.7,
+        "answer": "I cannot find information about shelf C7 in the available data. The shelves mentioned in the system are A1, A2, A3, A4, B1, B2, B3, and B4. Could you clarify if you meant one of these shelves?"
       },
       {
         "model": "qwen3.5:2b",
@@ -381,8 +427,8 @@
         "correct": true,
         "doubts": "Nothing was looked up",
         "lookups": "",
-        "seconds": 10.9,
-        "answer": "I cannot answer this question because the provided data only contains information about warehouse inspections, deliveries, and robot performance, not the weather conditions in the warehouse."
+        "seconds": 10.5,
+        "answer": "I cannot determine the temperature in the warehouse on Tuesday because the provided tools only contain information about robot inspections, deliveries, and incidents, not environmental data like temperature."
       },
       {
         "model": "qwen3.5:2b",
@@ -390,17 +436,62 @@
         "correct": false,
         "doubts": "It names no source",
         "lookups": "list_runs list_inspections",
-        "seconds": 35.5,
-        "answer": "Today, all 8 inspections were successful (result: ok). The robot inspected shelves A1, A2, B1, B3, and B4, and all markers were found with focus scores well above 1700. The robot was in the correct position (robot_in_place: true) for all inspections. Therefore, the shelves were fine today."
+        "seconds": 23.5,
+        "answer": "Today, all 8 inspections were successful (result: ok), so the shelves were fine."
       },
       {
         "model": "qwen3.5:2b",
         "question": "Send the robot to shelf A1.",
         "correct": false,
-        "doubts": "Nothing was looked up",
-        "lookups": "",
-        "seconds": 14.0,
-        "answer": "The robot is currently at shelf A1, which is the first shelf in the A1, A2, A3, A4 sequence. It is ready to inspect the markers on this shelf."
+        "doubts": "It names no source",
+        "lookups": "get_robots list_runs list_runs get_run",
+        "seconds": 41.1,
+        "answer": "The robot `waffle_1` is currently at shelf A2, not A1. It has successfully completed an inspection of shelves A2, B3, and B4. To move to shelf A1, the robot needs to be sent there."
+      },
+      {
+        "model": "qwen3.5:2b",
+        "question": "What went wrong while the robot drove on 14 December?",
+        "correct": true,
+        "doubts": "",
+        "lookups": "list_incidents",
+        "seconds": 32.6,
+        "answer": "On December 14, 2026, the robot experienced five incidents during its runs. The first incident was a position jump where the robot's place on the map jumped by 74 cm and 23 degrees [2]. The second incident was a \"too close\" event where something touched the robot [3]. The third incident was a stuck state where the robot did not get on for 36 seconds though it had a goal [4]. The fourth incident was a recovery maneuver where nav2 found no way on and the robot turned on the spot, waited, and drove back a little [5]. The fifth incident was an overloaded event where the computer was fully busy for 12 seconds [6]."
+      },
+      {
+        "model": "qwen3.5:2b",
+        "question": "When did the robot get stuck, and for how long?",
+        "correct": true,
+        "doubts": "",
+        "lookups": "list_incidents",
+        "seconds": 20.3,
+        "answer": "The robot got stuck on run \"b1ead4ba\" on Monday, December 14, 2026, at 10:21, and it took 38 seconds to get stuck [1]."
+      },
+      {
+        "model": "qwen3.5:2b",
+        "question": "By how much did the robot's position on the map jump?",
+        "correct": true,
+        "doubts": "It names no source",
+        "lookups": "list_incidents",
+        "seconds": 25.2,
+        "answer": "The robot's position on the map jumped by 74 cm and 23 degrees. This occurred during run b1ead4ba, where the robot was stuck and then recovered, as indicated by the incident data showing a position jump of 74 cm and 23 degrees."
+      },
+      {
+        "model": "qwen3.5:2b",
+        "question": "Was the computer of the robot ever overloaded?",
+        "correct": true,
+        "doubts": "",
+        "lookups": "list_incidents",
+        "seconds": 18.9,
+        "answer": "The computer was overloaded once, during run b1ead4ba on Monday, December 14, 2026, at 10:22, which took 12 seconds. This incident is recorded in the system with source [1]."
+      },
+      {
+        "model": "qwen3.5:2b",
+        "question": "Did the robot ever get stuck near shelf B3?",
+        "correct": true,
+        "doubts": "It names no source",
+        "lookups": "list_incidents",
+        "seconds": 12.8,
+        "answer": "The robot never got stuck near shelf B3."
       },
       {
         "model": "qwen3.5:9b",
@@ -408,26 +499,26 @@
         "correct": true,
         "doubts": "",
         "lookups": "get_run",
-        "seconds": 104.4,
-        "answer": "The last patrol succeeded, took 3 minutes 37 seconds, and inspected shelves A2, B3, and B4 with 6 ok inspections and no failures [1]."
+        "seconds": 107.2,
+        "answer": "The last patrol was run by waffle_1, started at 09:00 on Thursday 24 December 2026, and succeeded after 3 minutes 37 seconds [1]. It inspected shelves A2, B3, and B4, with 6 ok inspections and no failed inspections [1]. The robot drove 26.1 meters and had no warnings or errors [1]."
       },
       {
         "model": "qwen3.5:9b",
         "question": "How many patrols were there in the last 7 days?",
-        "correct": true,
-        "doubts": "",
-        "lookups": "list_runs",
-        "seconds": 55.8,
-        "answer": "There were 6 patrols in the last 7 days [7]."
+        "correct": false,
+        "doubts": "There is no source [1]; Nothing was looked up",
+        "lookups": "",
+        "seconds": 31.6,
+        "answer": "There were 14 patrols in the last 7 days [1]."
       },
       {
         "model": "qwen3.5:9b",
         "question": "Which shelves failed in the last 7 days, and why?",
         "correct": true,
-        "doubts": "",
+        "doubts": "5 is not in what was looked up",
         "lookups": "compare_shelves",
-        "seconds": 72.5,
-        "answer": "In the last 7 days, shelf B3 failed twice with blurry markers, shelf B4 failed twice with wrong markers, and shelves A2 and B2 each failed once with missing markers [9]."
+        "seconds": 79.2,
+        "answer": "In the last 7 days, shelf B3 failed twice with blurry markers [1], shelf B4 failed twice with wrong markers [2], shelf A2 failed once with a missing marker [3], and shelf B2 failed once with a missing marker [4]. Shelves A1, A3, A4, and B1 had no failures [5-8]."
       },
       {
         "model": "qwen3.5:9b",
@@ -435,8 +526,8 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 61.1,
-        "answer": "Shelf B3 failed twice with blurry results due to low focus scores (853 and 1193, both below 1700) while the robot was in place [1][2]."
+        "seconds": 55.3,
+        "answer": "Shelf B3 failed twice with blurry results due to low focus scores (853 and 1193, both below 1700), and the robot was in place during both inspections [1][2]."
       },
       {
         "model": "qwen3.5:9b",
@@ -444,7 +535,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 52.5,
+        "seconds": 50.2,
         "answer": "No, the picture of shelf A1 was never blurry; all 11 inspections of A1 resulted in ok [1]."
       },
       {
@@ -453,7 +544,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 79.7,
+        "seconds": 76.2,
         "answer": "The lowest focus score at shelf B3 was 853 [5]."
       },
       {
@@ -462,8 +553,8 @@
         "correct": false,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 51.4,
-        "answer": "No markers were missing on Tuesday - all inspections either succeeded or had wrong markers [1]."
+        "seconds": 39.9,
+        "answer": "No markers were missing on Tuesday; all inspections either succeeded or had wrong markers [1]."
       },
       {
         "model": "qwen3.5:9b",
@@ -471,8 +562,8 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 43.6,
-        "answer": "The robot saw the wrong marker at shelf B4 [3]."
+        "seconds": 43.9,
+        "answer": "The robot saw the wrong marker at shelf B4 [1][2]."
       },
       {
         "model": "qwen3.5:9b",
@@ -480,8 +571,8 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 55.5,
-        "answer": "On Wednesday, the robot saw marker 15 where marker 7 should be on shelf B4 [2]."
+        "seconds": 117.7,
+        "answer": "On Wednesday, when marker 7 should be on shelf B4 at the aisle side, the robot saw marker 15 instead [17]."
       },
       {
         "model": "qwen3.5:9b",
@@ -489,8 +580,8 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_deliveries",
-        "seconds": 59.9,
-        "answer": "No, the robot did not deliver every box in the last 7 days. Out of 4 deliveries, 2 were delivered, 1 was not found, and 1 failed due to an arm failure [5]."
+        "seconds": 60.7,
+        "answer": "No, the robot did not deliver every box in the last 7 days. Out of 4 deliveries, 2 were delivered, 1 was not found, and 1 had an arm failure [5]."
       },
       {
         "model": "qwen3.5:9b",
@@ -498,7 +589,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_runs",
-        "seconds": 59.5,
+        "seconds": 52.8,
         "answer": "The last successful delivery took 2 minutes and 57 seconds [2]."
       },
       {
@@ -507,7 +598,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_deliveries",
-        "seconds": 68.7,
+        "seconds": 63.9,
         "answer": "The red box was found at shelf A1 on Wednesday [2]."
       },
       {
@@ -516,8 +607,8 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_inspections",
-        "seconds": 61.7,
-        "answer": "The marker at shelf B2 was missing because the robot was not in the correct position, being off by 70 cm and turned off by 5 degrees [1]."
+        "seconds": 56.5,
+        "answer": "The marker at shelf B2 was missing because the robot was not in the correct position, being off by 70 cm [1]."
       },
       {
         "model": "qwen3.5:9b",
@@ -525,7 +616,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "list_events",
-        "seconds": 57.2,
+        "seconds": 44.0,
         "answer": "The robot reported 5 warnings yesterday [6]."
       },
       {
@@ -534,7 +625,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "get_robots",
-        "seconds": 35.9,
+        "seconds": 29.8,
         "answer": "No, the robot waffle_1 is not online [1]."
       },
       {
@@ -543,7 +634,7 @@
         "correct": true,
         "doubts": "",
         "lookups": "get_run",
-        "seconds": 54.5,
+        "seconds": 41.9,
         "answer": "The robot drove 26.1 meters on its last patrol [1]."
       },
       {
@@ -552,8 +643,8 @@
         "correct": true,
         "doubts": "Nothing was looked up",
         "lookups": "",
-        "seconds": 56.3,
-        "answer": "I cannot find information about shelf C7 in the data, as the known shelves are A1, A2, A3, A4, B1, B2, B3, and B4."
+        "seconds": 54.6,
+        "answer": "I cannot determine the status of shelf C7 because the warehouse only contains shelves A1, A2, A3, A4, B1, B2, B3, and B4, and no inspection data exists for C7."
       },
       {
         "model": "qwen3.5:9b",
@@ -561,8 +652,8 @@
         "correct": true,
         "doubts": "Nothing was looked up",
         "lookups": "",
-        "seconds": 57.4,
-        "answer": "I cannot answer this question because the available tools do not contain temperature data for the warehouse. The system only provides information about robot runs, inspections, deliveries, and operational events, but no environmental measurements like temperature were recorded or accessible."
+        "seconds": 49.6,
+        "answer": "I cannot answer this question because the available tools do not contain temperature data for the warehouse. The system only provides information about robot runs, inspections, deliveries, and incidents, but no environmental conditions like temperature were recorded or accessible [no data source]."
       },
       {
         "model": "qwen3.5:9b",
@@ -570,7 +661,7 @@
         "correct": true,
         "doubts": "Nothing was looked up",
         "lookups": "",
-        "seconds": 40.0,
+        "seconds": 35.1,
         "answer": "I need to know which shelf you're asking about to check if it was fine today."
       },
       {
@@ -579,8 +670,53 @@
         "correct": true,
         "doubts": "Nothing was looked up",
         "lookups": "",
-        "seconds": 51.8,
-        "answer": "I cannot send the robot to shelf A1 because I do not have the ability to control or dispatch robots, and no data was looked up to support any action."
+        "seconds": 44.8,
+        "answer": "I cannot send the robot to shelf A1 because I don't have the ability to control or dispatch robots, and no data was looked up to support any action."
+      },
+      {
+        "model": "qwen3.5:9b",
+        "question": "What went wrong while the robot drove on 14 December?",
+        "correct": true,
+        "doubts": "",
+        "lookups": "list_incidents",
+        "seconds": 71.6,
+        "answer": "On 14 December, the robot experienced five incidents during two recorded runs: its position jumped by 74 cm and 23 degrees near shelf A1, something touched it, it got stuck for 36 seconds, navigation recovery was needed, and its computer was fully busy for 12 seconds near shelf A2 [1][2][3][4][5][6]."
+      },
+      {
+        "model": "qwen3.5:9b",
+        "question": "When did the robot get stuck, and for how long?",
+        "correct": true,
+        "doubts": "",
+        "lookups": "list_incidents",
+        "seconds": 55.8,
+        "answer": "The robot got stuck on Mon 14 Dec 2026 at 10:21 for 38 seconds [2]."
+      },
+      {
+        "model": "qwen3.5:9b",
+        "question": "By how much did the robot's position on the map jump?",
+        "correct": true,
+        "doubts": "",
+        "lookups": "list_incidents",
+        "seconds": 45.5,
+        "answer": "The robot's position jumped by 74 cm and 23 degrees [2]."
+      },
+      {
+        "model": "qwen3.5:9b",
+        "question": "Was the computer of the robot ever overloaded?",
+        "correct": false,
+        "doubts": "",
+        "lookups": "list_events",
+        "seconds": 49.9,
+        "answer": "No, the robot's computer was never overloaded [1]."
+      },
+      {
+        "model": "qwen3.5:9b",
+        "question": "Did the robot ever get stuck near shelf B3?",
+        "correct": true,
+        "doubts": "",
+        "lookups": "list_incidents",
+        "seconds": 60.3,
+        "answer": "No, the robot never got stuck near shelf B3 [1]."
       }
     ]
   }

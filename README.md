@@ -603,16 +603,16 @@ Every stop was reached in all of these runs, without collisions. The trained net
 <details>
   <summary>Assistant evaluation</summary>
 
-This data is from `backend/measure_assistant.py` and shows how well the assistant answers with models that run on a laptop. Each was asked the same 20 questions about runs recorded in the simulation, on 4 CPU cores without a graphics card. They are cores of a server with instructions made for such models (AMX), so most laptops will take longer. The runs have staged faults, so the right answers are known. Some questions have no answer in the data, and the right thing is then to say so or to ask back. The lookups were adjusted with the 4B model on these questions, so new questions will go less well
+This data is from `backend/measure_assistant.py` and shows how well the assistant answers with models that run on a laptop. Each was asked the same 25 questions once about runs recorded in the simulation, on 4 CPU cores without a graphics card. They are cores of a server with instructions made for such models (AMX), so most laptops will take longer. The runs have staged faults, so the right answers are known. Some questions have no answer in the data, and the right thing is then to say so or to ask back. The lookups were adjusted with the 4B model on these questions, so new questions will go less well. With so few questions, the 4B and the 9B model cannot be told apart. Both wrong answers of the 4B model were to a question that needed asking back and to an order to drive somewhere, where it talked about earlier runs instead
 
 <!-- results:assistant:start -->
 | Model | Questions | Correct (%) | Nothing marked as unconfirmed (%) | Wrong and not marked | Lookups per question | Mean time (s) | Longest time (s) |
 |---|---|---|---|---|---|---|---|
-| qwen3.5:9b | 20 | 95.0 | 80.0 | 1 | 0.8 | 59.0 | 104.4 |
-| qwen3.5:4b | 20 | 90.0 | 90.0 | 1 | 0.9 | 44.3 | 72.6 |
-| qwen3.5:2b | 20 | 65.0 | 45.0 | 2 | 1.4 | 25.7 | 76.8 |
+| qwen3.5:4b | 25 | 92.0 | 96.0 | 2 | 1.0 | 41.7 | 66.1 |
+| qwen3.5:9b | 25 | 88.0 | 76.0 | 2 | 0.8 | 56.7 | 117.7 |
+| qwen3.5:2b | 25 | 76.0 | 24.0 | 1 | 1.5 | 23.1 | 41.8 |
 
-_From `backend/measure_assistant.py` at commit `574b22c`_
+_From `backend/measure_assistant.py` at commit `5bbc7c0`_
 <!-- results:assistant:end -->
 
 "Nothing marked as unconfirmed" means that the check behind each answer found every number, source and shelf in what was looked up. Answers that name no source or looked nothing up are marked too, and that includes right ones such as "I cannot send the robot". "Wrong and not marked" are the answers that it let through although they are wrong
