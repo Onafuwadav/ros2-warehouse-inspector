@@ -1,8 +1,8 @@
 {
   "meta": {
     "script": "eval/compare_controllers.py",
-    "git_sha": "aceaf63",
-    "generated_utc": "2026-12-23T06:30:50+00:00",
+    "git_sha": "46075f4",
+    "generated_utc": "2026-12-25T06:14:45+00:00",
     "environment": "simulation",
     "runs": [
       "eval/runs/nav2_01",
@@ -20,11 +20,11 @@
       "eval/runs/imitation_03",
       "eval/runs/imitation_04",
       "eval/runs/imitation_05",
-      "eval/runs/imitation_101",
-      "eval/runs/imitation_102",
-      "eval/runs/imitation_103",
-      "eval/runs/imitation_104",
-      "eval/runs/imitation_105",
+      "eval/runs/imitation_06",
+      "eval/runs/imitation_07",
+      "eval/runs/imitation_08",
+      "eval/runs/imitation_09",
+      "eval/runs/imitation_10",
       "eval/runs/reinforcement_01",
       "eval/runs/reinforcement_02",
       "eval/runs/reinforcement_03",
@@ -45,13 +45,13 @@
         "unfinished_laps": 0,
         "attempted": 160,
         "success_rate": 100.0,
-        "mean_lap_s": 374.1,
-        "mean_time_to_goal_s": 19.9,
-        "max_time_to_goal_s": 45.9,
-        "mean_distance_m": 33.3,
-        "mean_still_s": 149.9,
+        "mean_lap_s": 351.4,
+        "mean_time_to_goal_s": 18.4,
+        "max_time_to_goal_s": 38.9,
+        "mean_distance_m": 32.7,
+        "mean_still_s": 130.0,
         "collisions": 0,
-        "least_room_cm": 10.9
+        "least_room_cm": 8.0
       },
       {
         "controller": "imitation",
@@ -59,13 +59,13 @@
         "unfinished_laps": 0,
         "attempted": 160,
         "success_rate": 100.0,
-        "mean_lap_s": 290.2,
-        "mean_time_to_goal_s": 14.3,
-        "max_time_to_goal_s": 34.2,
-        "mean_distance_m": 33.2,
-        "mean_still_s": 70.1,
+        "mean_lap_s": 283.5,
+        "mean_time_to_goal_s": 13.9,
+        "max_time_to_goal_s": 32.4,
+        "mean_distance_m": 32.5,
+        "mean_still_s": 65.2,
         "collisions": 0,
-        "least_room_cm": 9.3
+        "least_room_cm": 10.0
       },
       {
         "controller": "reinforcement",
@@ -73,13 +73,13 @@
         "unfinished_laps": 0,
         "attempted": 160,
         "success_rate": 100.0,
-        "mean_lap_s": 237.9,
-        "mean_time_to_goal_s": 10.8,
-        "max_time_to_goal_s": 27.3,
-        "mean_distance_m": 34.6,
-        "mean_still_s": 17.5,
+        "mean_lap_s": 233.6,
+        "mean_time_to_goal_s": 10.5,
+        "max_time_to_goal_s": 27.1,
+        "mean_distance_m": 33.8,
+        "mean_still_s": 19.3,
         "collisions": 0,
-        "least_room_cm": 6.3
+        "least_room_cm": 6.0
       }
     ]
   }

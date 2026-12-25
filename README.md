@@ -47,7 +47,7 @@ Everything runs in simulation, and each number comes from a script in this repo:
 | Stops at shelves that were reached | 160 of 160 in 10 patrols |
 | Markers with a blur of 4 px or more wrongly passed as OK | 0 of 96 |
 | Error of the robot's position (RMS) | 1.9 cm, before tuning 7.7 cm |
-| Mean time from the first to the last shelf, steered by the trained network | 237.9 s, with Nav2's own controller 374.1 s |
+| Mean time from the first to the last shelf, steered by the trained network | 233.6 s, with Nav2's own controller 351.4 s |
 | Boxes that the arm put in the right place | 30 of 30, on average 0.8 cm from their slot |
 | Questions answered correctly, with the assistant tuned on the same ones | 23 of 25 with qwen3.5:4b |
 | Staged faults found in the recordings | 12 of 12, and 0 incidents in 45.7 minutes without a fault |
@@ -454,7 +454,7 @@ bash eval/run_scenarios.sh patrol boxes
 
 ## Results
 
-All numbers below come from simulation runs. `eval/update_readme.py` fills in the tables from what the scripts measured, and names the script and commit under each. Only the table of the regression gate is written by hand, from the runs on GitHub. The patrol, detection, latency and localisation tables were measured without the arm. The box deliveries and the learned navigation were measured before the EKF and AMCL's new settings. Checks since then, 10 deliveries and 5 patrols with the reinforcement learning network, were as good and as fast
+All numbers below come from simulation runs. `eval/update_readme.py` fills in the tables from what the scripts measured, and names the script and commit under each. Only the table of the regression gate is written by hand, from the runs on GitHub. The patrol, detection, latency and localisation tables were measured without the arm.
 
 <details>
   <summary>Navigation over 10 laps</summary>
@@ -573,16 +573,16 @@ _From `eval/delivery_success.py` at commit `46075f4`_
 
 This data from `eval/compare_controllers.py` compares Nav2's own controller with a network trained to copy it (imitation), and with that network after it trained on by trial and error (reinforcement learning), over the same patrols in the same simulation, with the camera switched off. Least room is the closest the robot's body came to anything
 
-All three drive with the same top speed over the same goals, 33 to 35 m per lap. The networks are faster because they stand or turn on the spot for less time, which reinforcement learning cut from 70 s to 18 s per lap. Its laps are 36% shorter than Nav2's and 18% shorter than those of imitation. The price is less room: it came as close as 6 cm to a shelf, in a narrow gap between two of them. Both networks drive with the rule from the design notes that keeps them clear of things, and Nav2 drives without it. They were trained in this same warehouse and have not seen another one
+All three drive with the same top speed over the same goals, 32 to 34 m per lap. The networks are faster because they stand or turn on the spot for less time, which reinforcement learning cut from 65 s to 19 s per lap. Its laps are 34% shorter than Nav2's and 18% shorter than those of imitation. The price is less room: it came as close as 6 cm to a shelf, in a narrow gap between two of them. Both networks drive with the rule from the design notes that keeps them clear of things, and Nav2 drives without it. They were trained in this same warehouse and have not seen another one
 
 <!-- results:learning:start -->
 | Controller | Laps | Unfinished laps | Success rate (%) | Mean lap (s) | Mean time to goal (s) | Worst time to goal (s) | Standing or turning per lap (s) | Collisions | Least room around the robot (cm) |
 |---|---|---|---|---|---|---|---|---|---|
-| Nav2 | 10 | 0 | 100.0 | 374.1 | 19.9 | 45.9 | 149.9 | 0 | 10.9 |
-| Imitation | 10 | 0 | 100.0 | 290.2 | 14.3 | 34.2 | 70.1 | 0 | 9.3 |
-| Reinforcement learning | 10 | 0 | 100.0 | 237.9 | 10.8 | 27.3 | 17.5 | 0 | 6.3 |
+| Nav2 | 10 | 0 | 100.0 | 351.4 | 18.4 | 38.9 | 130.0 | 0 | 8.0 |
+| Imitation | 10 | 0 | 100.0 | 283.5 | 13.9 | 32.4 | 65.2 | 0 | 10.0 |
+| Reinforcement learning | 10 | 0 | 100.0 | 233.6 | 10.5 | 27.1 | 19.3 | 0 | 6.0 |
 
-_From `eval/compare_controllers.py` at commit `aceaf63`_
+_From `eval/compare_controllers.py` at commit `46075f4`_
 <!-- results:learning:end -->
 
 </details>
