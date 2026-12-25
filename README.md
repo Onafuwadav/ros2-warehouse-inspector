@@ -45,10 +45,10 @@ Everything runs in simulation, and each number comes from a script in this repo:
 | What was measured | Result |
 |---|---|
 | Stops at shelves that were reached | 160 of 160 in 10 patrols |
-| Blurred markers wrongly passed as OK | 0 of 96 |
-| Error of the robot's position (RMS) | 1.9 cm, 7.7 cm before tuning |
+| Markers with a blur of 4 px or more wrongly passed as OK | 0 of 96 |
+| Error of the robot's position (RMS) | 1.9 cm, before tuning 7.7 cm |
 | Mean time from the first to the last shelf, steered by the trained network | 237.9 s, with Nav2's own controller 374.1 s |
-| Boxes delivered with the arm | 30 of 30, on average 0.8 cm from their slot |
+| Boxes that the arm put in the right place | 30 of 30, on average 0.8 cm from their slot |
 | Questions answered correctly, with the assistant tuned on the same ones | 23 of 25 with qwen3.5:4b |
 | Staged faults found in the recordings | 12 of 12, and 0 incidents in 45.7 minutes without a fault |
 <!-- results:summary:end -->
@@ -62,7 +62,7 @@ Everything runs in simulation, and each number comes from a script in this repo:
 flowchart TB
   subgraph robot["Robot, ROS 2"]
     sim[Gazebo] -->|front camera| per[ArUco, focus]
-    sim <-->|laser, wheels, gyro| nav[EKF, AMCL, Nav2]
+    sim <-->|laser, wheels, gyro, speed commands| nav[EKF, AMCL, Nav2]
     sim <-->|wrist camera, joints| arm[MoveIt 2, box detection]
     policy[Trained network] <-->|topics| nav
     per -->|topics| mis[Patrols, deliveries]
@@ -72,6 +72,8 @@ flowchart TB
     nav <-->|actions, topics| br
     nav -->|topics| rec[Flight recorder]
     mis -->|topics| rec
+    sim -->|cameras, laser| rec
+    sim -->|cameras| br
   end
   subgraph server["Server, Docker"]
     api[FastAPI] <-->|SQL| db[(PostgreSQL)]
@@ -123,7 +125,7 @@ flowchart TB
   <summary>Screenshot</summary>
   
 <div align="center">
-  <img src="docs/images/patrol.png" alt="Robot patrolling the warehouse in Gazebo and RViz" width="700" />
+  <img src="docs/images/patrol.png" alt="Robot patrolling the warehouse in Gazebo" width="700" />
 </div>
 
 </details>
@@ -666,7 +668,7 @@ _From `backend/measure_incidents.py` at commit `6bfee5d`_
 ## Limitations
 - The robot has only ever driven in simulation. Changing light, reflections, worn markers and uneven floors are missing there, and so is the noise of the depth camera, so expect a real robot to do worse
 - There is one robot, one warehouse and one map. The trained networks learned in this same warehouse, and the limits of the incident rules were set in it
-- In recordings other than those in the results, the flight recorder found that Nav2 sometimes stands still beside shelf A2, for up to 33 s, before it goes on
+- Nav2 sometimes stands still beside shelf A2 for a while before it goes on. The flight recorder showed this in test runs that are not part of the results
 - The assistant can be wrong in ways its check does not see, so it names its sources, and each can be checked
 - The backend keeps its connections in memory, so it runs as a single process
 

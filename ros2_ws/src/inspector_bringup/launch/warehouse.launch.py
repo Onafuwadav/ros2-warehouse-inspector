@@ -197,14 +197,14 @@ def generate_launch_description():
     )
 
     # Waits for the controller manager that the Gazebo plugin starts, then loads each controller
-    # It would give up after 5 s, though a busy computer takes longer while Gazebo starts
+    # On a busy computer a controller can take longer to start than the usual limit of 5 s
     arm_controllers = Node(
         package='controller_manager',
         executable='spawner',
         output='screen',
         arguments=['joint_state_broadcaster', 'arm_controller', 'gripper_controller',
                    '--controller-manager-timeout', '120',
-                   '--switch-timeout', '120', '--service-call-timeout', '120'],
+                   '--switch-timeout', '120', '--service-call-timeout', '130'],
         parameters=[{'use_sim_time': True}],
         condition=IfCondition(arm),
     )

@@ -267,9 +267,10 @@ def summarise_blur(metrics: dict) -> str:
 
 # Raises SummaryError if one of the two setups was not measured
 def summarise_position(metrics: dict) -> str:
-    before, now = (pick(metrics['setups'], 'setup', name)['nav2_pose']['rms_cm']
-                   for name in ('untuned', 'tuned'))
-    return f'{now} cm, {before} cm before tuning'
+    before, now = (pick(metrics['setups'], 'setup', name) for name in ('untuned', 'tuned'))
+    return (f"{now['nav2_pose']['rms_cm']} cm{name_unfinished(now['unfinished_laps'])}, "
+            f"before tuning {before['nav2_pose']['rms_cm']} cm"
+            + name_unfinished(before['unfinished_laps']))
 
 
 # Raises SummaryError if one of the two controllers was not measured
@@ -309,11 +310,12 @@ def summarise_incidents(metrics: dict) -> str:
 # What each row of the summary says, its results file and the function that writes the result
 SUMMARY_ROWS = (
     ('Stops at shelves that were reached', 'nav_success', summarise_patrols),
-    ('Blurred markers wrongly passed as OK', 'detection_rate', summarise_blur),
+    (f'Markers with a blur of {STRONG_BLUR_PX:g} px or more wrongly passed as OK',
+     'detection_rate', summarise_blur),
     ("Error of the robot's position (RMS)", 'localization_error', summarise_position),
     ('Mean time from the first to the last shelf, steered by the trained network',
      'learning', summarise_learning),
-    ('Boxes delivered with the arm', 'delivery_success', summarise_deliveries),
+    ('Boxes that the arm put in the right place', 'delivery_success', summarise_deliveries),
     ('Questions answered correctly, with the assistant tuned on the same ones',
      'assistant', summarise_assistant),
     ('Staged faults found in the recordings', 'incidents', summarise_incidents),

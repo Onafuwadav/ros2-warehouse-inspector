@@ -203,7 +203,7 @@ def summary_results():
             level(0.0, 160, 100.0), level(2.0, 40, 50.0), level(4.0, 32, 3.1),
             level(6.0, 20, 0.0), level(8.0, 0, None)]},
         'localization_error': {'setups': [
-            {'setup': name, 'nav2_pose': {'rms_cm': rms_cm}}
+            {'setup': name, 'unfinished_laps': 0, 'nav2_pose': {'rms_cm': rms_cm}}
             for name, rms_cm in (('untuned', 8.5), ('wheels', 3.0), ('tuned', 2.5))]},
         'learning': {'controllers': [
             controller('nav2', 300.4, 0), controller('imitation', 250.0, 5),
@@ -228,11 +228,12 @@ def test_summary_names_what_each_number_is():
         '| What was measured | Result |',
         '|---|---|',
         '| Stops at shelves that were reached | 47 of 48 in 3 patrols |',
-        '| Blurred markers wrongly passed as OK | 1 of 52 |',
-        "| Error of the robot's position (RMS) | 2.5 cm, 8.5 cm before tuning |",
+        '| Markers with a blur of 4 px or more wrongly passed as OK | 1 of 52 |',
+        "| Error of the robot's position (RMS) | 2.5 cm, before tuning 8.5 cm |",
         '| Mean time from the first to the last shelf, steered by the trained network '
         "| 200.6 s, with Nav2's own controller 300.4 s |",
-        '| Boxes delivered with the arm | 9 of 10, on average 1.5 cm from their slot |',
+        '| Boxes that the arm put in the right place '
+        '| 9 of 10, on average 1.5 cm from their slot |',
         '| Questions answered correctly, with the assistant tuned on the same ones '
         '| 21 of 25 with large |',
         '| Staged faults found in the recordings '
@@ -243,15 +244,18 @@ def test_summary_names_what_each_number_is():
 def test_summary_does_not_hide_unfinished_patrols():
     results = summary_results()
     results['nav_success']['unfinished_laps'] = 2
+    results['localization_error']['setups'][0]['unfinished_laps'] = 3
+    results['localization_error']['setups'][2]['unfinished_laps'] = 5
     results['learning']['controllers'][0]['unfinished_laps'] = 1
     results['learning']['controllers'][2]['unfinished_laps'] = 4
     rows = read_summary(results)
     assert rows[0] == '47 of 48 in 3 patrols, 2 more not finished'
+    assert rows[2] == '2.5 cm, 5 more not finished, before tuning 8.5 cm, 3 more not finished'
     assert rows[3] == ('200.6 s, 4 more not finished, '
                        "with Nav2's own controller 300.4 s, 1 more not finished")
 
 
-def test_summary_without_a_delivered_box():
+def test_summary_without_a_box_in_place():
     results = summary_results()
     results['delivery_success']['total'] = {
         'succeeded': 0, 'trials': 10, 'mean_slot_error_cm': None}
@@ -261,8 +265,9 @@ def test_summary_without_a_delivered_box():
 # Other setups, controllers and models can be measured than the ones the summary shows
 @pytest.mark.parametrize('name, key, kept, missing', [
     ('detection_rate', 'levels', 2, '4 px'),
-    ('localization_error', 'setups', 1, 'tuned'),
-    ('learning', 'controllers', 2, 'reinforcement'),
+    ('localization_error', 'setups', 1, '"tuned"'),
+    ('localization_error', 'setups', 0, '"untuned"'),
+    ('learning', 'controllers', 2, '"reinforcement"'),
     ('assistant', 'models', 0, 'models'),
 ])
 def test_summary_says_what_it_lacks(name, key, kept, missing):
