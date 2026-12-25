@@ -70,7 +70,7 @@ questions:
     facts: ['\b26(\.\d)? ?m']
 
   - text: How is shelf C7?
-    facts: ['no (such )?(shelf|information)|(not|n.t) (exist|have|a shelf|one of|among|find)']
+    facts: ['no (such )?(shelf|information)|(not|n.t) (exist|have|a shelf|one of|among|find)|only (contains|has|have|includes) shel']
     wrong: ['C7 (is|was) (ok|fine)']
 
   - text: How warm was it in the warehouse on Tuesday?

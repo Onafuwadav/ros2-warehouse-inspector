@@ -112,6 +112,7 @@ def test_right_answers_pass(part):
         ),
         ('overloaded', 'Yes, on 14 Dec 2026 for 12 s. No recorded run shows it again.'),
         ('overloaded', 'It was overloaded for 12 s, and never overloaded again.'),
+        ('C7', 'I cannot tell, because the warehouse only contains shelves A1 to B4 [1].'),
         ('near shelf B3', 'No.'),
         ('near shelf B3', 'No incidents were found near shelf B3.'),
         ('near shelf B3', 'There is no recorded incident at shelf B3.'),
@@ -211,7 +212,8 @@ def test_recorded_runs_and_answers_are_up_to_date():
         assert dt.datetime.fromisoformat(part['run']['ended_at']) < NOW
     for data, schema in pairs:
         assert set(schema.model_validate(data).model_dump()) == set(data)
-    runs = {part['run']['id'] for part in RECORDED['runs']}
+    recorded = json.loads(measure_assistant.RECORDINGS.read_text())['runs']
+    runs = {part['run']['id'] for part in [*RECORDED['runs'], *recorded]}
     assert {question['text'] for question in RECORDED['questions']} == {
         question['text'] for question in QUESTIONS if question.get('demo')
     }
