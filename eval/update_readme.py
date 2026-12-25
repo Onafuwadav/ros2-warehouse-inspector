@@ -1,4 +1,4 @@
-# Fill the README results tables from results/*.json, each ending with its script and commit
+# Fills the README's results tables and the summary of them from results/*.json
 
 # Start from root after the eval scripts:
 #   python3 eval/update_readme.py
@@ -229,50 +229,105 @@ SUMMARY_COLS = [
 STRONG_BLUR_PX = 4.0
 
 
-# items, key and value -> the only item that has this value there
+# The results lack something that the summary shows
+class SummaryError(Exception):
+    pass
+
+
+# items, key and value -> the first item that has this value there
+# Raises SummaryError if there is none
 def pick(items: list, key: str, value) -> dict:
-    found, = [item for item in items if item[key] == value]
-    return found
+    for item in items:
+        if item[key] == value:
+            return item
+    raise SummaryError(f'no {key} "{value}" in the results')
 
 
-# all metrics by results file -> the most telling number of each table
-def summary_body(results: dict) -> str:
-    laps = results['nav_success']['total']
-    # Laps that did not finish have stops that count as not reached
-    reached = round(laps['attempted'] * laps['success_rate'] / 100)
-    blurred = [level for level in results['detection_rate']['levels']
-               if level['sigma_px'] >= STRONG_BLUR_PX]
-    passed = sum(round(level['reached'] * level['ok_pct'] / 100) for level in blurred)
-    setups = results['localization_error']['setups']
-    before, now = (pick(setups, 'setup', name)['nav2_pose']['rms_cm']
+# Laps that were not finished are left out of the means, so they are named beside them
+def name_unfinished(laps: int) -> str:
+    return f', {laps} more not finished' if laps else ''
+
+
+def summarise_patrols(metrics: dict) -> str:
+    total = metrics['total']
+    reached = round(total['attempted'] * total['success_rate'] / 100)
+    return (f"{reached} of {total['attempted']} in {len(metrics['laps'])} patrols"
+            + name_unfinished(metrics['unfinished_laps']))
+
+
+# Raises SummaryError if no marker was looked at with that much blur
+def summarise_blur(metrics: dict) -> str:
+    levels = [level for level in metrics['levels']
+              if level['sigma_px'] >= STRONG_BLUR_PX and level['reached']]
+    if not levels:
+        raise SummaryError(f'no inspections with a blur of {STRONG_BLUR_PX:g} px or more')
+    passed = sum(round(level['reached'] * level['ok_pct'] / 100) for level in levels)
+    return f"{passed} of {sum(level['reached'] for level in levels)}"
+
+
+# Raises SummaryError if one of the two setups was not measured
+def summarise_position(metrics: dict) -> str:
+    before, now = (pick(metrics['setups'], 'setup', name)['nav2_pose']['rms_cm']
                    for name in ('untuned', 'tuned'))
-    controllers = results['learning']['controllers']
-    trained, nav2 = (pick(controllers, 'controller', name)
+    return f'{now} cm, {before} cm before tuning'
+
+
+# Raises SummaryError if one of the two controllers was not measured
+def summarise_learning(metrics: dict) -> str:
+    trained, nav2 = (pick(metrics['controllers'], 'controller', name)
                      for name in ('reinforcement', 'nav2'))
-    boxes = results['delivery_success']['total']
-    best = max(results['assistant']['models'], key=lambda model: model['correct_pct'])
-    faults = results['incidents']['faults']
-    normal = results['incidents']['normal']
-    return table([
-        {'what': f"Stops at shelves in {len(results['nav_success']['laps'])} patrols",
-         'result': f"{reached} of {laps['attempted']} reached"},
-        {'what': 'Markers read as OK with the camera far out of focus',
-         'result': f"{passed} of {sum(level['reached'] for level in blurred)}"},
-        {'what': "Error of the robot's position (RMS)",
-         'result': f'{now} cm, {before} cm before tuning'},
-        {'what': 'Time per patrol with the trained network',
-         'result': f"{trained['mean_lap_s']:.0f} s, {nav2['mean_lap_s']:.0f} s with Nav2, "
-                   f"{trained['collisions']} collisions"},
-        {'what': 'Boxes delivered with the arm',
-         'result': f"{boxes['succeeded']} of {boxes['trials']}, "
-                   f"on average {boxes['mean_slot_error_cm']} cm from their slot"},
-        {'what': 'Questions the assistant answers correctly',
-         'result': f"{best['correct_pct']:.0f}% of {best['questions']} with {best['model']}"},
-        {'what': 'Staged faults found by the flight recorder',
-         'result': f"{sum(f['found'] for f in faults)} of {sum(f['staged'] for f in faults)}, "
-                   f"{sum(normal['incidents'].values())} false alarms "
-                   f"in {normal['minutes']:.0f} minutes"},
-    ], SUMMARY_COLS)
+    return (f"{trained['mean_lap_s']} s{name_unfinished(trained['unfinished_laps'])}, "
+            f"with Nav2's own controller {nav2['mean_lap_s']} s"
+            + name_unfinished(nav2['unfinished_laps']))
+
+
+def summarise_deliveries(metrics: dict) -> str:
+    total = metrics['total']
+    delivered = f"{total['succeeded']} of {total['trials']}"
+    if total['mean_slot_error_cm'] is None:
+        return delivered
+    return f"{delivered}, on average {total['mean_slot_error_cm']} cm from their slot"
+
+
+# Raises SummaryError if no model was measured
+def summarise_assistant(metrics: dict) -> str:
+    if not metrics['models']:
+        raise SummaryError('no models in the results')
+    best = max(metrics['models'], key=lambda model: model['correct_pct'])
+    correct = round(best['questions'] * best['correct_pct'] / 100)
+    return f"{correct} of {best['questions']} with {best['model']}"
+
+
+def summarise_incidents(metrics: dict) -> str:
+    faults, normal = metrics['faults'], metrics['normal']
+    return (f"{sum(fault['found'] for fault in faults)} of "
+            f"{sum(fault['staged'] for fault in faults)}, and "
+            f"{sum(normal['incidents'].values())} incidents in {normal['minutes']} minutes "
+            'without a fault')
+
+
+# What each row of the summary says, its results file and the function that writes the result
+SUMMARY_ROWS = (
+    ('Stops at shelves that were reached', 'nav_success', summarise_patrols),
+    ('Blurred markers wrongly passed as OK', 'detection_rate', summarise_blur),
+    ("Error of the robot's position (RMS)", 'localization_error', summarise_position),
+    ('Mean time from the first to the last shelf, steered by the trained network',
+     'learning', summarise_learning),
+    ('Boxes delivered with the arm', 'delivery_success', summarise_deliveries),
+    ('Questions answered correctly, with the assistant tuned on the same ones',
+     'assistant', summarise_assistant),
+    ('Staged faults found in the recordings', 'incidents', summarise_incidents),
+)
+
+
+# metrics by results file -> the table at the top of the README
+# Raises SummaryError if they lack something it shows
+def summary_body(results: dict) -> str:
+    missing = [f'results/{name}.json' for _, name, _ in SUMMARY_ROWS if name not in results]
+    if missing:
+        raise SummaryError(f"no {', '.join(missing)} yet")
+    return table([{'what': what, 'result': summarise(results[name])}
+                  for what, name, summarise in SUMMARY_ROWS], SUMMARY_COLS)
 
 
 # README marker name -> results file and the function that turns its metrics into Markdown
@@ -313,8 +368,10 @@ def main():
         meta = result['meta']
         footer = f"\n_From `{meta['script']}` at commit `{meta['git_sha']}`_\n"
         readme = replace(readme, name, body(result['metrics']) + footer)
-    if len(results) == len(SECTIONS):
+    try:
         readme = replace(readme, 'summary', summary_body(results))
+    except SummaryError as e:
+        print(f'left the summary as it was, {e}')
     README.write_text(readme)
 
 

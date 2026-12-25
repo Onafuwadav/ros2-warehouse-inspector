@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Measure every table of the README again, from recording the runs to filling in the tables
+# Measure how the robot drives, sees and moves boxes again, and fill in those tables of the README
 
 # Steps: patrols focus localisation controllers deliveries
 # Each can be run on its own and only touches its own tables, all of them take most of a day

@@ -44,13 +44,13 @@ Everything runs in simulation, and each number comes from a script in this repo:
 <!-- results:summary:start -->
 | What was measured | Result |
 |---|---|
-| Stops at shelves in 10 patrols | 160 of 160 reached |
-| Markers read as OK with the camera far out of focus | 0 of 96 |
+| Stops at shelves that were reached | 160 of 160 in 10 patrols |
+| Blurred markers wrongly passed as OK | 0 of 96 |
 | Error of the robot's position (RMS) | 1.9 cm, 7.7 cm before tuning |
-| Time per patrol with the trained network | 238 s, 374 s with Nav2, 0 collisions |
+| Mean time from the first to the last shelf, steered by the trained network | 237.9 s, with Nav2's own controller 374.1 s |
 | Boxes delivered with the arm | 30 of 30, on average 1.0 cm from their slot |
-| Questions the assistant answers correctly | 92% of 25 with qwen3.5:4b |
-| Staged faults found by the flight recorder | 12 of 12, 0 false alarms in 46 minutes |
+| Questions answered correctly, with the assistant tuned on the same ones | 23 of 25 with qwen3.5:4b |
+| Staged faults found in the recordings | 12 of 12, and 0 incidents in 45.7 minutes without a fault |
 <!-- results:summary:end -->
 
 [Results](#results) has the full tables, and how each was measured
@@ -61,21 +61,24 @@ Everything runs in simulation, and each number comes from a script in this repo:
 ```mermaid
 flowchart TB
   subgraph robot["Robot, ROS 2"]
-    sim[Gazebo] -->|camera| per[ArUco, focus]
-    sim -->|laser, wheels, gyro| nav[EKF, AMCL, Nav2]
+    sim[Gazebo] -->|front camera| per[ArUco, focus]
+    sim <-->|laser, wheels, gyro| nav[EKF, AMCL, Nav2]
+    sim <-->|wrist camera, joints| arm[MoveIt 2, box detection]
     policy[Trained network] <-->|topics| nav
     per -->|topics| mis[Patrols, deliveries]
     mis <-->|actions| nav
-    mis <-->|actions| arm[MoveIt 2, box detection]
+    mis <-->|actions| arm
     mis <-->|actions, topics| br[Bridge]
+    nav <-->|actions, topics| br
     nav -->|topics| rec[Flight recorder]
+    mis -->|topics| rec
   end
   subgraph server["Server, Docker"]
     api[FastAPI] <-->|SQL| db[(PostgreSQL)]
     api <-->|HTTP| llm[Language model]
   end
   br <-->|WebSocket: reports, tasks| api
-  rec -->|MCAP files| api
+  rec -->|MCAP files, import script| db
   ui[React dashboard] <-->|HTTP, WebSocket| api
 ```
 
@@ -157,10 +160,12 @@ flowchart TB
 ```bash
 git clone https://github.com/Onafuwadav/ros2-warehouse-inspector.git
 cd ros2-warehouse-inspector/ros2_ws
+source /opt/ros/jazzy/setup.bash
 rosdep install --from-paths src --ignore-src -y
 colcon build
 source install/setup.bash
 ```
+If `rosdep` was never used on this computer, run `sudo rosdep init` and `rosdep update` once before it
 
 
 ### Run Locally
@@ -404,7 +409,7 @@ From the repo root, with the workspace sourced and no simulation running:
 ```bash
 bash eval/run_all.sh
 ```
-This starts every simulation it needs, records all runs and fills in the tables below, which takes most of a day. To measure only some of the tables again, name their steps:
+This starts every simulation it needs, records all runs and fills in the tables of these steps, which takes most of a day. To measure only some of the tables again, name their steps:
 ```bash
 bash eval/run_all.sh localisation controllers
 ```
@@ -420,6 +425,11 @@ To measure which staged faults are found in recordings, which takes about an hou
 ```bash
 bash eval/run_faults.sh
 (cd backend && .venv/bin/python measure_incidents.py)
+python3 eval/update_readme.py
+```
+To measure how well a model answers, with the backend and Ollama set up without Docker:
+```bash
+(cd backend && ASSISTANT_MODEL=qwen3.5:4b .venv/bin/python measure_assistant.py)
 python3 eval/update_readme.py
 ```
 
@@ -442,7 +452,7 @@ bash eval/run_scenarios.sh patrol boxes
 
 ## Results
 
-All numbers below come from simulation runs of the scripts in `eval/`, then `eval/update_readme.py` updates the tables with each table ending with the commit SHA it came from. The patrol, detection, latency and localisation tables were measured without the arm. The box deliveries and the learned navigation were measured before the EKF and AMCL's new settings. Checks since then, 10 deliveries and 5 patrols with the reinforcement learning network, were as good and as fast
+All numbers below come from simulation runs. `eval/update_readme.py` fills in the tables from what the scripts measured, and names the script and commit under each. Only the table of the regression gate is written by hand, from the runs on GitHub. The patrol, detection, latency and localisation tables were measured without the arm. The box deliveries and the learned navigation were measured before the EKF and AMCL's new settings. Checks since then, 10 deliveries and 5 patrols with the reinforcement learning network, were as good and as fast
 
 <details>
   <summary>Navigation over 10 laps</summary>
@@ -654,13 +664,15 @@ _From `backend/measure_incidents.py` at commit `6bfee5d`_
 
 
 ## Limitations
-- The robot has only ever driven in simulation. Lighting, reflections, worn markers and uneven floors are missing there, and so is the noise of the depth camera, so expect a real robot to do worse
+- The robot has only ever driven in simulation. Changing light, reflections, worn markers and uneven floors are missing there, and so is the noise of the depth camera, so expect a real robot to do worse
 - There is one robot, one warehouse and one map. The trained networks learned in this same warehouse, and the limits of the incident rules were set in it
-- Nav2 sometimes stands still beside shelf A2 for up to half a minute before it goes on, which the flight recorder found
-- The assistant can be wrong in ways its check does not see, so it names its sources for looking them up
+- In recordings other than those in the results, the flight recorder found that Nav2 sometimes stands still beside shelf A2, for up to 33 s, before it goes on
+- The assistant can be wrong in ways its check does not see, so it names its sources, and each can be checked
 - The backend keeps its connections in memory, so it runs as a single process
 
-On a real TurtleBot3 the nodes would stay the same, and Gazebo would be replaced by the drivers of its laser, camera and wheels. The TurtleBot3 has a board of its own for the wheels and the gyro. A robot built from scratch needs one too, since this code must always be on time, for example an STM32 with FreeRTOS that talks to the rest through micro-ROS. What would be new is an emergency stop that does not depend on the computer, calibration of the camera, and new limits for speed, sharpness and AMCL, measured with the same scripts
+On a real TurtleBot3 most nodes would stay the same. Drivers of its laser, camera, wheels and arm would replace Gazebo, and the launch files would use real time instead of Gazebo's. The TurtleBot3 has a board of its own for the motors and the gyro, the OpenCR. A robot built from scratch needs one too, since the code that controls motors must always be on time, for example an STM32 with FreeRTOS that talks to the other nodes through micro-ROS
+
+What would be new is an emergency stop that does not depend on the computer, a map of the real place with the positions of its markers, calibration of the cameras, and new limits for speed, sharpness and AMCL. The trained network would have to be tested again, and maybe trained again. The scripts that compare the robot with its true position in Gazebo would need another reference, such as marks on the floor that were measured by hand
 
 ## Roadmap
  

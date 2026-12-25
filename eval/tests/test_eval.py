@@ -187,47 +187,102 @@ def test_result_without_rows_removes_the_old_table(tmp_path, monkeypatch):
 
 
 def summary_results():
-    def controller(name, lap_s):
-        return {'controller': name, 'mean_lap_s': lap_s, 'collisions': 2}
+    def controller(name, lap_s, unfinished_laps):
+        return {'controller': name, 'mean_lap_s': lap_s, 'unfinished_laps': unfinished_laps}
 
-    def model(name, correct_pct):
-        return {'model': name, 'correct_pct': correct_pct, 'questions': 50}
+    def model(name, questions, correct_pct):
+        return {'model': name, 'questions': questions, 'correct_pct': correct_pct}
 
-    def level(sigma_px, ok_pct):
-        return {'sigma_px': sigma_px, 'reached': 32, 'ok_pct': ok_pct}
+    def level(sigma_px, reached, ok_pct):
+        return {'sigma_px': sigma_px, 'reached': reached, 'ok_pct': ok_pct}
 
     return {
-        'nav_success': {'laps': [{}] * 3, 'total': {'attempted': 48, 'success_rate': 97.9}},
-        'detection_rate': {'levels': [level(0.0, 100.0), level(4.0, 3.1), level(6.0, 0.0)]},
+        'nav_success': {'laps': [{}] * 3, 'unfinished_laps': 0,
+                        'total': {'attempted': 48, 'success_rate': 97.9}},
+        'detection_rate': {'levels': [
+            level(0.0, 160, 100.0), level(2.0, 40, 50.0), level(4.0, 32, 3.1),
+            level(6.0, 20, 0.0), level(8.0, 0, None)]},
         'localization_error': {'setups': [
             {'setup': name, 'nav2_pose': {'rms_cm': rms_cm}}
             for name, rms_cm in (('untuned', 8.5), ('wheels', 3.0), ('tuned', 2.5))]},
         'learning': {'controllers': [
-            controller('nav2', 300.4), controller('reinforcement', 200.6)]},
+            controller('nav2', 300.4, 0), controller('imitation', 250.0, 5),
+            controller('reinforcement', 200.6, 0)]},
         'delivery_success': {
             'total': {'succeeded': 9, 'trials': 10, 'mean_slot_error_cm': 1.5}},
-        'assistant': {'models': [model('small', 60.0), model('large', 84.0)]},
+        'assistant': {'models': [model('small', 40, 60.0), model('large', 25, 84.0)]},
         'incidents': {
             'faults': [{'found': 2, 'staged': 3}, {'found': 3, 'staged': 3}],
             'normal': {'minutes': 45.7, 'incidents': {'stuck': 1, 'recovery': 2}}},
     }
 
 
-def test_summary_has_the_numbers_of_every_table():
-    lines = update_readme.summary_body(summary_results()).splitlines()
-    assert [line.split(' | ')[1].removesuffix(' |') for line in lines[2:]] == [
-        '47 of 48 reached',
-        '1 of 64',
-        '2.5 cm, 8.5 cm before tuning',
-        '201 s, 300 s with Nav2, 2 collisions',
-        '9 of 10, on average 1.5 cm from their slot',
-        '84% of 50 with large',
-        '5 of 6, 3 false alarms in 46 minutes',
+# results -> the result in each row of the summary
+def read_summary(results):
+    return [line.split(' | ')[1].removesuffix(' |')
+            for line in update_readme.summary_body(results).splitlines()[2:]]
+
+
+def test_summary_names_what_each_number_is():
+    assert update_readme.summary_body(summary_results()).splitlines() == [
+        '| What was measured | Result |',
+        '|---|---|',
+        '| Stops at shelves that were reached | 47 of 48 in 3 patrols |',
+        '| Blurred markers wrongly passed as OK | 1 of 52 |',
+        "| Error of the robot's position (RMS) | 2.5 cm, 8.5 cm before tuning |",
+        '| Mean time from the first to the last shelf, steered by the trained network '
+        "| 200.6 s, with Nav2's own controller 300.4 s |",
+        '| Boxes delivered with the arm | 9 of 10, on average 1.5 cm from their slot |',
+        '| Questions answered correctly, with the assistant tuned on the same ones '
+        '| 21 of 25 with large |',
+        '| Staged faults found in the recordings '
+        '| 5 of 6, and 3 incidents in 45.7 minutes without a fault |',
     ]
 
 
-# The summary needs all results, and each table only its own
-def test_summary_waits_for_all_results(tmp_path, monkeypatch):
+def test_summary_does_not_hide_unfinished_patrols():
+    results = summary_results()
+    results['nav_success']['unfinished_laps'] = 2
+    results['learning']['controllers'][0]['unfinished_laps'] = 1
+    results['learning']['controllers'][2]['unfinished_laps'] = 4
+    rows = read_summary(results)
+    assert rows[0] == '47 of 48 in 3 patrols, 2 more not finished'
+    assert rows[3] == ('200.6 s, 4 more not finished, '
+                       "with Nav2's own controller 300.4 s, 1 more not finished")
+
+
+def test_summary_without_a_delivered_box():
+    results = summary_results()
+    results['delivery_success']['total'] = {
+        'succeeded': 0, 'trials': 10, 'mean_slot_error_cm': None}
+    assert read_summary(results)[4] == '0 of 10'
+
+
+# Other setups, controllers and models can be measured than the ones the summary shows
+@pytest.mark.parametrize('name, key, kept, missing', [
+    ('detection_rate', 'levels', 2, '4 px'),
+    ('localization_error', 'setups', 1, 'tuned'),
+    ('learning', 'controllers', 2, 'reinforcement'),
+    ('assistant', 'models', 0, 'models'),
+])
+def test_summary_says_what_it_lacks(name, key, kept, missing):
+    results = summary_results()
+    results[name][key] = results[name][key][:kept]
+    with pytest.raises(update_readme.SummaryError, match=missing):
+        update_readme.summary_body(results)
+
+
+# nav and focus are tables, of which the summary only shows nav
+def test_summary_stays_as_it_was_without_its_results(tmp_path, monkeypatch, capsys):
+    def summarise(metrics):
+        if metrics['laps'] == 0:
+            raise update_readme.SummaryError('no laps')
+        return 'new summary'
+
+    def write_laps(laps):
+        (tmp_path / 'nav.json').write_text(json.dumps(
+            {'meta': {'script': 'x.py', 'git_sha': 'abc'}, 'metrics': {'laps': laps}}))
+
     readme = tmp_path / 'README.md'
     readme.write_text(''.join(
         f'<!-- results:{name}:start -->\nold {name}\n<!-- results:{name}:end -->\n'
@@ -236,15 +291,20 @@ def test_summary_waits_for_all_results(tmp_path, monkeypatch):
     monkeypatch.setattr(update_readme, 'RESULTS_DIR', tmp_path)
     monkeypatch.setattr(update_readme, 'SECTIONS', {
         name: (name, lambda _: 'new\n') for name in ('nav', 'focus')})
-    monkeypatch.setattr(update_readme, 'summary_body', lambda results: f'{sorted(results)}\n')
-    result = json.dumps({'meta': {'script': 'x.py', 'git_sha': 'abc'}, 'metrics': {}})
-    (tmp_path / 'nav.json').write_text(result)
+    monkeypatch.setattr(update_readme, 'SUMMARY_ROWS', (('Laps', 'nav', summarise),))
+
+    update_readme.main()
+    assert re.findall('old .*', readme.read_text()) == ['old nav', 'old focus', 'old summary']
+    assert 'left the summary as it was, no results/nav.json yet' in capsys.readouterr().out
+    write_laps(0)
     update_readme.main()
     assert re.findall('old .*', readme.read_text()) == ['old focus', 'old summary']
-    (tmp_path / 'focus.json').write_text(result)
+    assert 'left the summary as it was, no laps' in capsys.readouterr().out
+    write_laps(1)
     update_readme.main()
-    assert 'old' not in readme.read_text()
-    assert "['focus', 'nav']" in readme.read_text()
+    assert re.findall('old .*', readme.read_text()) == ['old focus']
+    assert '| Laps | new summary |' in readme.read_text()
+    assert 'left the summary' not in capsys.readouterr().out
 
 
 # Two runs at 10 Hz: 5 frames over 0.8 s where 9 were sent, and 3 over 0.2 s where all 3 arrived
