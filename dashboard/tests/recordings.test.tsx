@@ -178,10 +178,12 @@ test('more incidents are shown when asked for', async () => {
   const search = vi.fn(async (_filter, limit: number) => many.slice(0, limit))
   const { user } = open('#/incidents', makeRecordings({ search }))
   await screen.findAllByText('shelf A1')
-  expect(screen.getAllByRole('row')).toHaveLength(51)
-  await user.click(screen.getByRole('button', { name: 'Show more' }))
-  await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(81))
-  expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+  // Finding rows by their role takes too long for this many on a busy computer
+  const rows = () => document.querySelectorAll('tbody tr')
+  expect(rows()).toHaveLength(50)
+  await user.click(screen.getByText('Show more'))
+  await waitFor(() => expect(rows()).toHaveLength(80))
+  expect(screen.queryByText('Show more')).toBeNull()
 })
 
 test('incidents of another kind are not shown while the wanted ones are loaded', async () => {
